@@ -1,0 +1,159 @@
+import Foundation
+
+public struct AssistantError: LocalizedError, Sendable {
+  public let errorDescription: String?
+  public init(_ description: String) { errorDescription = description }
+}
+
+public struct HTTPProvider: Sendable {
+  public let endpoint: URL
+  let key: String
+  let model: String
+  let session: URLSession
+
+  public static func baseURL(_ raw: String) throws -> URL {
+    guard let url = URL(string: raw, encodingInvalidCharacters: false),
+      url.scheme?.lowercased() == "https", let host = url.host, !host.isEmpty,
+      url.user == nil, url.password == nil, url.query == nil, url.fragment == nil
+    else {
+      throw AssistantError("Enter an HTTPS API base URL without credentials or query parameters.")
+    }
+    return url
+  }
+
+  public init(base: String, model: String, key: String, session: URLSession? = nil) throws {
+    endpoint = try Self.baseURL(base)
+    self.model = model.trimmingCharacters(in: .whitespacesAndNewlines)
+    self.key = key.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !self.key.isEmpty, !self.model.isEmpty else {
+      throw AssistantError("Set an API key and model in Settings.")
+    }
+    self.session =
+      session ?? URLSession(configuration: .ephemeral, delegate: NoRedirect(), delegateQueue: nil)
+  }
+
+  private func request(_ path: String, type: String = "application/json") -> URLRequest {
+    var request = URLRequest(url: endpoint.appendingPathComponent(path))
+    request.httpMethod = "POST"
+    request.setValue("Bearer " + key, forHTTPHeaderField: "Authorization")
+    request.setValue(type, forHTTPHeaderField: "Content-Type")
+    request.timeoutInterval = 45
+    return request
+  }
+
+  private func check(_ response: URLResponse) throws {
+    let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+    guard (200..<300).contains(code) else {
+      throw AssistantError("Provider returned HTTP \(code). Check the API key, model and endpoint.")
+    }
+  }
+
+  private func transcribe(_ wav: Data, question: Question) async throws -> String {
+    let boundary = UUID().uuidString
+    let req = request("tools/asr", type: "multipart/form-data; boundary=\(boundary)")
+    var body = Data(
+      "--\(boundary)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"voice.wav\"\r\nContent-Type: audio/wav\r\n\r\n"
+        .utf8)
+    body.append(wav)
+    body.append(Data("\r\n--\(boundary)--\r\n".utf8))
+    try question.checkSubmission()
+    let (data, response) = try await session.upload(for: req, from: body)
+    try check(response)
+    struct Transcript: Decodable { let text: String }
+    let text = try JSONDecoder().decode(Transcript.self, from: data).text
+    guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+      throw AssistantError("No speech detected.")
+    }
+    return text
+  }
+
+  private var usesASR: Bool { endpoint.host?.lowercased() == "api.deepseek.com" }
+
+  // After a successful transcription only text remains to be sent.
+  func checkChatSubmission(_ question: Question) throws {
+    if usesASR { try Task.checkCancellation() } else { try question.checkSubmission() }
+  }
+
+  func makeRequest(_ question: Question, prompt: String) async throws -> URLRequest {
+    var req = request("chat/completions")
+    let content: Any
+    switch question {
+    case .png(let data):
+      content =
+        [
+          [
+            "type": "image_url",
+            "image_url": ["url": "data:image/png;base64," + data.base64EncodedString()],
+          ]
+        ] as [[String: Any]]
+    case .wav(let data, _) where usesASR:
+      content = try await transcribe(data, question: question)
+    case .wav(let data, _):
+      content =
+        [
+          [
+            "type": "input_audio",
+            "input_audio": ["data": data.base64EncodedString(), "format": "wav"],
+          ]
+        ] as [[String: Any]]
+    }
+    let messages: [[String: Any]] = [
+      ["role": "system", "content": prompt], ["role": "user", "content": content],
+    ]
+    req.httpBody = try JSONSerialization.data(withJSONObject: [
+      "model": model, "stream": true, "messages": messages,
+    ])
+    return req
+  }
+
+  struct Chunk: Decodable {
+    struct Choice: Decodable {
+      struct Delta: Decodable { let content: String? }
+      let delta: Delta
+      let finish_reason: String?
+    }
+    let choices: [Choice]
+  }
+
+  public func answer(
+    _ question: Question, prompt: String, onText: @MainActor @Sendable (String) -> Void
+  ) async throws {
+    let req = try await makeRequest(question, prompt: prompt)
+    try checkChatSubmission(question)
+    let (bytes, response) = try await session.bytes(for: req)
+    try check(response)
+    var received = false
+    var finished = false
+    for try await line in bytes.lines where line.hasPrefix("data:") {
+      try Task.checkCancellation()
+      let json = line.dropFirst(5).trimmingCharacters(in: .whitespaces)
+      if json == "[DONE]" {
+        finished = true
+        break
+      }
+      let chunk = try JSONDecoder().decode(Chunk.self, from: Data(json.utf8))
+      guard let choice = chunk.choices.first else { continue }
+      if let text = choice.delta.content, !text.isEmpty {
+        received = true
+        await onText(text)
+      }
+      if let reason = choice.finish_reason {
+        guard reason == "stop" else {
+          throw AssistantError("The provider stopped before finishing the answer.")
+        }
+        finished = true
+      }
+    }
+    guard finished, received else { throw AssistantError("The response ended unexpectedly.") }
+  }
+}
+
+private final class NoRedirect: NSObject, URLSessionTaskDelegate {
+  func urlSession(
+    _ session: URLSession, task: URLSessionTask,
+    willPerformHTTPRedirection response: HTTPURLResponse,
+    newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void
+  ) {
+    completionHandler(nil)
+  }
+}

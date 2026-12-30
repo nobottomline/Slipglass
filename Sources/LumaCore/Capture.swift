@@ -1,0 +1,222 @@
+import AppKit
+import AudioToolbox
+@preconcurrency import ScreenCaptureKit
+
+@MainActor public enum ScreenInput {
+  private static func target() -> CGWindowID? {
+    guard let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier,
+      pid != getpid(),
+      let list = CGWindowListCopyWindowInfo(
+        [.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID
+      ) as? [[String: Any]]
+    else { return nil }
+    return list.first {
+      $0[kCGWindowOwnerPID as String] as? pid_t == pid && $0[kCGWindowLayer as String] as? Int == 0
+        && ($0[kCGWindowAlpha as String] as? Double ?? 1) > 0
+    }?[kCGWindowNumber as String] as? CGWindowID
+  }
+
+  public static func png(display: Bool) async throws -> Data {
+    guard CGPreflightScreenCaptureAccess() else {
+      CGRequestScreenCaptureAccess()
+      throw AssistantError("Allow Screen Recording in System Settings, then retry.")
+    }
+    let unavailable = AssistantError("Focus the window you want to capture and retry.")
+    let windowID = display ? nil : target()
+    let pt = NSEvent.mouseLocation
+    let screenID =
+      NSScreen.screens.first { NSMouseInRect(pt, $0.frame, false) }?
+      .deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID
+    guard display || windowID != nil else { throw unavailable }
+    let content = try await SCShareableContent.excludingDesktopWindows(
+      false, onScreenWindowsOnly: true)
+    try Task.checkCancellation()
+    let filter: SCContentFilter
+    if let windowID {
+      guard let window = content.windows.first(where: { $0.windowID == windowID }),
+        window.owningApplication?.processID
+          == NSWorkspace.shared.frontmostApplication?.processIdentifier,
+        target() == windowID
+      else { throw unavailable }
+      filter = SCContentFilter(desktopIndependentWindow: window)
+    } else {
+      guard let screen = content.displays.first(where: { $0.displayID == screenID }) else {
+        throw unavailable
+      }
+      let own = content.applications.filter {
+        $0.processID == getpid() || $0.bundleIdentifier == Bundle.main.bundleIdentifier
+      }
+      guard !own.isEmpty else { throw unavailable }
+      filter = SCContentFilter(display: screen, excludingApplications: own, exceptingWindows: [])
+    }
+    let size = filter.contentRect.size
+    let scale = min(CGFloat(filter.pointPixelScale), 2560 / max(size.width, size.height))
+    guard scale.isFinite, scale > 0, size.width > 0, size.height > 0 else { throw unavailable }
+    let config = SCStreamConfiguration()
+    config.width = max(1, Int((size.width * scale).rounded()))
+    config.height = max(1, Int((size.height * scale).rounded()))
+    config.showsCursor = false
+    config.ignoreShadowsSingleWindow = true
+    let image = try await SCScreenshotManager.captureImage(
+      contentFilter: filter, configuration: config)
+    try Task.checkCancellation()
+    if let windowID, target() != windowID { throw unavailable }
+    return try await encode(image)
+  }
+
+  nonisolated private static func encode(_ image: CGImage) async throws -> Data {
+    let data = NSMutableData()
+    guard let dst = CGImageDestinationCreateWithData(data, "public.png" as CFString, 1, nil) else {
+      throw AssistantError("PNG encoding failed.")
+    }
+    CGImageDestinationAddImage(dst, image, nil)
+    guard CGImageDestinationFinalize(dst) else { throw AssistantError("PNG encoding failed.") }
+    return data as Data
+  }
+}
+
+struct VoiceBuffer {
+  private var pcm = Data()
+  private var audible = false
+  mutating func append(_ samples: UnsafeRawBufferPointer) throws {
+    let count = min(24_000 * 60 - pcm.count / 2, samples.count / 4)
+    for i in 0..<count {
+      let x = samples.loadUnaligned(fromByteOffset: i * 4, as: Float.self)
+      guard x.isFinite else { throw AssistantError("Invalid audio.") }
+      let value = Int16(max(-1, min(1, x)) * 32767)
+      if abs(value) > 8 { audible = true }
+      pcm.append(UInt8(truncatingIfNeeded: value))
+      pcm.append(UInt8(truncatingIfNeeded: value >> 8))
+    }
+  }
+  func wav() throws -> Data {
+    guard audible else { throw AssistantError("No sound detected. Check the selected call app.") }
+    var header = Data("RIFF".utf8)
+    func put<T: FixedWidthInteger>(_ v: T) {
+      withUnsafeBytes(of: v.littleEndian) { header.append(contentsOf: $0) }
+    }
+    put(UInt32(36 + pcm.count))
+    header.append(contentsOf: "WAVEfmt ".utf8)
+    put(UInt32(16))
+    put(UInt16(1))
+    put(UInt16(1))
+    put(UInt32(24000))
+    put(UInt32(48000))
+    put(UInt16(2))
+    put(UInt16(16))
+    header.append(contentsOf: "data".utf8)
+    put(UInt32(pcm.count))
+    header.append(pcm)
+    return header
+  }
+}
+
+private final class AudioOutput: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
+  let queue = DispatchQueue(label: "LumaKey.CallAudio")
+  // State is accessed only on the sample handler queue.
+  private var buffer = VoiceBuffer()
+  private var failed = false
+  private let interrupted: @MainActor @Sendable () -> Void
+  init(interrupted: @escaping @MainActor @Sendable () -> Void) {
+    self.interrupted = interrupted
+  }
+  private func fail() {
+    guard !failed else { return }
+    failed = true
+    Task { @MainActor [interrupted] in interrupted() }
+  }
+  func stream(_ stream: SCStream, didStopWithError error: Error) {
+    queue.async { self.fail() }
+  }
+  func stream(
+    _ stream: SCStream, didOutputSampleBuffer sample: CMSampleBuffer, of type: SCStreamOutputType
+  ) {
+    guard type == .audio, sample.isValid, sample.dataReadiness == .ready, !failed else { return }
+    guard let f = sample.formatDescription?.audioStreamBasicDescription,
+      f.mFormatID == kAudioFormatLinearPCM, f.mSampleRate == 24_000,
+      f.mChannelsPerFrame == 1, f.mBitsPerChannel == 32, f.mBytesPerFrame == 4,
+      f.mFormatFlags & kAudioFormatFlagIsFloat != 0,
+      f.mFormatFlags & kAudioFormatFlagIsBigEndian == 0
+    else {
+      fail()
+      return
+    }
+    do {
+      try sample.withAudioBufferList { list, _ in
+        guard list.count == 1, let raw = list[0].mData else {
+          throw AssistantError("Audio unavailable.")
+        }
+        try buffer.append(
+          .init(start: raw, count: min(sample.numSamples * 4, Int(list[0].mDataByteSize))))
+      }
+    } catch { fail() }
+  }
+  func result() throws -> Data {
+    try queue.sync {
+      guard !failed else { throw AssistantError("Audio stream interrupted or unsupported.") }
+      return try buffer.wav()
+    }
+  }
+}
+
+@MainActor public final class CallAudio {
+  private let sink: AudioOutput
+  private var stream: SCStream?
+  private var cancelled = false
+  public init(interrupted: @escaping @MainActor @Sendable () -> Void = {}) {
+    sink = AudioOutput(interrupted: interrupted)
+  }
+  public func start(bundleID: String) async throws {
+    let unavailable = AssistantError(
+      "Open the selected desktop call app and grant recording access.")
+    guard ["com.hnc.Discord", "us.zoom.xos"].contains(bundleID) else { throw unavailable }
+    let content = try await SCShareableContent.excludingDesktopWindows(
+      true, onScreenWindowsOnly: false)
+    guard !cancelled, !Task.isCancelled else { throw CancellationError() }
+    let roots = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
+      .compactMap { $0.bundleURL?.resolvingSymlinksInPath().path }
+    let apps = content.applications.filter { app in
+      if app.bundleIdentifier == bundleID { return true }
+      guard
+        let path = NSRunningApplication(processIdentifier: app.processID)?.executableURL?
+          .resolvingSymlinksInPath().path
+      else { return false }
+      return roots.contains { path.hasPrefix($0 + "/Contents/") }
+    }
+    guard let display = content.displays.first,
+      apps.contains(where: { $0.bundleIdentifier == bundleID })
+    else { throw unavailable }
+    let filter = SCContentFilter(display: display, including: apps, exceptingWindows: [])
+    let cfg = SCStreamConfiguration()
+    cfg.capturesAudio = true
+    cfg.captureMicrophone = false
+    cfg.excludesCurrentProcessAudio = true
+    cfg.sampleRate = 24000
+    cfg.channelCount = 1
+    cfg.width = 2
+    cfg.height = 2
+    let source = SCStream(filter: filter, configuration: cfg, delegate: sink)
+    try source.addStreamOutput(sink, type: .audio, sampleHandlerQueue: sink.queue)
+    do {
+      try await source.startCapture()
+      guard !cancelled, !Task.isCancelled else { throw CancellationError() }
+      stream = source
+    } catch {
+      try? await source.stopCapture()
+      throw error
+    }
+  }
+  public func stop() async throws -> Data {
+    guard let source = stream else { throw AssistantError("Recording unavailable.") }
+    stream = nil
+    try await source.stopCapture()
+    try Task.checkCancellation()
+    return try sink.result()
+  }
+  public func cancel() {
+    cancelled = true
+    guard let source = stream else { return }
+    stream = nil
+    Task { try? await source.stopCapture() }
+  }
+}

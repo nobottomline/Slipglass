@@ -1,3 +1,48 @@
 # LumaKey
 
-A macOS menu bar assistant for questions on screen and in calls.
+Ask about a window or a short excerpt of a call from the macOS menu bar.
+Answers appear in a floating panel. Equations render with bundled KaTeX.
+
+## Try it
+
+Use macOS 15 or later, a Swift 6.2+ toolchain with the macOS SDK, Node 22+ and npm.
+Run `./script/build_and_run.sh`. The first build downloads pinned Swift and JavaScript dependencies.
+The bundle is staged in `dist/LumaKey.app`. Signing is ad hoc by default. Set
+`LUMA_SIGN_IDENTITY` to a local signing identity for stable permission grants across rebuilds.
+
+Select Codex or an HTTPS Chat Completions endpoint in Settings. For Codex,
+install the CLI and sign in with ChatGPT. LumaKey checks the account and input
+modalities before submitting anything. The default model is GPT-6.3 Astra.
+For an API endpoint, supply a base URL ending in the provider's API version
+and a compatible model ID. API usage may be billed separately.
+
+| Shortcut | Action |
+| --- | --- |
+| Option A | Send the front window, or the display under the pointer if explicitly selected |
+| Option S | Start listening to Discord or Zoom. Press again to send |
+| Option Z | Hide or recall the panel, including while an answer streams |
+
+Change shortcuts in Settings. Use Stop or Cancel in the menu to discard an
+unfinished question. Hiding the panel does not stop a recording. A red menu
+bar icon indicates recording. Unsent audio expires after one minute.
+
+## Privacy
+
+- Get participants' consent before recording. Choose the desktop call app in Settings.
+  All sounds from that app can be included. LumaKey does not request microphone input.
+- A capture requires macOS Screen & System Audio Recording permission. Check the window
+  before pressing the shortcut. A screen question sends an image immediately.
+- The app keeps captures in memory. The selected provider and its CLI have their own data
+  and retention policies. API keys live in Keychain. Settings and instructions stay in local
+  preferences. Do not put secrets in instructions.
+- A visible panel can appear in screenshots and screen recordings. For private answers,
+  share a specific window and verify the audience view. Hide the panel before capturing a display.
+
+## Checks
+
+`swift test` runs synthetic checks. `LUMA_CHECK_CODEX=1 swift test --filter syntheticVoice`
+also sends synthetic speech using the local ChatGPT account and consumes quota.
+`./script/build_and_run.sh --verify` opens a temporary app instance, checks math rendering,
+sanitization and panel hiding, then exits. `--demo` opens an example without sending a question.
+
+See [design decisions](docs/decisions.md) for supported transports and limitations.

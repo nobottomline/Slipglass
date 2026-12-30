@@ -1,2 +1,107 @@
+import AppKit
+import Foundation
 import Testing
+
 @testable import LumaCore
+
+@Test func waveEncoding() throws {
+  var b = VoiceBuffer()
+  try [Float](repeating: 0, count: 5).withUnsafeBytes { try b.append($0) }
+  #expect(throws: AssistantError.self) { try b.wav() }
+  try [Float(2), -2, 0.5].withUnsafeBytes { try b.append($0) }
+  let wav = try b.wav()
+  #expect(wav.count == 60)
+  #expect(wav[24...27] == Data([192, 93, 0, 0]))
+  #expect(wav.suffix(6) == Data([255, 127, 1, 128, 255, 63]))
+  #expect(throws: AssistantError.self) { try [Float.nan].withUnsafeBytes { try b.append($0) } }
+}
+
+@Test func requests() async throws {
+  for url in [
+    "http://example.org", "file:///tmp", "https://id@example.org", "https://example.org?a=b",
+  ] {
+    #expect(throws: AssistantError.self) { try HTTPProvider.baseURL(url) }
+  }
+  let provider = try HTTPProvider(base: "https://example.org/v1", model: "example", key: "fixture")
+  for question in [Question.png(Data([1, 2])), .wav(Data([1, 2]))] {
+    let req = try await provider.makeRequest(question, prompt: "answer")
+    #expect(req.url?.path == "/v1/chat/completions")
+    let data = try #require(req.httpBody)
+    let obj = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+    let messages = try #require(obj["messages"] as? [[String: Any]])
+    let content = try #require(messages.last?["content"] as? [[String: Any]])
+    let kind = content.first?["type"] as? String
+    switch question {
+    case .png: #expect(kind == "image_url")
+    case .wav: #expect(kind == "input_audio")
+    }
+  }
+}
+
+@Test @MainActor func unsupportedAudioSource() async {
+  await #expect(throws: AssistantError.self) { try await CallAudio().start(bundleID: "invalid") }
+}
+
+@Test @MainActor func cancelledCodex() async {
+  let client = CodexSession(prompt: "Test", model: "fixture", executable: nil)
+  client.cancel()
+  await #expect(throws: (any Error).self) { try await client.answer(.png(Data())) { _ in } }
+}
+
+@Test(.enabled(if: ProcessInfo.processInfo.environment["LUMA_CHECK_CODEX"] == "1"))
+@MainActor func syntheticVoice() async throws {
+  let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+  defer { try? FileManager.default.removeItem(at: dir) }
+  let file = dir.appendingPathComponent("math.wav")
+  let voice = Process()
+  voice.executableURL = URL(fileURLWithPath: "/usr/bin/say")
+  voice.arguments = [
+    "-o", file.path, "--file-format=WAVE", "--data-format=LEI16@24000",
+    "What is forty three times seven?",
+  ]
+  try voice.run()
+  voice.waitUntilExit()
+  try #require(voice.terminationStatus == 0)
+  let client = CodexSession(
+    prompt: "Answer only with digits. Do not use tools.", model: "gpt-6.3-astra")
+  var answer = ""
+  try await client.answer(.wav(try Data(contentsOf: file))) { answer += $0 }
+  #expect(answer.trimmingCharacters(in: .whitespacesAndNewlines) == "301")
+}
+
+@Test(.enabled(if: ProcessInfo.processInfo.environment["LUMA_CHECK_CODEX"] == "1"))
+@MainActor func syntheticScreen() async throws {
+  let image = NSImage(size: NSSize(width: 480, height: 150), flipped: false) { rect in
+    NSColor.white.setFill()
+    rect.fill()
+    ("17 + 25 = ?" as NSString).draw(
+      at: NSPoint(x: 35, y: 45),
+      withAttributes: [
+        .font: NSFont.systemFont(ofSize: 52), .foregroundColor: NSColor.black,
+      ])
+    return true
+  }
+  let tiff = try #require(image.tiffRepresentation)
+  let data = try #require(
+    NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]))
+  let client = CodexSession(
+    prompt: "Only output the result in digits. Never use tools.", model: "gpt-6.3-astra")
+  var text = ""
+  try await client.answer(.png(data)) { text += $0 }
+  #expect(text.trimmingCharacters(in: .whitespacesAndNewlines) == "42")
+}
+
+@Test func recordingExpiresDuringSleep() {
+  let start = ContinuousClock.now
+  let window = RecordingWindow(start: start)
+  #expect(window.canSend(at: start.advanced(by: .milliseconds(59999))))
+  #expect(!window.canSend(at: start.advanced(by: .seconds(60))))
+  #expect(!window.canSend(at: start.advanced(by: .seconds(300))))
+}
+
+@Test func expiredAudioNeverSubmitted() {
+  let stale = RecordingWindow(start: .now.advanced(by: .seconds(-80)))
+  let audio = Question.wav(Data([1]), window: stale)
+  #expect(throws: AssistantError.self) { try audio.checkSubmission() }
+}

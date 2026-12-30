@@ -1,1 +1,277 @@
+import AppKit
+import KeyboardShortcuts
 import LumaCore
+import SwiftUI
+
+@MainActor final class Assistant: NSObject, NSApplicationDelegate, ObservableObject {
+  @Published var settings = Settings.load() ?? Settings()
+  @Published var text = ""
+  @Published var problem: String?
+  @Published var busy = false
+  @Published var recording = false
+  @Published var status = "Готово"
+  let renderer = Renderer()
+  lazy var panel = AnswerPanel(view: AnswerView(app: self))
+  private var prefs: NSWindow?
+  private var item: NSStatusItem?
+  private var timer: Task<Void, Never>?
+  private var job: Task<Void, Never>?
+  private var audio: CallAudio?
+  private var codex: CodexSession?
+  private var generation = UUID()
+  private var voiceApproved = false
+  private var window: RecordingWindow?
+  private let expired = AssistantError("Запись удалена. Лимит — одна минута.")
+  private var configured = Settings.load() != nil
+  private let verify = CommandLine.arguments.contains("--verify")
+
+  func applicationDidFinishLaunching(_ notification: Notification) {
+    NSApp.setActivationPolicy(.accessory)
+    panel.escape = { [weak self] in self?.cancel() }
+    if verify || CommandLine.arguments.contains("--demo") {
+      settings = Settings()
+      demo()
+      if verify { return }
+    }
+    let button = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+    item = button
+    menu()
+    KeyboardShortcuts.onKeyUp(for: .askScreen) { [weak self] in self?.screen() }
+    KeyboardShortcuts.onKeyUp(for: .askCall) { [weak self] in self?.voice() }
+    KeyboardShortcuts.onKeyUp(for: .toggleAnswer) { [weak self] in self?.toggle() }
+    if !configured && !CommandLine.arguments.contains("--demo") { preferences() }
+  }
+  func applicationWillTerminate(_ notification: Notification) { cancel() }
+
+  private func menu() {
+    item?.button?.image = NSImage(
+      systemSymbolName: recording ? "record.circle.fill" : "square.stack.3d.up.fill",
+      accessibilityDescription: "LumaKey")
+    item?.button?.contentTintColor = recording ? .systemRed : nil
+    let menu = NSMenu()
+    func add(_ label: String, _ action: Selector, _ key: KeyboardShortcuts.Name? = nil) {
+      let entry = menu.addItem(withTitle: label, action: action, keyEquivalent: "")
+      entry.target = self
+      if let key, let combo = KeyboardShortcuts.getShortcut(for: key) {
+        entry.title += "    " + combo.description
+      }
+    }
+    add(settings.display ? "Снять экран" : "Снять активное окно", #selector(screen), .askScreen)
+    add(
+      recording ? "Остановить и отправить" : "Записать вопрос · " + settings.call, #selector(voice),
+      .askCall)
+    if busy { add("Отменить", #selector(cancel)) }
+    add("Показать или скрыть", #selector(toggle), .toggleAnswer)
+    menu.addItem(.separator())
+    add("Настройки…", #selector(preferences))
+    menu.addItem(
+      withTitle: "Выйти", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+    item?.menu = menu
+  }
+  @objc func preferences() {
+    if prefs?.isVisible != true {
+      let window = NSWindow(
+        contentRect: NSRect(x: 0, y: 0, width: 500, height: 630),
+        styleMask: [.titled, .closable], backing: .buffered, defer: false)
+      window.isReleasedWhenClosed = false
+      window.title = "LumaKey"
+      window.sharingType = .none
+      window.contentView = NSHostingView(
+        rootView: Preferences(draft: settings) { [weak self] newValue in
+          guard let self else { return }
+          if self.settings != newValue {
+            self.cancel()
+            self.voiceApproved = false
+          }
+          self.settings = newValue
+          self.configured = true
+          self.menu()
+          self.prefs?.close()
+          self.prefs = nil
+        })
+      window.center()
+      prefs = window
+    }
+    NSApp.activate(ignoringOtherApps: true)
+    prefs?.makeKeyAndOrderFront(nil)
+  }
+  @objc func toggle() {
+    if panel.isVisible {
+      panel.orderOut(nil)
+      prefs?.orderOut(nil)
+    } else if prefs?.isVisible == true {
+      prefs?.orderOut(nil)
+    } else {
+      panel.orderFrontRegardless()
+    }
+  }
+  @objc func cancel() {
+    generation = UUID()
+    job?.cancel()
+    job = nil
+    timer?.cancel()
+    timer = nil
+    audio?.cancel()
+    audio = nil
+    codex?.cancel()
+    codex = nil
+    window = nil
+    if busy {
+      text = ""
+      problem = nil
+      renderer.render("")
+    }
+    busy = false
+    recording = false
+    status = "Готово"
+    panel.orderOut(nil)
+    menu()
+  }
+  private func begin(_ message: String) -> UUID {
+    cancel()
+    problem = nil
+    text = ""
+    renderer.render("")
+    status = message
+    busy = true
+    menu()
+    if !settings.api { codex = CodexSession(prompt: settings.prompt, model: settings.model) }
+    return generation
+  }
+  private func finish(_ id: UUID, error: Error? = nil) {
+    guard generation == id else { return }
+    generation = UUID()
+    window = nil
+    audio?.cancel()
+    audio = nil
+    codex?.cancel()
+    codex = nil
+    timer?.cancel()
+    timer = nil
+    job = nil
+    busy = false
+    recording = false
+    status = error == nil ? "Готово" : "Не удалось получить ответ"
+    problem = error?.localizedDescription
+    renderer.render(text, final: true)
+    menu()
+  }
+  func checkCancellation() -> Bool {
+    busy = true
+    cancel()
+    toggle()
+    let ok = panel.isVisible && text.isEmpty && problem == nil && !busy
+    toggle()
+    return ok && !panel.isVisible
+  }
+  @objc func screen() {
+    guard configured else {
+      preferences()
+      return
+    }
+    guard audio == nil else { return }
+    let id = begin("Снимаю…")
+    let display = settings.display
+    panel.orderFrontRegardless()
+    job = Task {
+      do {
+        let data = try await ScreenInput.png(display: display)
+        try await send(.png(data), id)
+      } catch { finish(id, error: error) }
+    }
+  }
+  @objc func voice() {
+    guard configured else {
+      preferences()
+      return
+    }
+    if recording, let current = audio, let window {
+      let id = generation
+      guard window.canSend() else {
+        finish(id, error: expired)
+        return
+      }
+      recording = false
+      timer?.cancel()
+      timer = nil
+      status = "Завершаю запись…"
+      menu()
+      job = Task {
+        do {
+          let data = try await current.stop()
+          try Task.checkCancellation()
+          guard window.canSend() else { throw expired }
+          audio = nil
+          try await send(.wav(data, window: window), id)
+        } catch { finish(id, error: error) }
+      }
+      return
+    }
+    guard audio == nil else {
+      cancel()
+      return
+    }
+    if !voiceApproved {
+      let alert = NSAlert()
+      alert.messageText = "Записать звук из \(settings.call)?"
+      alert.informativeText =
+        "Записывай с согласия участников. Повторное нажатие отправит звук в \(settings.provider). Через минуту неотправленная запись удалится."
+      alert.addButton(withTitle: "Начать запись")
+      alert.addButton(withTitle: "Отмена")
+      guard alert.runModal() == .alertFirstButtonReturn else { return }
+      voiceApproved = true
+    }
+    let id = begin("Подключаюсь к \(settings.call)…")
+    let current = CallAudio { [weak self] in
+      guard let self, self.generation == id, self.audio != nil else { return }
+      self.job?.cancel()
+      self.finish(id, error: AssistantError("Аудиопоток прерван. Проверь приложение звонка."))
+    }
+    audio = current
+    panel.orderFrontRegardless()
+    job = Task {
+      do {
+        try await current.start(bundleID: settings.source)
+        try Task.checkCancellation()
+        let duration = RecordingWindow()
+        window = duration
+        recording = true
+        menu()
+        timer = Task {
+          while duration.canSend() {
+            let seconds = duration.elapsed()
+            status = String(format: "Запись · 0:%02d", seconds)
+            do {
+              try await Task.sleep(
+                until: duration.start.advanced(by: .seconds(seconds + 1)), clock: .continuous)
+            } catch { return }
+          }
+          finish(id, error: expired)
+        }
+      } catch { finish(id, error: error) }
+    }
+  }
+  private func send(_ question: Question, _ id: UUID) async throws {
+    try Task.checkCancellation()
+    guard generation == id else { return }
+    status = "Думаю…"
+    let receive: @MainActor @Sendable (String) -> Void = { [weak self] delta in
+      guard let self, id == self.generation else { return }
+      self.status = "Отвечаю…"
+      self.text += delta
+      self.renderer.render(self.text)
+    }
+    if let codex {
+      try await codex.answer(question, onText: receive)
+    } else if settings.api {
+      let api = try HTTPProvider(
+        base: settings.base, model: settings.apiModel, key: Credentials.read(settings.base))
+      try await api.answer(question, prompt: settings.prompt, onText: receive)
+    }
+    finish(id)
+  }
+}
+let application = NSApplication.shared
+let delegate = Assistant()
+application.delegate = delegate
+application.run()
