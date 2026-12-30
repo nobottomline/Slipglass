@@ -10,7 +10,13 @@ Run `./script/build_and_run.sh`. The first build downloads pinned Swift and Java
 The bundle is staged in `dist/LumaKey.app`. Signing is ad hoc by default. Set
 `LUMA_SIGN_IDENTITY` to a local signing identity for stable permission grants across rebuilds.
 
-Select Codex or an HTTPS Chat Completions endpoint in Settings. For Codex,
+Open Settings and grant Screen & System Audio Recording access. Relaunch LumaKey
+if macOS requests it. With Settings open, press Option A to check the shortcut
+without taking a screenshot. A checkmark on the Keys tab confirms delivery.
+If registration fails, choose an alternative or free the shortcut and retry.
+Save and focus the window you want to ask about.
+
+Choose Codex or an HTTPS Chat Completions endpoint on the Answers tab. For Codex,
 install the CLI and sign in with ChatGPT. LumaKey checks the account and input
 modalities before submitting anything. The default model is GPT-6.3 Astra.
 For an API endpoint, supply a base URL ending in the provider's API version
@@ -22,9 +28,11 @@ and a compatible model ID. API usage may be billed separately.
 | Option S | Start listening to Discord or Zoom. Press again to send |
 | Option Z | Hide or recall the panel, including while an answer streams |
 
-Change shortcuts in Settings. Use Stop or Cancel in the menu to discard an
-unfinished question. Hiding the panel does not stop a recording. A red menu
-bar icon indicates recording. Unsent audio expires after one minute.
+Shortcut assignments take effect immediately. While Settings is visible, shortcuts
+only test key delivery. Close Settings to start a question. During a recording,
+the menu bar icon turns red and opening Settings brings back the recording
+controls. Cancel discards unsent audio. Stop and Send submits it. Hiding the
+panel leaves recording active. Unsent audio expires after one minute.
 
 ## Privacy
 
@@ -44,5 +52,11 @@ bar icon indicates recording. Unsent audio expires after one minute.
 also sends synthetic speech using the local ChatGPT account and consumes quota.
 `./script/build_and_run.sh --verify` opens a temporary app instance, checks math rendering,
 sanitization and panel hiding, then exits. `--demo` opens an example without sending a question.
+
+With Codex CLI installed, LumaKey closed and the default shortcuts free,
+run `./script/verify_setup.sh`
+to check registration, conflict recovery, permission routing and panel visibility.
+It uses a separate app identity and in-process Carbon events. The allowed path
+uses a simulated capture failure. No screen content or audio goes to a model.
 
 See [design decisions](docs/decisions.md) for supported transports and limitations.

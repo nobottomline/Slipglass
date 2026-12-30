@@ -14,6 +14,20 @@ Accessibility permission. A missing window does not authorize a full display cap
 Likewise, an unavailable call app never authorizes global system audio.
 Capture exclusion in our own filter does not control another recorder's filter.
 
+## Shortcut and permission checks
+
+A saved shortcut does not establish that macOS registered it. Settings shows
+registration separately from receipt of a key-down event. While Settings is
+visible, global shortcuts report delivery without starting a question. This makes
+it possible to test the keyboard before granting access or sending anything.
+Conflicts leave the menu commands usable. Only the user can change an assignment.
+
+The overview requests screen access explicitly. Check it again when the app
+regains focus and before a new capture. Never queue a question across a permission
+prompt, since the foreground window can change while System Settings is open.
+When an answer panel would appear outside the display under the pointer, move
+it back into view without activating the assistant.
+
 ## Explicit submission
 
 The default voice path buffers mono PCM locally until the second press. Streaming audio

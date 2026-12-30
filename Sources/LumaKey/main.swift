@@ -3,7 +3,8 @@ import KeyboardShortcuts
 import LumaCore
 import SwiftUI
 
-@MainActor final class Assistant: NSObject, NSApplicationDelegate, ObservableObject {
+@MainActor final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObject
+{
   @Published var settings = Settings.load() ?? Settings()
   @Published var text = ""
   @Published var problem: String?
@@ -12,10 +13,12 @@ import SwiftUI
   @Published var status = "Готово"
   let renderer = Renderer()
   lazy var panel = AnswerPanel(view: AnswerView(app: self))
-  private var prefs: NSWindow?
-  private var item: NSStatusItem?
+  let setup = SetupStatus()
+  var capture: (Bool) async throws -> Data = { try await ScreenInput.png(display: $0) }
+  private(set) var prefs: NSWindow?
+  private(set) var item: NSStatusItem?
   private var timer: Task<Void, Never>?
-  private var job: Task<Void, Never>?
+  private(set) var job: Task<Void, Never>?
   private var audio: CallAudio?
   private var codex: CodexSession?
   private var generation = UUID()
@@ -35,11 +38,72 @@ import SwiftUI
     }
     let button = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     item = button
-    menu()
-    KeyboardShortcuts.onKeyUp(for: .askScreen) { [weak self] in self?.screen() }
-    KeyboardShortcuts.onKeyUp(for: .askCall) { [weak self] in self?.voice() }
-    KeyboardShortcuts.onKeyUp(for: .toggleAnswer) { [weak self] in self?.toggle() }
-    if !configured && !CommandLine.arguments.contains("--demo") { preferences() }
+    setup.changed = { [weak self] in self?.menu() }
+    #if SETUP_CHECK
+      runSetupChecks()
+      return
+    #else
+      registerShortcuts()
+      setup.refreshAccess()
+      menu()
+      if (!configured || !setup.screenAllowed || !setup.unavailable.isEmpty)
+        && !CommandLine.arguments.contains("--demo")
+      {
+        preferences()
+      }
+      NSWorkspace.shared.notificationCenter.addObserver(
+        self, selector: #selector(refreshShortcuts), name: NSWorkspace.didWakeNotification,
+        object: nil)
+    #endif
+  }
+
+  func registerShortcuts() {
+    for name in SetupStatus.names {
+      KeyboardShortcuts.onKeyDown(for: name) { [weak self] in
+        self?.handleShortcut(name)
+      }
+    }
+    setup.refreshKeys()
+    NotificationCenter.default.addObserver(
+      self, selector: #selector(menuTrackingEnded), name: NSMenu.didEndTrackingNotification,
+      object: nil)
+  }
+
+  @objc private func menuTrackingEnded() {
+    // KeyboardShortcuts resumes Carbon registrations in its own notification handler.
+    Task { @MainActor [weak self] in
+      guard let self else { return }
+      let previous = setup.unavailable
+      setup.refreshKeys()
+      if previous != setup.unavailable { menu() }
+    }
+  }
+
+  @objc private func refreshShortcuts() {
+    setup.retry()
+  }
+  func handleShortcut(_ name: KeyboardShortcuts.Name) {
+    guard !setup.unavailable.contains(name) else {
+      preferences()
+      return
+    }
+    if prefs?.isVisible == true {
+      NSApp.activate(ignoringOtherApps: true)
+      prefs?.makeKeyAndOrderFront(nil)
+      setup.tested = name
+      return
+    }
+    switch name {
+    case .askScreen: screen()
+    case .askCall: voice()
+    case .toggleAnswer: toggle()
+    default: break
+    }
+  }
+  func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool
+  {
+    preferences()
+    return false
   }
   func applicationWillTerminate(_ notification: Notification) { cancel() }
 
@@ -49,45 +113,93 @@ import SwiftUI
       accessibilityDescription: "LumaKey")
     item?.button?.contentTintColor = recording ? .systemRed : nil
     let menu = NSMenu()
+    menu.delegate = self
+    populate(menu)
+    item?.menu = menu
+  }
+
+  func menuNeedsUpdate(_ menu: NSMenu) {
+    setup.refreshKeys()
+    menu.removeAllItems()
+    populate(menu)
+  }
+
+  private func populate(_ menu: NSMenu) {
     func add(_ label: String, _ action: Selector, _ key: KeyboardShortcuts.Name? = nil) {
       let entry = menu.addItem(withTitle: label, action: action, keyEquivalent: "")
       entry.target = self
-      if let key, let combo = KeyboardShortcuts.getShortcut(for: key) {
-        entry.title += "    " + combo.description
+      if let key, let combo = setup.labels[key] {
+        entry.title += setup.unavailable.contains(key) ? "    · недоступно" : "    " + combo
       }
     }
-    add(settings.display ? "Снять экран" : "Снять активное окно", #selector(screen), .askScreen)
+    if audio == nil && !recording {
+      add(settings.display ? "Снять экран" : "Снять активное окно", #selector(screen), .askScreen)
+    }
     add(
       recording ? "Остановить и отправить" : "Записать вопрос · " + settings.call, #selector(voice),
       .askCall)
+    if !setup.unavailable.isEmpty && audio == nil && !recording {
+      add("Проверить сочетания…", #selector(preferences))
+    }
     if busy { add("Отменить", #selector(cancel)) }
     add("Показать или скрыть", #selector(toggle), .toggleAnswer)
     menu.addItem(.separator())
-    add("Настройки…", #selector(preferences))
+    if audio == nil && !recording {
+      add("Настройки…", #selector(preferences))
+    } else {
+      add("Показать запись", #selector(preferences))
+    }
     menu.addItem(
       withTitle: "Выйти", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
-    item?.menu = menu
   }
+  func commit(_ newValue: Settings, key: String, requestAccess: Bool) throws {
+    try newValue.save(key: key)
+    apply(newValue)
+    if requestAccess {
+      let openingSystemSettings = setup.requested
+      setup.requestAccess()
+      if !openingSystemSettings && !setup.screenAllowed { preferences() }
+    }
+  }
+
+  func apply(_ newValue: Settings) {
+    if settings != newValue {
+      cancel()
+      voiceApproved = false
+    }
+    settings = newValue
+    configured = true
+    prefs?.makeFirstResponder(nil)
+    prefs?.close()
+    prefs = nil
+    setup.retry()
+    if !panel.isVisible { NSApp.deactivate() }
+  }
+
   @objc func preferences() {
+    // Keep the recording controls available until the user stops or cancels.
+    guard audio == nil && !recording else {
+      panel.present()
+      return
+    }
+    setup.refreshAccess()
+    setup.retry()
+    setup.tested = nil
+    if !busy { panel.orderOut(nil) }
     if prefs?.isVisible != true {
       let window = NSWindow(
-        contentRect: NSRect(x: 0, y: 0, width: 500, height: 630),
+        contentRect: NSRect(x: 0, y: 0, width: 518, height: 500),
         styleMask: [.titled, .closable], backing: .buffered, defer: false)
       window.isReleasedWhenClosed = false
-      window.title = "LumaKey"
+      window.title = "Настройки LumaKey"
+      window.titleVisibility = .hidden
+      window.titlebarAppearsTransparent = true
+      window.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
       window.sharingType = .none
       window.contentView = NSHostingView(
-        rootView: Preferences(draft: settings) { [weak self] newValue in
-          guard let self else { return }
-          if self.settings != newValue {
-            self.cancel()
-            self.voiceApproved = false
-          }
-          self.settings = newValue
-          self.configured = true
-          self.menu()
-          self.prefs?.close()
-          self.prefs = nil
+        rootView: Preferences(draft: settings, setup: setup) {
+          [weak self] newValue, key, requestAccess in
+          try self?.commit(newValue, key: key, requestAccess: requestAccess)
         })
       window.center()
       prefs = window
@@ -102,7 +214,7 @@ import SwiftUI
     } else if prefs?.isVisible == true {
       prefs?.orderOut(nil)
     } else {
-      panel.orderFrontRegardless()
+      panel.present()
     }
   }
   @objc func cancel() {
@@ -165,23 +277,32 @@ import SwiftUI
     return ok && !panel.isVisible
   }
   @objc func screen() {
-    guard configured else {
+    guard configured, prefs?.isVisible != true else {
       preferences()
       return
     }
-    guard audio == nil else { return }
+    guard audio == nil else {
+      panel.present()
+      return
+    }
+    setup.refreshAccess()
+    guard setup.screenAllowed else {
+      preferences()
+      return
+    }
     let id = begin("Снимаю…")
     let display = settings.display
-    panel.orderFrontRegardless()
+    panel.present()
     job = Task {
       do {
-        let data = try await ScreenInput.png(display: display)
+        try Task.checkCancellation()
+        let data = try await capture(display)
         try await send(.png(data), id)
       } catch { finish(id, error: error) }
     }
   }
   @objc func voice() {
-    guard configured else {
+    guard configured, prefs?.isVisible != true else {
       preferences()
       return
     }
@@ -211,6 +332,11 @@ import SwiftUI
       cancel()
       return
     }
+    setup.refreshAccess()
+    guard setup.screenAllowed else {
+      preferences()
+      return
+    }
     if !voiceApproved {
       let alert = NSAlert()
       alert.messageText = "Записать звук из \(settings.call)?"
@@ -228,7 +354,7 @@ import SwiftUI
       self.finish(id, error: AssistantError("Аудиопоток прерван. Проверь приложение звонка."))
     }
     audio = current
-    panel.orderFrontRegardless()
+    panel.present()
     job = Task {
       do {
         try await current.start(bundleID: settings.source)

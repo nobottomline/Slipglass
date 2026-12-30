@@ -18,10 +18,9 @@ import AudioToolbox
 
   public static func png(display: Bool) async throws -> Data {
     guard CGPreflightScreenCaptureAccess() else {
-      CGRequestScreenCaptureAccess()
-      throw AssistantError("Allow Screen Recording in System Settings, then retry.")
+      throw AssistantError("Разреши запись экрана для LumaKey в настройках macOS.")
     }
-    let unavailable = AssistantError("Focus the window you want to capture and retry.")
+    let unavailable = AssistantError("Перейди в нужное окно и повтори снимок.")
     let windowID = display ? nil : target()
     let pt = NSEvent.mouseLocation
     let screenID =
@@ -168,7 +167,7 @@ private final class AudioOutput: NSObject, SCStreamOutput, SCStreamDelegate, @un
   }
   public func start(bundleID: String) async throws {
     let unavailable = AssistantError(
-      "Open the selected desktop call app and grant recording access.")
+      "Открой выбранное приложение звонка и разреши запись системного звука.")
     guard ["com.hnc.Discord", "us.zoom.xos"].contains(bundleID) else { throw unavailable }
     let content = try await SCShareableContent.excludingDesktopWindows(
       true, onScreenWindowsOnly: false)

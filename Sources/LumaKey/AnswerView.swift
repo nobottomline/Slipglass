@@ -58,6 +58,23 @@ struct WebAnswer: NSViewRepresentable {
   override var canBecomeKey: Bool { true }
   override func cancelOperation(_ sender: Any?) { escape?() }
   var escape: (() -> Void)?
+  func present() {
+    if isMiniaturized { deminiaturize(nil) }
+    if let screen = NSScreen.screens.first(where: {
+      NSMouseInRect(NSEvent.mouseLocation, $0.frame, false)
+    }) {
+      let area = screen.visibleFrame
+      if !area.contains(frame) {
+        let size = NSSize(
+          width: min(frame.width, area.width), height: min(frame.height, area.height))
+        let target = NSRect(
+          x: max(area.minX, area.maxX - size.width - 22),
+          y: max(area.minY, area.maxY - size.height - 24), width: size.width, height: size.height)
+        setFrame(target, display: false)
+      }
+    }
+    orderFrontRegardless()
+  }
   init(view: AnswerView) {
     super.init(
       contentRect: NSRect(x: 0, y: 0, width: 420, height: 415),
