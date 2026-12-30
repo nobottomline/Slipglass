@@ -157,7 +157,17 @@ on process exit. Older settings retain manual activation. The menu item is
 an independent system surface, so remove it entirely when its visibility
 policy calls for that. Panel controls and Finder reopen remain available.
 
-Confirm voice capture inside the existing panel. Cancel restores prior
-visibility without exposing a hidden chat. Keep a visible recording timer
+By default, confirm voice capture inside the existing panel. Cancel restores
+prior visibility without exposing a hidden chat. Keep a visible recording timer
 or red menu item. A protection change or hiding the last indicator cancels
 the recording without sending it. No raw audio is sent before submission.
+
+### One-press voice capture in 0.3.5
+
+Instant recording is a saved opt-in. Older settings keep the first in-panel
+confirmation. Both paths use the same filtered call audio stream and timeout.
+A second press before the stream becomes ready cancels startup. Once the
+timer is visible, a second press stops capture and submits one recording.
+Keep the recording window through completion so key repeats cannot replace
+an in-flight answer. Removing the last indicator cancels capture regardless
+of whether Zoom compatibility is automatic.

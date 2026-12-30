@@ -3,6 +3,14 @@ import KeyboardShortcuts
 import LumaCore
 import SwiftUI
 
+@MainActor protocol CallRecording: AnyObject {
+  func start(bundleID: String) async throws
+  func stop() async throws -> Data
+  func cancel()
+}
+
+extension CallAudio: CallRecording {}
+
 @MainActor
 final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelegate,
   ObservableObject
@@ -43,7 +51,10 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
   private var zoomSession: NSRunningApplication?
   private var timer: Task<Void, Never>?
   private(set) var job: Task<Void, Never>?
-  private var audio: CallAudio?
+  var makeRecorder: (@escaping @MainActor @Sendable () -> Void) -> any CallRecording = {
+    CallAudio(interrupted: $0)
+  }
+  private var audio: (any CallRecording)?
   private var codex: CodexSession?
   private var regenerating: Int?
   var clipboard = NSPasteboard.general
@@ -158,8 +169,11 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
     case .never: visible = false
     }
     guard visible else {
-      if let item { NSStatusBar.system.removeStatusItem(item) }
-      item = nil
+      if let item {
+        NSStatusBar.system.removeStatusItem(item)
+        self.item = nil
+        if !panel.isVisible && (audio != nil || recording) { stopWork() }
+      }
       return
     }
     if item == nil { item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength) }
@@ -329,6 +343,8 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
     var prior = settings
     prior.automaticZoom = newValue.automaticZoom
     prior.menuIcon = newValue.menuIcon
+    prior.instantVoice = newValue.instantVoice
+    if settings.instantVoice != newValue.instantVoice { voiceApproved = false }
     if prior != newValue {
       clearChat()
       voiceApproved = false
@@ -536,8 +552,12 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
       }
       return
     }
-    guard audio == nil else {
-      cancel()
+    // Keep the recording window until the answer finishes. A third key press
+    // must not interrupt the upload or begin a second capture.
+    guard window == nil else { return }
+    if audio != nil {
+      job?.cancel()
+      finish(generation, error: AssistantError("Запись ещё не началась. Дождись красного таймера."))
       return
     }
     setup.refreshAccess()
@@ -545,14 +565,14 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
       preferences()
       return
     }
-    guard voiceApproved else {
+    guard settings.instantVoice == true || voiceApproved else {
       if !confirmingVoice { panelWasVisible = panel.isVisible }
       confirmingVoice = true
       panel.present()
       return
     }
     let id = begin("Подключаюсь к \(settings.call)…")
-    let current = CallAudio { [weak self] in
+    let current = makeRecorder { [weak self] in
       guard let self, self.generation == id, self.audio != nil else { return }
       self.job?.cancel()
       self.finish(id, error: AssistantError("Аудиопоток прерван. Проверь приложение звонка."))
@@ -561,11 +581,13 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
     panel.present()
     job = Task {
       do {
+        try Task.checkCancellation()
         try await current.start(bundleID: settings.source)
         try Task.checkCancellation()
         let duration = RecordingWindow()
         window = duration
         recording = true
+        status = "Запись · 0:00"
         menu()
         timer = Task {
           while duration.canSend() {

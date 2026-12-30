@@ -53,10 +53,14 @@ shows the last shortcut received during this session and the time it arrived.
 If Option alone does not reach the app, try the Control–Option alternative
 next to the recorder. Use Reconnect Shortcuts in the menu to retry registration.
 
-The first Option S asks for confirmation inside the panel. Start only with
-participants’ consent. Subsequent presses start recording immediately until
-you quit LumaKey or change the source or provider. Press Option S again to
-send. The red timer shows recording progress. Cancel discards unsent audio.
+To start with one key press, open **Клавиши**, select the call app and
+enable **Начинать запись сразу**. Save and close Settings. Only record with
+participants’ consent. The default keeps the first confirmation in the panel.
+
+Press Option S to connect. The red timer indicates that recording has begun.
+Press Option S again to stop and send the question. A second press before
+the timer appears cancels startup without sending. Extra presses during
+submission are ignored. Cancel discards unsent audio.
 The limit is one minute. Hiding the panel keeps recording active only when
 the red menu bar indicator is available. With no menu icon, hiding the
 panel cancels recording. Switching Zoom protection also cancels recording.

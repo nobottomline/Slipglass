@@ -15,6 +15,7 @@ struct Settings: Codable, Equatable {
   }
 
   // Missing keys preserve the behavior of pre-0.3.4 installations.
+  var instantVoice: Bool?
   var automaticZoom: Bool?
   var menuIcon: IconVisibility?
   var api = false
@@ -328,7 +329,7 @@ struct Preferences: View {
     }.textFieldStyle(.roundedBorder)
   }
   private var shortcuts: some View {
-    VStack(alignment: .leading, spacing: 12) {
+    VStack(alignment: .leading, spacing: 8) {
       VStack(spacing: 0) {
         shortcut(.askScreen, "viewfinder", "Вопрос с экрана")
         Divider().padding(.leading, 45)
@@ -344,7 +345,11 @@ struct Preferences: View {
           Text("Zoom").tag("us.zoom.xos")
         }.labelsHidden().fixedSize()
       }
-      Text("Записывай с согласия участников. Микрофон не используется.").font(.callout)
+      Toggle("Начинать запись сразу", isOn: Binding(
+        get: { draft.instantVoice == true }, set: { draft.instantVoice = $0 }
+      )).toggleStyle(.switch).controlSize(.small)
+      Text("С согласия участников. Повторное нажатие отправит звук в \(draft.provider).")
+        .font(.callout).lineLimit(2)
         .foregroundStyle(.secondary)
       if !setup.unavailable.isEmpty {
         Button("Проверить ещё раз") { setup.retry() }

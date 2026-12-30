@@ -52,6 +52,22 @@ import WebKit
   exit(0)
 }
 
+@MainActor private final class RecorderFixture: CallRecording {
+  var starts = [String]()
+  var stops = 0
+  var cancellations = 0
+  var onStart: (() async -> Void)?
+  func start(bundleID: String) async throws {
+    starts.append(bundleID)
+    await onStart?()
+  }
+  func stop() async throws -> Data {
+    stops += 1
+    return Data([1, 2, 3])
+  }
+  func cancel() { cancellations += 1 }
+}
+
 private final class ReplyFixture: URLProtocol, @unchecked Sendable {
   override class func canInit(with request: URLRequest) -> Bool { true }
   override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
@@ -246,6 +262,82 @@ extension Assistant {
             base: "https://example.org/\(reply)", model: "fixture", key: "fixture", session: session
           )
         }
+        let recorder = RecorderFixture()
+        makeRecorder = { _ in recorder }
+        var quick = settings
+        quick.instantVoice = true
+        quick.source = "us.zoom.xos"
+        UserDefaults.standard.set(try JSONEncoder().encode(quick), forKey: "settings")
+        apply(quick)
+        try check(Settings.load()?.instantVoice == true, "persist instant recording preference")
+        try press(.askCall)
+        await job?.value
+        try check(
+          !confirmingVoice && recording && panel.isVisible && NSApp.modalWindow == nil
+            && recorder.starts == ["us.zoom.xos"] && self.status.hasPrefix("Запись"),
+          "first Option S immediately starts Zoom audio with a timer")
+        await Task.yield()
+        try export(panel, "recording")
+        try press(.askCall)
+        try press(.askCall)
+        await job?.value
+        try check(
+          !busy && !recording && recorder.stops == 1 && recorder.starts.count == 1
+            && reply == 43 && history.count == 1 && text == "42",
+          "second Option S sends once and an extra press during stop is ignored")
+        try press(.askCall)
+        await job?.value
+        try check(recording && recorder.starts.count == 2, "next question starts immediately")
+        cancel()
+        try check(
+          !recording && recorder.cancellations == 1 && recorder.stops == 1 && reply == 43,
+          "cancel discards the recording without sending")
+        try press(.askCall)
+        let connecting = job
+        try press(.askCall)
+        await connecting?.value
+        try check(
+          !busy && !recording && recorder.starts.count == 2 && recorder.cancellations == 2
+            && reply == 43 && problem != nil,
+          "a second press before connection cannot leave capture running")
+        let started = AsyncStream<Void>.makeStream()
+        var resume: CheckedContinuation<Void, Never>?
+        recorder.onStart = {
+          await withCheckedContinuation { continuation in
+            resume = continuation
+            started.continuation.yield()
+          }
+        }
+        try press(.askCall)
+        let pending = job
+        var signals = started.stream.makeAsyncIterator()
+        _ = await signals.next()
+        try press(.askCall)
+        resume?.resume()
+        await pending?.value
+        recorder.onStart = nil
+        try check(
+          !busy && !recording && recorder.cancellations == 3 && recorder.stops == 1 && reply == 43,
+          "late audio startup cannot restart or submit after second press")
+        quick.menuIcon = .outsideZoom
+        quick.source = "com.hnc.Discord"
+        apply(quick)
+        try press(.askCall)
+        await job?.value
+        try press(.toggleAnswer)
+        try check(recording && !panel.isVisible && item != nil, "menu shows active recording")
+        testZoom = .current
+        NSWorkspace.shared.notificationCenter.post(
+          name: NSWorkspace.didLaunchApplicationNotification, object: NSWorkspace.shared,
+          userInfo: [NSWorkspace.applicationUserInfoKey: NSRunningApplication.current])
+        try check(
+          !recording && item == nil && recorder.cancellations == 4 && reply == 43,
+          "removing the last recording indicator cancels even with manual Zoom mode")
+        testZoom = nil
+        quick.menuIcon = .always
+        quick.instantVoice = false
+        apply(quick)
+        reply = 42
         capture = { _ in Data([1, 2]) }
         try press(.askScreen)
         await job?.value

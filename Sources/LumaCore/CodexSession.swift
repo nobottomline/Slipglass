@@ -137,7 +137,10 @@ public final class CodexSession: Sendable {
     }
     let failed = AssistantError("Codex could not finish. Check your login, model and usage limits.")
     try send("initialize", 1, [
-      "clientInfo": ["name": "lumakey", "version": "0.3.4"],
+      "clientInfo": [
+        "name": "lumakey",
+        "version": Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev",
+      ],
       "capabilities": ["experimentalApi": true],
     ])
     var bytes = Data()
