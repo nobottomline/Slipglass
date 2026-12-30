@@ -126,6 +126,14 @@ the panel before and after reopening it. The receiving phone showed only
 the underlying counter. The result applies only to the tested Zoom and
 macOS configuration.
 
+The installed LumaKey 0.3.3 build also passed a whole-display share with
+Zoom Workplace 7.1.9 (88375) on macOS 15.7.3. With Use Mac System Picker
+and LumaKey’s Zoom mode enabled, the presenter pressed Option Z and saw
+the empty answer panel on the Mac. A participant viewing the share on a
+phone saw the desktop behind it. Repeat this check after updates or a
+source change. This check covered only the empty panel. A populated chat,
+Settings, meeting recordings and Discord remain unverified.
+
 The compatibility option therefore requires explicit consent for one
 running Zoom process. Both windows leave the screen before their mask
 changes. Reopening requires user action. Warn about existing content and
