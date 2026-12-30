@@ -55,6 +55,29 @@ During a recording, the menu bar icon turns red. Opening Settings brings back
 the recording controls. Cancel discards unsent audio. Stop and Send submits it. Hiding the
 panel leaves recording active. Unsent audio expires after one minute.
 
+## Share the desktop in Zoom
+
+If Zoom is already sharing the monitor, stop sharing before opening LumaKey.
+Sharing a monitor directly can expose the answer panel even when a macOS
+screenshot omits it.
+
+1. On the display you want to present, open the LumaKey menu and choose
+   **Открыть «Экран для показа»**. Confirm to start a local video preview.
+2. In Zoom, share the individual window **Экран для показа**. Selecting the
+   monitor or all LumaKey windows can expose answers. Keep the preview open
+   behind your other windows.
+3. Check the audience view with an empty panel. Switch apps and press
+   Option Z to check the panel stays out of the presentation. Other apps,
+   meeting controls and notifications may appear.
+4. Stop sharing in Zoom, then choose **Закрыть окно показа** in LumaKey.
+   Closing the window also stops local capture. Ending the Zoom meeting
+   alone does not close the local preview.
+
+The preview excludes LumaKey windows on the selected display. It sends no
+video to the model and captures no sound. The screen and voice shortcuts
+still send the question you request. If you need only one application,
+share that application's window directly in Zoom.
+
 ## Privacy
 
 - Get participants' consent before recording. Choose the desktop call app in Settings.
@@ -74,6 +97,19 @@ panel leaves recording active. Unsent audio expires after one minute.
   share a specific window and verify the audience view. Hide the panel before capturing a display.
 
 ## Checks
+
+On an unlocked test desktop with screen recording access for the terminal,
+run the following check. It captures a small area of a generated pattern behind
+a second window, verifies the live output, and checks cancellation and cleanup.
+
+```sh
+mkdir -p .build
+swiftc -D PRESENTATION_CHECK -swift-version 6 -target "$(uname -m)-apple-macos15.0" \
+  Sources/LumaKey/Presentation.swift script/CheckPresentation.swift -o .build/testPresentation
+.build/testPresentation
+```
+
+This check does not test Zoom's capture settings or the remote participant view.
 
 `swift test` runs synthetic checks. `LUMA_CHECK_CODEX=1 swift test --filter syntheticVoice`
 also sends synthetic speech using the local ChatGPT account and consumes quota.

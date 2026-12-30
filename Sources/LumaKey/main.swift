@@ -33,6 +33,7 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
   let renderer = Renderer()
   lazy var panel = AnswerPanel(view: AnswerView(app: self))
   let setup = SetupStatus()
+  let presentation = Presentation()
   var apiProvider: (Settings) throws -> HTTPProvider = { settings in
     try HTTPProvider(
       base: settings.base, model: settings.apiModel, key: Credentials.read(settings.base))
@@ -69,6 +70,14 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
     let button = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     item = button
     setup.changed = { [weak self] in self?.menu() }
+    presentation.changed = { [weak self] in self?.menu() }
+    presentation.failed = {
+      let alert = NSAlert()
+      alert.messageText = "Окно показа недоступно"
+      alert.informativeText =
+        "Проверь доступ к записи экрана и открой окно показа снова. При показе монитора участники увидят LumaKey."
+      alert.runModal()
+    }
     #if SETUP_CHECK
       runSetupChecks()
       return
@@ -142,13 +151,16 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
     return false
   }
   func applicationWillTerminate(_ notification: Notification) {
+    presentation.stop()
     setup.shortcuts.stop()
     stopWork()
   }
 
   private func menu() {
     item?.button?.image = NSImage(
-      systemSymbolName: recording ? "record.circle.fill" : "square.stack.3d.up.fill",
+      systemSymbolName: recording
+        ? "record.circle.fill"
+        : (presentation.active ? "rectangle.on.rectangle" : "square.stack.3d.up.fill"),
       accessibilityDescription: "LumaKey")
     item?.button?.contentTintColor = recording ? .systemRed : nil
     let menu = NSMenu()
@@ -183,6 +195,12 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
     if busy { add("Отменить", #selector(cancel)) }
     add(panel.isVisible ? "Скрыть ответ" : "Показать ответ", #selector(toggle), .toggleAnswer)
     menu.addItem(.separator())
+    if presentation.active {
+      add("Закрыть окно показа", #selector(togglePresentation))
+    } else {
+      add("Открыть «Экран для показа»", #selector(togglePresentation))
+    }
+    menu.addItem(.separator())
     let last = setup.lastPress.map { "Получено " + $0 } ?? "Нажатий пока нет"
     menu.addItem(withTitle: last, action: nil, keyEquivalent: "")
     add("Переподключить клавиши", #selector(refreshShortcuts))
@@ -195,6 +213,30 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
     menu.addItem(
       withTitle: "Выйти", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
   }
+  @objc func togglePresentation() {
+    if presentation.active {
+      presentation.stop()
+      return
+    }
+    setup.refreshAccess()
+    guard setup.screenAllowed else {
+      preferences()
+      return
+    }
+    guard
+      let screen = NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) })
+        ?? NSScreen.main
+    else { return }
+    let alert = NSAlert()
+    alert.messageText = "Показать рабочий стол без LumaKey"
+    alert.informativeText =
+      "В Zoom выбери окно «Экран для показа». Если выбрать монитор, участники увидят LumaKey.\n\nВ окне будут видны остальные приложения и уведомления. Проверь предпросмотр перед показом."
+    alert.addButton(withTitle: "Открыть окно")
+    alert.addButton(withTitle: "Отмена")
+    guard alert.runModal() == .alertFirstButtonReturn else { return }
+    presentation.start(on: screen)
+  }
+
   func commit(_ newValue: Settings, key: String, requestAccess: Bool) throws {
     try newValue.save(key: key)
     if !key.isEmpty { clearChat() }

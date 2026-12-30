@@ -163,6 +163,14 @@ extension Assistant {
         prefs?.close()
         voice()
         try check(prefs?.isVisible == true && !busy, "missing access blocks recording")
+        prefs?.close()
+        togglePresentation()
+        try check(
+          !presentation.active && presentation.window == nil && prefs?.isVisible == true,
+          "missing access blocks presentation")
+        try check(
+          item?.menu?.items.contains { $0.action == #selector(togglePresentation) } == true,
+          "presentation command is available from the menu")
         // Exercise the permitted path without screen pixels, Keychain or a provider.
         setup.checkAccess = { true }
         capture = { _ in throw CocoaError(.userCancelled) }

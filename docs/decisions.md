@@ -82,3 +82,25 @@ Commit a new version only after a successful response. Each inactive version
 keeps its continuation so returning to it also restores later questions.
 Switching versions makes no request. The next Codex message rebuilds context
 from the selected path. Clearing the task drops all versions together.
+
+## Presenting the desktop
+
+Zoom can include the panel in a monitor share even when a local screenshot
+omits it. Apple's [window sharing flag](https://developer.apple.com/documentation/appkit/nswindow/sharingtype-swift.enum/none)
+cannot enforce another recorder's policy. The user selects a single
+presentation window in the meeting client. This keeps app switching possible
+on one display and avoids a virtual display driver.
+
+The presentation owns a separate, opt-in ScreenCaptureKit stream. It requires
+the current process in the application list, excludes its windows and other
+running instances with the same bundle identifier, and omits the menu bar.
+A stream failure closes the output. There is no unfiltered fallback.
+The window stays behind the user's work. Its video renderer drops frames under
+backpressure. The stream explicitly uses sRGB. On a wide-gamut display,
+letting two capture stages independently choose the color space can change
+even solid test colors. No frame goes to disk or to a model through this path.
+
+Closing the window, quitting, sleep, session deactivation or a display change
+ends local capture. The meeting app does not own this stream. End it manually
+after the meeting. Verify with a second participant before relying on any
+particular Zoom or Discord configuration.
