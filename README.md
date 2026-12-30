@@ -1,7 +1,16 @@
 # LumaKey
 
 Ask about a window or a short excerpt of a call from the macOS menu bar.
-Answers appear in a floating panel. Equations render with bundled KaTeX.
+The floating panel keeps the current conversation. Equations render with bundled KaTeX.
+
+## Continue a conversation
+
+Type below the answer and press Return or click the arrow. A follow-up never
+captures the screen or records sound. You can also start with a typed question.
+Scroll up to see earlier messages. Option Z hides the panel without losing
+your draft. Use the pencil to clear the conversation. A new screenshot or
+recording starts a separate conversation. Changing providers or credentials
+also clears the current task.
 
 ## Try it
 
@@ -45,7 +54,11 @@ panel leaves recording active. Unsent audio expires after one minute.
   All sounds from that app can be included. LumaKey does not request microphone input.
 - A capture requires macOS Screen & System Audio Recording permission. Check the window
   before pressing the shortcut. A screen question sends an image immediately.
-- The app keeps captures in memory. The selected provider and its CLI have their own data
+- The app keeps the current conversation in memory. Codex uses one temporary
+  thread. Chat Completions sends earlier messages and the original screenshot
+  to the same endpoint with each follow-up. Follow-ups never replay audio.
+  DeepSeek uses its transcript. For inline audio APIs, the initial answer is
+  the only record of the spoken question. The selected provider and its CLI have their own data
   and retention policies. API keys live in Keychain. Settings and instructions stay in local
   preferences. Do not put secrets in instructions.
 - A visible panel can appear in screenshots and screen recordings. For private answers,

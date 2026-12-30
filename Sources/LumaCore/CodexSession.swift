@@ -1,11 +1,16 @@
 import Foundation
 
-// One ephemeral thread per question. Prepare it while the user speaks.
+// One ephemeral thread per task, including its text follow-ups. Prepare it while the user speaks.
 public final class CodexSession: Sendable {
   private typealias JSON = [String: Any]
   private let process = Process()
   private let input = AsyncStream<Question>.makeStream(bufferingPolicy: .bufferingOldest(1))
-  private let output = AsyncThrowingStream<String, Error>.makeStream()
+  private enum Event: Sendable {
+    case text(String)
+    case completed
+  }
+  private let output = AsyncThrowingStream<Event, Error>.makeStream()
+  @MainActor private var answering = false
   private let worker: Task<Void, Never>
 
   public static var installed: URL? {
@@ -36,26 +41,30 @@ public final class CodexSession: Sendable {
     }
   }
 
-  public func answer(_ question: Question, onText: @MainActor @Sendable (String) -> Void)
+  @MainActor public func answer(_ question: Question, onText: @MainActor @Sendable (String) -> Void)
     async throws
   {
+    try Task.checkCancellation()
+    guard !answering else { throw AssistantError("Дождись ответа на предыдущий вопрос.") }
+    answering = true
+    defer { answering = false }
     input.continuation.yield(question)
-    input.continuation.finish()
     let timeout = Task {
       try await Task.sleep(for: .seconds(90))
+      try Task.checkCancellation()
       output.continuation.finish(throwing: AssistantError("Codex timed out."))
       cancel()
     }
-    defer {
-      timeout.cancel()
-      cancel()
-    }
+    defer { timeout.cancel() }
     try await withTaskCancellationHandler {
-      for try await text in output.stream {
+      for try await event in output.stream {
         try Task.checkCancellation()
-        await onText(text)
+        switch event {
+        case .text(let text): onText(text)
+        case .completed: return
+        }
       }
-      try Task.checkCancellation()
+      throw AssistantError("Диалог Codex завершён. Начни новое задание.")
     } onCancel: {
       self.cancel()
     }
@@ -64,6 +73,7 @@ public final class CodexSession: Sendable {
   public func cancel() {
     input.continuation.finish()
     worker.cancel()
+    output.continuation.finish(throwing: CancellationError())
     Self.terminate(process)
   }
 
@@ -78,7 +88,7 @@ public final class CodexSession: Sendable {
   }
 
   private static func run(
-    _ stream: AsyncStream<Question>, _ sink: AsyncThrowingStream<String, Error>.Continuation,
+    _ stream: AsyncStream<Question>, _ sink: AsyncThrowingStream<Event, Error>.Continuation,
     _ prompt: String, _ model: String, _ url: URL, _ p: Process
   ) async throws {
     let input = Pipe()
@@ -115,6 +125,34 @@ public final class CodexSession: Sendable {
     var thread = ""
     var received = false
     var modalities = [String]()
+    var iterator = stream.makeAsyncIterator()
+    var turnRequest = 4
+    var turnID: String?
+    func submit(_ question: Question) throws {
+      func attachment(_ type: String, _ url: String) throws -> [JSON] {
+        guard modalities.contains(type) else {
+          throw AssistantError("This Codex model cannot accept \(type).")
+        }
+        return [
+          ["type": "text", "text": "Answer the questions in this attachment."],
+          ["type": type, "url": url],
+        ]
+      }
+      let parts: [JSON]
+      switch question {
+      case .text(let text): parts = [["type": "text", "text": text]]
+      case .png(let data):
+        parts = try attachment("image", "data:image/png;base64," + data.base64EncodedString())
+      case .wav(let data, _):
+        parts = try attachment("audio", "data:audio/wav;base64," + data.base64EncodedString())
+      }
+      received = false
+      turnID = nil
+      turnRequest += 1
+      try send(
+        "turn/start", turnRequest, ["threadId": thread, "effort": "low", "input": parts],
+        submission: question)
+    }
     var chunk = [UInt8](repeating: 0, count: 65536)
     while true {
       try Task.checkCancellation()
@@ -154,27 +192,11 @@ public final class CodexSession: Sendable {
           case 4:
             guard let id = (result["thread"] as? JSON)?["id"] as? String else { throw failed }
             thread = id
-            var iterator = stream.makeAsyncIterator()
-            guard let question = await iterator.next() else { throw CancellationError() }
-            let media: (String, String)
-            switch question {
-            case .png(let data):
-              media = ("image", "data:image/png;base64," + data.base64EncodedString())
-            case .wav(let data, _):
-              media = ("audio", "data:audio/wav;base64," + data.base64EncodedString())
-            }
-            guard modalities.contains(media.0) else {
-              throw AssistantError("This Codex model cannot accept \(media.0).")
-            }
-            try send(
-              "turn/start", 5,
-              [
-                "threadId": thread, "effort": "low",
-                "input": [
-                  ["type": "text", "text": "Answer the questions in this attachment."],
-                  ["type": media.0, "url": media.1],
-                ],
-              ], submission: question)
+            guard let question = await iterator.next() else { return }
+            try submit(question)
+          case turnRequest:
+            guard let id = (result["turn"] as? JSON)?["id"] as? String else { throw failed }
+            turnID = id
           default: break
           }
           continue
@@ -185,15 +207,18 @@ public final class CodexSession: Sendable {
         }
         switch obj["method"] as? String {
         case "item/agentMessage/delta":
+          guard let turnID, params["turnId"] as? String == turnID else { continue }
           if let text = params["delta"] as? String, !text.isEmpty {
             received = true
-            sink.yield(text)
+            sink.yield(.text(text))
           }
         case "turn/completed":
-          guard received, (params["turn"] as? JSON)?["status"] as? String == "completed" else {
-            throw failed
-          }
-          return
+          guard let turnID, let turn = params["turn"] as? JSON, turn["id"] as? String == turnID
+          else { continue }
+          guard received, turn["status"] as? String == "completed" else { throw failed }
+          sink.yield(.completed)
+          guard let next = await iterator.next() else { return }
+          try submit(next)
         default: break
         }
       }

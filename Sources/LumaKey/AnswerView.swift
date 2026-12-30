@@ -1,4 +1,4 @@
-import KeyboardShortcuts
+import LumaCore
 import SwiftUI
 import WebKit
 
@@ -7,6 +7,27 @@ import WebKit
   private var ready = false
   private var text = ""
   private var finished = false
+  private var previous = [[String: String]]()
+  private var user = ""
+  private var revision = 0
+  private var sentRevision = -1
+
+  func begin(_ exchanges: [Exchange], user: String) {
+    revision += 1
+    previous = exchanges.map { ["user": $0.userText, "answer": $0.answer] }
+    self.user = user
+    render("")
+  }
+
+  func reset() { begin([], user: "") }
+  func restore(_ exchanges: [Exchange]) {
+    guard let last = exchanges.last else {
+      reset()
+      return
+    }
+    begin(Array(exchanges.dropLast()), user: last.userText)
+    render(last.answer, final: true)
+  }
   private var pending: Task<Void, Never>?
   var onReady: (() -> Void)?
   override init() {
@@ -43,9 +64,13 @@ import WebKit
     }
   }
   private func flush() {
+    let prior = revision == sentRevision ? [] : previous
+    sentRevision = revision
     web.callAsyncJavaScript(
-      "await window.mathReady;window.showAnswer(text,final);if (!text) window.scrollTo(0,0)",
-      arguments: ["text": text, "final": finished], in: nil, in: .page, completionHandler: nil)
+      "await window.mathReady; window.showThread(revision, previous, user, text, final)",
+      arguments: [
+        "revision": revision, "previous": prior, "user": user, "text": text, "final": finished,
+      ], in: nil, in: .page, completionHandler: nil)
   }
 }
 struct WebAnswer: NSViewRepresentable {
@@ -56,6 +81,23 @@ struct WebAnswer: NSViewRepresentable {
 
 @MainActor final class AnswerPanel: NSPanel {
   override var canBecomeKey: Bool { true }
+  // This accessory app has no main Edit menu to dispatch text shortcuts.
+  override func performKeyEquivalent(with event: NSEvent) -> Bool {
+    if event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
+      let editor = firstResponder as? NSTextView, editor.isFieldEditor
+    {
+      switch event.charactersIgnoringModifiers {
+      case "a": editor.selectAll(nil)
+      case "c": editor.copy(nil)
+      case "v": editor.pasteAsPlainText(nil)
+      case "x": editor.cut(nil)
+      case "z": editor.undoManager?.undo()
+      default: return super.performKeyEquivalent(with: event)
+      }
+      return true
+    }
+    return super.performKeyEquivalent(with: event)
+  }
   override func cancelOperation(_ sender: Any?) { escape?() }
   var escape: (() -> Void)?
   func present() {
@@ -118,6 +160,12 @@ struct AnswerView: View {
           }.help("Отменить")
         }
         Button {
+          app.clearChat()
+        } label: {
+          Image(systemName: "square.and.pencil").frame(width: 18)
+        }.disabled(app.busy || (!app.hasChat && app.draft.isEmpty && app.problem == nil))
+          .help("Новый диалог")
+        Button {
           NSPasteboard.general.clearContents()
           NSPasteboard.general.setString(app.text, forType: .string)
           copied = true
@@ -142,8 +190,8 @@ struct AnswerView: View {
       }.buttonStyle(.plain).padding(.horizontal, 18).frame(height: 46)
       Divider()
       ZStack {
-        WebAnswer(renderer: app.renderer).opacity(app.text.isEmpty ? 0 : 1)
-        if app.text.isEmpty {
+        WebAnswer(renderer: app.renderer).opacity(app.hasChat ? 1 : 0)
+        if !app.hasChat {
           VStack(spacing: 13) {
             if app.recording {
               Image(systemName: "waveform").font(.system(size: 33)).foregroundStyle(.red)
@@ -159,21 +207,46 @@ struct AnswerView: View {
               Button("Настройки") { app.preferences() }
             } else {
               Image(systemName: "viewfinder").font(.largeTitle).foregroundStyle(.teal)
-              Text("Вопрос с экрана или из звонка").font(.headline)
-              Text("Используй сочетание клавиш или меню LumaKey.").foregroundStyle(.secondary)
+              Text("Задай вопрос").font(.headline)
+              Text("Напиши его ниже или сними окно со заданием.").foregroundStyle(.secondary)
             }
           }.padding(24)
         }
       }.frame(maxWidth: .infinity, maxHeight: .infinity)
-      Divider()
-      HStack(spacing: 7) {
-        Circle().fill(app.problem != nil || app.recording ? Color.red : .teal).frame(
-          width: 7, height: 7)
-        Text(app.problem != nil && !app.text.isEmpty ? "Ответ прерван" : app.status).lineLimit(1)
-        Spacer()
-        Text(app.settings.provider).lineLimit(1)
-      }.font(.system(size: 12)).foregroundStyle(.secondary).padding(.horizontal, 18).frame(
-        height: 36)
+      if app.lostAttachment {
+        Text("После прерывания доступен только текст переписки.")
+          .font(.callout).foregroundStyle(.secondary).padding(.horizontal, 16).padding(.vertical, 3)
+      }
+      if let error = app.problem, app.hasChat {
+        Text(error).font(.callout).foregroundStyle(.red).lineLimit(2)
+          .help(error).padding(.horizontal, 16).padding(.vertical, 4)
+      }
+      if app.recording {
+        Label(app.status, systemImage: "record.circle.fill").foregroundStyle(.red)
+          .font(.callout.monospacedDigit()).frame(height: 58)
+      } else {
+        HStack(spacing: 10) {
+          TextField(app.hasChat ? "Уточнить по заданию…" : "Задать вопрос…", text: $app.draft)
+            .textFieldStyle(.plain).font(.system(size: 14))
+            .onSubmit { app.submit() }
+            .accessibilityLabel("Сообщение")
+          Button {
+            app.submit()
+          } label: {
+            Image(systemName: "arrow.up").font(.system(size: 14, weight: .semibold))
+              .foregroundStyle(app.canSubmit ? Color.white : Color.secondary)
+              .frame(width: 28, height: 28)
+              .background(
+                app.canSubmit
+                  ? Color(red: 0.03, green: 0.49, blue: 0.45) : Color.secondary.opacity(0.13),
+                in: Circle())
+          }.buttonStyle(.plain).disabled(!app.canSubmit).help("Отправить ↵")
+            .accessibilityLabel("Отправить")
+        }.padding(.leading, 14).padding(.trailing, 7).frame(height: 42)
+          .background(.background, in: RoundedRectangle(cornerRadius: 15))
+          .overlay(RoundedRectangle(cornerRadius: 15).stroke(.quaternary))
+          .padding(.horizontal, 14).padding(.bottom, 12).padding(.top, 4)
+      }
     }.frame(minWidth: 330, minHeight: 270)
   }
 }

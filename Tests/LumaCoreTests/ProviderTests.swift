@@ -83,3 +83,40 @@ private final class FixtureTransport: URLProtocol, @unchecked Sendable {
   #expect(throws: AssistantError.self) { try inline.checkChatSubmission(question) }
   try deep.checkChatSubmission(question)
 }
+
+@Test @MainActor func followUpMessages() async throws {
+  let config = URLSessionConfiguration.ephemeral
+  config.protocolClasses = [FixtureTransport.self]
+  let session = URLSession(configuration: config)
+  defer { session.invalidateAndCancel() }
+  let client = try HTTPProvider(
+    base: "https://example.org/v1", model: "fixture", key: "fixture", session: session)
+  let image = Question.png(Data([1, 2]))
+  let history = [
+    Exchange(question: image, answer: "42"), Exchange(question: .text("Double it"), answer: "84"),
+  ]
+  let request = try await client.makeRequest(.text("Again"), prompt: "Test", history: history)
+  let data = try #require(request.httpBody)
+  let json = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+  let messages = try #require(json["messages"] as? [[String: Any]])
+  #expect(
+    messages.compactMap { $0["role"] as? String } == [
+      "system", "user", "assistant", "user", "assistant", "user",
+    ])
+  let content = try #require(messages[1]["content"] as? [[String: Any]])
+  #expect(content[0]["type"] as? String == "image_url")
+  #expect(
+    messages.compactMap { $0["content"] as? String } == ["Test", "42", "Double it", "84", "Again"])
+  let deep = try HTTPProvider(
+    base: "https://api.deepseek.com/v1", model: "fixture", key: "fixture", session: session)
+  let original = try await deep.answer(.wav(Data([1, 2])), prompt: "Test") { _ in }
+  let followUp = try await deep.makeRequest(
+    .text("Again"), prompt: "Test", history: [Exchange(question: original, answer: "42")])
+  let body = try #require(followUp.httpBody)
+  #expect(String(decoding: body, as: UTF8.self).contains("What is six times seven?"))
+  #expect(!String(decoding: body, as: UTF8.self).contains("input_audio"))
+  await #expect(throws: AssistantError.self) {
+    try await client.makeRequest(
+      .text("Again"), prompt: "Test", history: [Exchange(question: .wav(Data([1])), answer: "42")])
+  }
+}

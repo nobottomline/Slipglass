@@ -1,6 +1,7 @@
 import Foundation
 
 public enum Question: Sendable {
+  case text(String)
   case png(Data)
   case wav(Data, window: RecordingWindow = RecordingWindow())
 
@@ -20,5 +21,18 @@ public struct RecordingWindow: Sendable {
   }
   public func canSend(at now: ContinuousClock.Instant = .now) -> Bool {
     now < start.advanced(by: .seconds(60))
+  }
+}
+
+public struct Exchange: Sendable {
+  public let question: Question
+  public let answer: String
+  public init(question: Question, answer: String) {
+    self.question = question
+    self.answer = answer
+  }
+  public var userText: String {
+    if case .text(let value) = question { return value }
+    return ""
   }
 }

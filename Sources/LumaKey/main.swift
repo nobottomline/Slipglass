@@ -9,6 +9,23 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
 {
   @Published var settings = Settings.load() ?? Settings()
   @Published var text = ""
+  @Published var draft = ""
+  @Published private(set) var history: [Exchange] = []
+  @Published private(set) var pendingText = ""
+  var hasChat: Bool { !history.isEmpty || !pendingText.isEmpty || !text.isEmpty }
+  @Published private(set) var lostAttachment = false
+  private var hasAttachment = false
+  private func interruptedTurn() {
+    if hasAttachment && !settings.api { lostAttachment = true }
+    if !pendingText.isEmpty {
+      draft = draft.isEmpty ? pendingText : pendingText + " " + draft
+    }
+    text = history.last?.answer ?? ""
+    renderer.restore(history)
+  }
+  var canSubmit: Bool {
+    !busy && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+  }
   @Published var problem: String?
   @Published var busy = false
   @Published var recording = false
@@ -16,6 +33,10 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
   let renderer = Renderer()
   lazy var panel = AnswerPanel(view: AnswerView(app: self))
   let setup = SetupStatus()
+  var apiProvider: (Settings) throws -> HTTPProvider = { settings in
+    try HTTPProvider(
+      base: settings.base, model: settings.apiModel, key: Credentials.read(settings.base))
+  }
   var capture: (Bool) async throws -> Data = { try await ScreenInput.png(display: $0) }
   private(set) var prefs: NSWindow?
   private(set) var item: NSStatusItem?
@@ -115,7 +136,7 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
   }
   func applicationWillTerminate(_ notification: Notification) {
     setup.shortcuts.stop()
-    cancel()
+    stopWork()
   }
 
   private func menu() {
@@ -169,6 +190,7 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
   }
   func commit(_ newValue: Settings, key: String, requestAccess: Bool) throws {
     try newValue.save(key: key)
+    if !key.isEmpty { clearChat() }
     apply(newValue)
     if requestAccess {
       let openingSystemSettings = setup.requested
@@ -179,7 +201,7 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
 
   func apply(_ newValue: Settings) {
     if settings != newValue {
-      cancel()
+      clearChat()
       voiceApproved = false
     }
     settings = newValue
@@ -230,7 +252,30 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
       panel.present()
     }
   }
+  func clearChat() {
+    stopWork()
+    history = []
+    hasAttachment = false
+    lostAttachment = false
+    text = ""
+    draft = ""
+    pendingText = ""
+    problem = nil
+    renderer.reset()
+  }
+
   @objc func cancel() {
+    if busy {
+      stopWork()
+      interruptedTurn()
+      pendingText = ""
+      problem = nil
+      if !history.isEmpty { return }
+    }
+    panel.orderOut(nil)
+  }
+
+  private func stopWork() {
     generation = UUID()
     job?.cancel()
     job = nil
@@ -241,22 +286,14 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
     codex?.cancel()
     codex = nil
     window = nil
-    if busy {
-      text = ""
-      problem = nil
-      renderer.render("")
-    }
     busy = false
     recording = false
     status = "Готово"
-    panel.orderOut(nil)
     menu()
   }
+
   private func begin(_ message: String) -> UUID {
-    cancel()
-    problem = nil
-    text = ""
-    renderer.render("")
+    clearChat()
     status = message
     busy = true
     menu()
@@ -269,8 +306,12 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
     window = nil
     audio?.cancel()
     audio = nil
-    codex?.cancel()
-    codex = nil
+    if error != nil {
+      codex?.cancel()
+      codex = nil
+      interruptedTurn()
+    }
+    pendingText = ""
     timer?.cancel()
     timer = nil
     job = nil
@@ -278,7 +319,7 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
     recording = false
     status = error == nil ? "Готово" : "Не удалось получить ответ"
     problem = error?.localizedDescription
-    renderer.render(text, final: true)
+    if error == nil { renderer.render(text, final: true) }
     menu()
   }
   func checkCancellation() -> Bool {
@@ -390,6 +431,40 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
       } catch { finish(id, error: error) }
     }
   }
+  func submit() {
+    guard canSubmit else { return }
+    guard configured, prefs?.isVisible != true else {
+      preferences()
+      return
+    }
+    let question = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+    draft = ""
+    pendingText = question
+    problem = nil
+    busy = true
+    status = "Думаю…"
+    text = ""
+    renderer.begin(history, user: question)
+    menu()
+    let id = generation
+    var input = question
+    if !settings.api && codex == nil {
+      codex = CodexSession(prompt: settings.prompt, model: settings.model)
+      if !history.isEmpty {
+        // A cancelled or failed turn ends the ephemeral process. Never upload
+        // the media again to recover a conversation.
+        let transcript = history.map { "User: " + $0.userText + "\nAssistant: " + $0.answer }
+          .joined(separator: "\n")
+        input =
+          "Earlier conversation (media no longer available):\n" + transcript + "\nNew question:\n"
+          + question
+      }
+    }
+    job = Task {
+      do { try await send(.text(input), id) } catch { finish(id, error: error) }
+    }
+  }
+
   private func send(_ question: Question, _ id: UUID) async throws {
     try Task.checkCancellation()
     guard generation == id else { return }
@@ -400,13 +475,22 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
       self.text += delta
       self.renderer.render(self.text)
     }
+    let context: Question
     if let codex {
       try await codex.answer(question, onText: receive)
+      // Codex already has the media in its current ephemeral thread.
+      if case .text = question { context = .text(pendingText) } else { context = .text("") }
     } else if settings.api {
-      let api = try HTTPProvider(
-        base: settings.base, model: settings.apiModel, key: Credentials.read(settings.base))
-      try await api.answer(question, prompt: settings.prompt, onText: receive)
+      let api = try apiProvider(settings)
+      context = try await api.answer(
+        question, prompt: settings.prompt, history: history, onText: receive)
+    } else {
+      throw AssistantError("Выбери модель в настройках.")
     }
+    try Task.checkCancellation()
+    guard id == generation else { return }
+    if history.isEmpty { hasAttachment = pendingText.isEmpty }
+    history.append(Exchange(question: context, answer: text))
     finish(id)
   }
 }

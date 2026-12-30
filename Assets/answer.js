@@ -29,8 +29,7 @@ function tokenize(source, final) {
   }
   return {text:text+source.slice(last), formulas, prefix};
 }
-window.showAnswer = function(source, final) {
-  const root = document.querySelector('main');
+window.showAnswer = function(source, final, root = document.querySelector('main')) {
   const {text, formulas, prefix} = tokenize(source, final);
   const tree = DOMPurify.sanitize(marked.parse(text, {breaks:true}), {
     RETURN_DOM_FRAGMENT:true, ALLOWED_TAGS:['p','strong','em','del','blockquote','pre','code','br','hr','ul','ol','li','h1','h2','h3','h4','table','thead','tbody','th','tr','td','sup','sub'],ALLOWED_ATTR:[]
@@ -51,4 +50,41 @@ window.showAnswer = function(source, final) {
     }));
   }
   root.replaceChildren(tree);
+};
+
+// Keep the earlier turns in place while the current answer streams.
+let revision = -1;
+let active;
+function turn(user) {
+  const section = document.createElement('section');
+  if (user) {
+    const bubble = document.createElement('div');
+    bubble.className = 'question';
+    bubble.textContent = user;
+    section.append(bubble);
+  }
+  const answer = document.createElement('article');
+  section.append(answer);
+  document.querySelector('main').append(section);
+  return answer;
+}
+
+window.showThread = function(id, previous, user, text, final) {
+  if (id < revision) return;
+  const fresh = id !== revision;
+  if (fresh) {
+    revision = id;
+    document.querySelector('main').replaceChildren();
+    for (const entry of previous) showAnswer(entry.answer, true, turn(entry.user));
+    active = turn(user);
+  }
+  const atEnd = document.documentElement.scrollHeight - innerHeight - scrollY < 38;
+  if (text || final || !user) showAnswer(text, final, active);
+  else active.textContent = 'Думаю…';
+  active.classList.toggle('thinking', !text && !final);
+  if (fresh && !previous.length) scrollTo(0, 0);
+  else if (fresh || (atEnd && user)) {
+    const top = active.parentNode.getBoundingClientRect().top + scrollY - 14;
+    scrollTo(0, Math.min(top, document.documentElement.scrollHeight));
+  }
 };

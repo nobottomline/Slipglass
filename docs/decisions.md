@@ -44,10 +44,24 @@ The one-minute deadline discards the buffer. Cancellation cannot retract data al
 
 The Codex path starts an ephemeral, read-only thread at capture time so setup can overlap
 recording. It uses the installed CLI over standard I/O and does not read login tokens.
-This is not an OS isolation boundary. Use a trusted CLI configuration. Each request has its
-own process and a bounded response lifetime. No API fallback occurs on quota or login failure.
+This is not an OS isolation boundary. Use a trusted CLI configuration. Each task has one process. Individual turns have a 90-second response deadline. No API fallback occurs on quota or login failure.
 
 The HTTPS adapter streams Chat Completions, using image_url or input_audio. The official
 DeepSeek host uses tools/asr for audio followed by a text completion on the same host.
 Keychain entries are scoped to the configured base URL and redirects are refused.
 Model availability, audio compatibility and pricing depend on the provider.
+
+## Follow-ups in the answer panel
+
+The current task owns one in-memory conversation. Hiding the panel leaves
+it intact. A new capture, explicit reset, changed settings or replacement key
+clears it. The nonactivating panel accepts typing on click. Return and the
+send button share a single submission path. Completed messages remain visible
+when a follow-up fails. Partial text never becomes part of the next request.
+
+Codex reuses its ephemeral thread across turns. Turn IDs separate streamed
+answers. Interrupting a request stops the process. The next typed message can
+recover the visible text, but the original media is no longer available.
+Stateless Chat Completions needs the previous role-tagged messages, including
+the original screenshot. A voice recording is never replayed. Keep the ASR
+transcript where available and otherwise rely on the first answer.

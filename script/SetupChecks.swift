@@ -1,6 +1,7 @@
 import AppKit
 import Carbon
 import KeyboardShortcuts
+import LumaCore
 
 @MainActor func export(_ window: NSWindow, _ name: String) throws {
   guard let view = window.contentView else { throw CocoaError(.coderInvalidValue) }
@@ -48,6 +49,26 @@ import KeyboardShortcuts
     guard status == eventHotKeyExistsErr else { exit(1) }
   }
   exit(0)
+}
+
+private final class ReplyFixture: URLProtocol, @unchecked Sendable {
+  override class func canInit(with request: URLRequest) -> Bool { true }
+  override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+  override func startLoading() {
+    let response = HTTPURLResponse(
+      url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+    client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+    let chunk = #"data: {"choices":[{"delta":{"content":"42"},"finish_reason":"stop"}]}"#
+    client?.urlProtocol(self, didLoad: Data((chunk + "\n\n").utf8))
+    client?.urlProtocolDidFinishLoading(self)
+  }
+  override func stopLoading() {}
+}
+
+@MainActor private func findField(_ view: NSView) -> NSTextField? {
+  if let field = view as? NSTextField, field.isEditable { return field }
+  for subview in view.subviews { if let field = findField(subview) { return field } }
+  return nil
 }
 
 extension Assistant {
@@ -118,19 +139,19 @@ extension Assistant {
         try check(setup.tested == .askScreen && !busy, "shortcut test never starts capture")
         await Task.yield()
         try export(editor, "keys")
-        var draft = Settings()
-        draft.instructions = "Synthetic persistence check"
+        var settingsDraft = Settings()
+        settingsDraft.instructions = "Synthetic persistence check"
         var savedBeforePrompt = false
         setup.checkAccess = { false }
-        setup.promptForAccess = { savedBeforePrompt = Settings.load() == draft }
-        try commit(draft, key: "", requestAccess: true)
+        setup.promptForAccess = { savedBeforePrompt = Settings.load() == settingsDraft }
+        try commit(settingsDraft, key: "", requestAccess: true)
         try check(savedBeforePrompt, "settings persisted before permission prompt")
         try check(prefs?.isVisible == true, "denied access keeps recovery visible")
         screen()
         voice()
         try check(!busy && prefs?.isVisible == true, "menu commands preserve setup drafts")
-        try commit(draft, key: "", requestAccess: false)
-        try check(Settings.load() == draft, "save without permission round trips")
+        try commit(settingsDraft, key: "", requestAccess: false)
+        try check(Settings.load() == settingsDraft, "save without permission round trips")
         try check(
           prefs == nil && setup.shortcuts.eventID(for: .askScreen) != nil,
           "registration survives saving")
@@ -196,6 +217,66 @@ extension Assistant {
         try press(.toggleAnswer)
         try check(panel.isVisible, "panel after restoring shortcuts")
         try press(.toggleAnswer)
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [ReplyFixture.self]
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel() }
+        apiProvider = { _ in
+          try HTTPProvider(
+            base: "https://example.org/v1", model: "fixture", key: "fixture", session: session)
+        }
+        capture = { _ in Data([1, 2]) }
+        try press(.askScreen)
+        await job?.value
+        try check(history.count == 1 && text == "42", "initial screen answer")
+        draft = "  "
+        submit()
+        try check(!busy && history.count == 1, "empty input ignored")
+        draft = "What was the first number?"
+        try press(.toggleAnswer)
+        try press(.toggleAnswer)
+        try check(
+          draft == "What was the first number?" && history.count == 1,
+          "hide keeps draft and conversation")
+        panel.makeKeyAndOrderFront(nil)
+        await Task.yield()
+        panel.contentView?.layoutSubtreeIfNeeded()
+        guard let field = findField(panel.contentView!) else {
+          try check(false, "find editable composer")
+          return
+        }
+        try check(
+          panel.makeFirstResponder(field) && field.currentEditor() != nil,
+          "composer accepts keyboard focus")
+        guard let input = field.currentEditor() as? NSTextView else {
+          throw CocoaError(.coderInvalidValue)
+        }
+        input.selectAll(nil)
+        input.insertText("Why?", replacementRange: input.selectedRange())
+        try check(draft == "Why?", "composer updates draft")
+        input.insertNewline(nil)
+        await Task.yield()
+        await job?.value
+        try check(
+          history.count == 2 && history.last?.userText == "Why?" && draft.isEmpty,
+          "Return submits one follow-up")
+        draft = "Continue"
+        submit()
+        submit()
+        await job?.value
+        try check(history.count == 3, "double submission blocked")
+        draft = "Interrupted"
+        submit()
+        draft = "Next"
+        cancel()
+        try check(
+          history.count == 3 && draft == "Interrupted Next" && panel.isVisible,
+          "cancel restores prior answer and draft")
+        try press(.askScreen)
+        await job?.value
+        try check(history.count == 1 && draft.isEmpty, "new screen starts a fresh task")
+        clearChat()
+        try check(!hasChat && history.isEmpty && draft.isEmpty, "clear discards the task")
         setup.shortcuts.stop()
         try check(
           SetupStatus.names.allSatisfy { setup.shortcuts.eventID(for: $0) == nil },

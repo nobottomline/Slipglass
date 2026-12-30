@@ -32,6 +32,7 @@ import Testing
     let content = try #require(messages.last?["content"] as? [[String: Any]])
     let kind = content.first?["type"] as? String
     switch question {
+    case .text: Issue.record("Unexpected text")
     case .png: #expect(kind == "image_url")
     case .wav: #expect(kind == "input_audio")
     }
@@ -90,6 +91,16 @@ import Testing
   var text = ""
   try await client.answer(.png(data)) { text += $0 }
   #expect(text.trimmingCharacters(in: .whitespacesAndNewlines) == "42")
+  text = ""
+  try await client.answer(.text("Multiply the FIRST number from the original image by 3.")) {
+    text += $0
+  }
+  try #require(text.trimmingCharacters(in: .whitespacesAndNewlines) == "51")
+  text = ""
+  try await client.answer(.text("Add 2 to the previous result.")) { text += $0 }
+  try #require(text.trimmingCharacters(in: .whitespacesAndNewlines) == "53")
+  client.cancel()
+
 }
 
 @Test func recordingExpiresDuringSleep() {

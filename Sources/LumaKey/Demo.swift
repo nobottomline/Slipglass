@@ -36,36 +36,31 @@ extension Assistant {
             return main.scrollWidth <= main.clientWidth;
             """#
           while renderer.web.isLoading { try await Task.sleep(for: .milliseconds(30)) }
-          let ok: Bool = await withCheckedContinuation { continuation in
-            renderer.web.callAsyncJavaScript(script, arguments: [:], in: nil, in: .page) { result in
-              continuation.resume(returning: (try? result.get() as? Bool) == true)
+          @MainActor func verifyScript(_ source: String) async throws {
+            let ok: Bool = await withCheckedContinuation { continuation in
+              renderer.web.callAsyncJavaScript(source, arguments: [:], in: nil, in: .page) {
+                result in
+                continuation.resume(returning: (try? result.get() as? Bool) == true)
+              }
             }
+            guard ok else { throw CocoaError(.coderInvalidValue) }
           }
-          guard ok else { throw CocoaError(.coderInvalidValue) }
-          let webImage = try await renderer.web.takeSnapshot(configuration: nil)
-          let panelView = panel.contentView!
-          panelView.layoutSubtreeIfNeeded()
-          let rep = panelView.bitmapImageRepForCachingDisplay(in: panelView.bounds)!
-          panelView.cacheDisplay(in: panelView.bounds, to: rep)
-          let background = NSColor.windowBackgroundColor.usingColorSpace(.sRGB)!
-          let chrome = NSImage(size: panelView.bounds.size)
-          chrome.addRepresentation(rep)
-          var frame = renderer.web.convert(renderer.web.bounds, to: panelView)
-          if panelView.isFlipped { frame.origin.y = panelView.bounds.height - frame.maxY }
-          let webRect = frame
-          let snapshot = NSImage(size: panelView.bounds.size, flipped: false) { rect in
-            background.setFill()
-            rect.fill()
-            chrome.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1)
-            background.setFill()
-            webRect.fill()
-            webImage.draw(in: webRect, from: .zero, operation: .sourceOver, fraction: 1)
-            return true
-          }
+          try await verifyScript(script)
           let dir = Bundle.main.bundleURL.deletingLastPathComponent()
-          let png = NSBitmapImageRep(data: snapshot.tiffRepresentation!)!.representation(
-            using: .png, properties: [:])!
-          try png.write(to: dir.appendingPathComponent("preview.png"))
+          try await snapshot(dir.appendingPathComponent("preview.png"))
+          let conversationScript = #"""
+            showThread(2, [{user:"",answer:"First answer"}], "<img onerror=alert(1)>", "Next", true);
+            if (document.querySelector('img') || document.querySelector('.question').textContent !== '<img onerror=alert(1)>') return false;
+            showThread(3, [{user:"",answer:String.raw`**Ответ** · \(x_1=3\), \(x_2=-\frac{1}{2}\)` }], "Почему второй корень отрицательный?", String.raw`В формуле корней берём знак минус.
+
+            \[x_2=\frac{5-7}{4}=\frac{-2}{4}=-\frac{1}{2}\]
+
+            Числитель отрицательный, а знаменатель положительный.`, true);
+            await document.fonts.ready;
+            return document.querySelectorAll('section').length === 2 && document.querySelectorAll('.katex').length === 3;
+            """#
+          try await verifyScript(conversationScript)
+          try await snapshot(dir.appendingPathComponent("followup.png"))
           toggle()
           guard !panel.isVisible, checkCancellation() else { throw CocoaError(.coderInvalidValue) }
           try Data("ok".utf8).write(to: dir.appendingPathComponent("verified"))
@@ -73,5 +68,31 @@ extension Assistant {
         NSApp.terminate(nil)
       }
     }
+  }
+  private func snapshot(_ file: URL) async throws {
+    let webImage = try await renderer.web.takeSnapshot(configuration: nil)
+    let panelView = panel.contentView!
+    panelView.layoutSubtreeIfNeeded()
+    let rep = panelView.bitmapImageRepForCachingDisplay(in: panelView.bounds)!
+    panelView.cacheDisplay(in: panelView.bounds, to: rep)
+    let background = NSColor.windowBackgroundColor.usingColorSpace(.sRGB)!
+    let chrome = NSImage(size: panelView.bounds.size)
+    chrome.addRepresentation(rep)
+    var frame = renderer.web.convert(renderer.web.bounds, to: panelView)
+    if panelView.isFlipped { frame.origin.y = panelView.bounds.height - frame.maxY }
+    let webRect = frame
+    let snapshot = NSImage(size: panelView.bounds.size, flipped: false) { rect in
+      background.setFill()
+      rect.fill()
+      chrome.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1)
+      background.setFill()
+      webRect.fill()
+      webImage.draw(in: webRect, from: .zero, operation: .sourceOver, fraction: 1)
+      return true
+    }
+
+    let png = NSBitmapImageRep(data: snapshot.tiffRepresentation!)!.representation(
+      using: .png, properties: [:])!
+    try png.write(to: file)
   }
 }

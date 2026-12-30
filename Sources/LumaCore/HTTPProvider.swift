@@ -74,32 +74,52 @@ public struct HTTPProvider: Sendable {
     if usesASR { try Task.checkCancellation() } else { try question.checkSubmission() }
   }
 
-  func makeRequest(_ question: Question, prompt: String) async throws -> URLRequest {
-    var req = request("chat/completions")
-    let content: Any
-    switch question {
-    case .png(let data):
-      content =
-        [
-          [
-            "type": "image_url",
-            "image_url": ["url": "data:image/png;base64," + data.base64EncodedString()],
-          ]
-        ] as [[String: Any]]
-    case .wav(let data, _) where usesASR:
-      content = try await transcribe(data, question: question)
-    case .wav(let data, _):
-      content =
-        [
-          [
-            "type": "input_audio",
-            "input_audio": ["data": data.base64EncodedString(), "format": "wav"],
-          ]
-        ] as [[String: Any]]
+  private func prepare(_ question: Question) async throws -> Question {
+    if case .wav(let data, _) = question, usesASR {
+      return .text(try await transcribe(data, question: question))
     }
-    let messages: [[String: Any]] = [
-      ["role": "system", "content": prompt], ["role": "user", "content": content],
-    ]
+    return question
+  }
+
+  private func content(_ question: Question) -> Any {
+    switch question {
+    case .text(let text): return text
+    case .png(let data):
+      return [
+        [
+          "type": "image_url",
+          "image_url": ["url": "data:image/png;base64," + data.base64EncodedString()],
+        ]
+      ] as [[String: Any]]
+    case .wav(let data, _):
+      return [
+        [
+          "type": "input_audio",
+          "input_audio": ["data": data.base64EncodedString(), "format": "wav"],
+        ]
+      ] as [[String: Any]]
+    }
+  }
+
+  func makeRequest(_ question: Question, prompt: String, history: [Exchange] = []) async throws
+    -> URLRequest
+  {
+    return try await chatRequest(prepare(question), prompt: prompt, history: history)
+  }
+
+  private func chatRequest(_ prepared: Question, prompt: String, history: [Exchange]) throws
+    -> URLRequest
+  {
+    var req = request("chat/completions")
+    var messages: [[String: Any]] = [["role": "system", "content": prompt]]
+    for exchange in history {
+      if case .wav = exchange.question {
+        throw AssistantError("Нельзя повторно отправлять запись.")
+      }
+      messages.append(["role": "user", "content": content(exchange.question)])
+      messages.append(["role": "assistant", "content": exchange.answer])
+    }
+    messages.append(["role": "user", "content": content(prepared)])
     req.httpBody = try JSONSerialization.data(withJSONObject: [
       "model": model, "stream": true, "messages": messages,
     ])
@@ -115,10 +135,12 @@ public struct HTTPProvider: Sendable {
     let choices: [Choice]
   }
 
-  public func answer(
-    _ question: Question, prompt: String, onText: @MainActor @Sendable (String) -> Void
-  ) async throws {
-    let req = try await makeRequest(question, prompt: prompt)
+  @discardableResult public func answer(
+    _ question: Question, prompt: String, history: [Exchange] = [],
+    onText: @MainActor @Sendable (String) -> Void
+  ) async throws -> Question {
+    let prepared = try await prepare(question)
+    let req = try chatRequest(prepared, prompt: prompt, history: history)
     try checkChatSubmission(question)
     let (bytes, response) = try await session.bytes(for: req)
     try check(response)
@@ -145,6 +167,8 @@ public struct HTTPProvider: Sendable {
       }
     }
     guard finished, received else { throw AssistantError("The response ended unexpectedly.") }
+    if case .wav = prepared { return .text("[Голосовой вопрос]") }
+    return prepared
   }
 }
 
