@@ -44,7 +44,7 @@ The one-minute deadline discards the buffer. Cancellation cannot retract data al
 
 The Codex path starts an ephemeral, read-only thread at capture time so setup can overlap
 recording. It uses the installed CLI over standard I/O and does not read login tokens.
-This is not an OS isolation boundary. Use a trusted CLI configuration. Each task has one process. Individual turns have a 90-second response deadline. No API fallback occurs on quota or login failure.
+This is not an OS isolation boundary. Use a trusted CLI configuration. A retry uses a separate process until the new answer succeeds. Individual turns have a 90-second response deadline. No API fallback occurs on quota or login failure.
 
 The HTTPS adapter streams Chat Completions, using image_url or input_audio. The official
 DeepSeek host uses tools/asr for audio followed by a text completion on the same host.
@@ -61,7 +61,24 @@ when a follow-up fails. Partial text never becomes part of the next request.
 
 Codex reuses its ephemeral thread across turns. Turn IDs separate streamed
 answers. Interrupting a request stops the process. The next typed message can
-recover the visible text, but the original media is no longer available.
+recover the visible text. Only retrying the original screen question can
+restore the screenshot after an interruption.
 Stateless Chat Completions needs the previous role-tagged messages, including
 the original screenshot. A voice recording is never replayed. Keep the ASR
 transcript where available and otherwise rely on the first answer.
+
+## Actions belong to answers
+
+Each completed answer owns its copy and retry controls. WebKit sends an
+action, a render revision and an answer index. The app rejects stale revisions
+and copies the selected source text from memory so equations survive pasting.
+
+Retry sends the original question and the visible history before it. Mutating
+a live Codex thread would include the discarded answer and any later turns.
+A new thread can use the original in-memory screenshot without recapturing.
+For speech without a transcript, the original answer supplies context.
+
+Commit a new version only after a successful response. Each inactive version
+keeps its continuation so returning to it also restores later questions.
+Switching versions makes no request. The next Codex message rebuilds context
+from the selected path. Clearing the task drops all versions together.

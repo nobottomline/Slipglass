@@ -4,7 +4,11 @@ import Foundation
 public final class CodexSession: Sendable {
   private typealias JSON = [String: Any]
   private let process = Process()
-  private let input = AsyncStream<Question>.makeStream(bufferingPolicy: .bufferingOldest(1))
+  private struct Turn: Sendable {
+    let question: Question
+    let imageInstruction: String?
+  }
+  private let input = AsyncStream<Turn>.makeStream(bufferingPolicy: .bufferingOldest(1))
   private enum Event: Sendable {
     case text(String)
     case completed
@@ -41,14 +45,17 @@ public final class CodexSession: Sendable {
     }
   }
 
-  @MainActor public func answer(_ question: Question, onText: @MainActor @Sendable (String) -> Void)
+  @MainActor public func answer(
+    _ question: Question, imageInstruction: String? = nil,
+    onText: @MainActor @Sendable (String) -> Void
+  )
     async throws
   {
     try Task.checkCancellation()
     guard !answering else { throw AssistantError("Дождись ответа на предыдущий вопрос.") }
     answering = true
     defer { answering = false }
-    input.continuation.yield(question)
+    input.continuation.yield(Turn(question: question, imageInstruction: imageInstruction))
     let timeout = Task {
       try await Task.sleep(for: .seconds(90))
       try Task.checkCancellation()
@@ -88,7 +95,7 @@ public final class CodexSession: Sendable {
   }
 
   private static func run(
-    _ stream: AsyncStream<Question>, _ sink: AsyncThrowingStream<Event, Error>.Continuation,
+    _ stream: AsyncStream<Turn>, _ sink: AsyncThrowingStream<Event, Error>.Continuation,
     _ prompt: String, _ model: String, _ url: URL, _ p: Process
   ) async throws {
     let input = Pipe()
@@ -128,13 +135,17 @@ public final class CodexSession: Sendable {
     var iterator = stream.makeAsyncIterator()
     var turnRequest = 4
     var turnID: String?
-    func submit(_ question: Question) throws {
+    func submit(_ turn: Turn) throws {
+      let question = turn.question
       func attachment(_ type: String, _ url: String) throws -> [JSON] {
         guard modalities.contains(type) else {
           throw AssistantError("This Codex model cannot accept \(type).")
         }
         return [
-          ["type": "text", "text": "Answer the questions in this attachment."],
+          [
+            "type": "text",
+            "text": turn.imageInstruction ?? "Answer the questions in this attachment.",
+          ],
           ["type": type, "url": url],
         ]
       }

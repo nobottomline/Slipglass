@@ -12,6 +12,13 @@ your draft. Use the pencil to clear the conversation. A new screenshot or
 recording starts a separate conversation. Changing providers or credentials
 also clears the current task.
 
+The two icons below each completed answer apply to that answer only.
+Copy puts the selected answer on the clipboard, including its original Markdown
+and LaTeX. The circular arrows request another answer to the same question.
+When there are multiple versions, use the arrows next to the counter to switch.
+Each version keeps its own follow-ups. Cancelling a retry keeps the current
+answer and draft.
+
 ## Try it
 
 Use macOS 15 or later, a Swift 6.2+ toolchain with the macOS SDK, Node 22+ and npm.
@@ -54,11 +61,13 @@ panel leaves recording active. Unsent audio expires after one minute.
   All sounds from that app can be included. LumaKey does not request microphone input.
 - A capture requires macOS Screen & System Audio Recording permission. Check the window
   before pressing the shortcut. A screen question sends an image immediately.
-- The app keeps the current conversation in memory. Codex uses one temporary
-  thread. Chat Completions sends earlier messages and the original screenshot
+- The app keeps the current conversation, versions and original screenshot in memory.
+  Codex normally reuses a temporary thread. A retry or a follow-up after switching
+  versions can send the original screenshot again. Chat Completions sends earlier
+  messages and the original screenshot
   to the same endpoint with each follow-up. Follow-ups never replay audio.
-  DeepSeek uses its transcript. For inline audio APIs, the initial answer is
-  the only record of the spoken question. The selected provider and its CLI have their own data
+  DeepSeek uses its transcript. Without a transcript, a retry uses the first
+  answer as context and may miss details of the spoken question. The selected provider and its CLI have their own data
   and retention policies. API keys live in Keychain. Settings and instructions stay in local
   preferences. Do not put secrets in instructions.
 - A visible panel can appear in screenshots and screen recordings. For private answers,

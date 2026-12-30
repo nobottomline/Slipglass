@@ -2,6 +2,27 @@ import LumaCore
 import SwiftUI
 import WebKit
 
+@MainActor final class MessageActions: NSObject, WKScriptMessageHandlerWithReply {
+  var handle: ((Int, Int, String) -> Bool)?
+  func userContentController(
+    _ controller: WKUserContentController, didReceive message: WKScriptMessage,
+    replyHandler: @escaping @MainActor (Any?, String?) -> Void
+  ) {
+    guard message.frameInfo.isMainFrame, let url = message.frameInfo.request.url,
+      url.isFileURL,
+      url.standardizedFileURL
+        == Bundle.main.url(forResource: "answer", withExtension: "html")?.standardizedFileURL,
+      let data = message.body as? [String: Any],
+      let revision = data["revision"] as? Int, let index = data["index"] as? Int,
+      let action = data["action"] as? String
+    else {
+      replyHandler(false, nil)
+      return
+    }
+    replyHandler(handle?(revision, index, action) ?? false, nil)
+  }
+}
+
 @MainActor final class Renderer: NSObject, WKNavigationDelegate {
   let web: WKWebView
   private var ready = false
@@ -9,30 +30,43 @@ import WebKit
   private var finished = false
   private var previous = [[String: String]]()
   private var user = ""
-  private var revision = 0
+  private(set) var revision = 0
+  let actions = MessageActions()
+  private var selection = 0
+  private var versions = 1
+  private var anchor = -1
   private var sentRevision = -1
 
-  func begin(_ exchanges: [Exchange], user: String) {
+  func begin(_ exchanges: [Exchange], user: String, last: Exchange? = nil, anchor: Int = -1) {
+    selection = last?.selected ?? 0
+    versions = last?.count ?? 1
+    self.anchor = anchor
     revision += 1
-    previous = exchanges.map { ["user": $0.userText, "answer": $0.answer] }
+    previous = exchanges.map {
+      [
+        "user": $0.userText, "answer": $0.answer, "selection": String($0.selected),
+        "versions": String($0.count),
+      ]
+    }
     self.user = user
-    render("")
+    render(last?.answer ?? "", final: last != nil)
   }
 
   func reset() { begin([], user: "") }
-  func restore(_ exchanges: [Exchange]) {
+  func restore(_ exchanges: [Exchange], anchor: Int = -1) {
     guard let last = exchanges.last else {
       reset()
       return
     }
-    begin(Array(exchanges.dropLast()), user: last.userText)
-    render(last.answer, final: true)
+    begin(Array(exchanges.dropLast()), user: last.userText, last: last, anchor: anchor)
   }
   private var pending: Task<Void, Never>?
   var onReady: (() -> Void)?
   override init() {
     let config = WKWebViewConfiguration()
     config.websiteDataStore = .nonPersistent()
+    config.userContentController.addScriptMessageHandler(
+      actions, contentWorld: .page, name: "messageAction")
     web = WKWebView(frame: .zero, configuration: config)
     super.init()
     web.navigationDelegate = self
@@ -67,9 +101,10 @@ import WebKit
     let prior = revision == sentRevision ? [] : previous
     sentRevision = revision
     web.callAsyncJavaScript(
-      "await window.mathReady; window.showThread(revision, previous, user, text, final)",
+      "await window.mathReady; window.showThread(revision, previous, user, text, final, selection, versions, anchor)",
       arguments: [
-        "revision": revision, "previous": prior, "user": user, "text": text, "final": finished,
+        "revision": revision, "previous": prior, "selection": selection, "versions": versions,
+        "anchor": anchor, "user": user, "text": text, "final": finished,
       ], in: nil, in: .page, completionHandler: nil)
   }
 }
@@ -145,7 +180,6 @@ struct WebAnswer: NSViewRepresentable {
 
 struct AnswerView: View {
   @ObservedObject var app: Assistant
-  @State private var copied = false
   var body: some View {
     VStack(spacing: 0) {
       HStack(spacing: 9) {
@@ -165,18 +199,6 @@ struct AnswerView: View {
           Image(systemName: "square.and.pencil").frame(width: 18)
         }.disabled(app.busy || (!app.hasChat && app.draft.isEmpty && app.problem == nil))
           .help("Новый диалог")
-        Button {
-          NSPasteboard.general.clearContents()
-          NSPasteboard.general.setString(app.text, forType: .string)
-          copied = true
-          Task {
-            try? await Task.sleep(for: .seconds(1))
-            copied = false
-          }
-        } label: {
-          Image(systemName: copied ? "checkmark" : "doc.on.doc").frame(width: 18)
-        }
-        .disabled(app.text.isEmpty).help("Скопировать")
         Button {
           app.preferences()
         } label: {
@@ -214,7 +236,7 @@ struct AnswerView: View {
         }
       }.frame(maxWidth: .infinity, maxHeight: .infinity)
       if app.lostAttachment {
-        Text("После прерывания доступен только текст переписки.")
+        Text("Для продолжения доступен только текст переписки.")
           .font(.callout).foregroundStyle(.secondary).padding(.horizontal, 16).padding(.vertical, 3)
       }
       if let error = app.problem, app.hasChat {

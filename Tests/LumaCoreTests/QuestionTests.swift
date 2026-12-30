@@ -100,7 +100,14 @@ import Testing
   try await client.answer(.text("Add 2 to the previous result.")) { text += $0 }
   try #require(text.trimmingCharacters(in: .whitespacesAndNewlines) == "53")
   client.cancel()
-
+  let retry = CodexSession(
+    prompt: "Only output the result in digits. Never use tools.", model: "gpt-6.3-astra")
+  text = ""
+  try await retry.answer(
+    .png(data), imageInstruction: "Multiply the FIRST number in the image by 3."
+  ) { text += $0 }
+  #expect(text.trimmingCharacters(in: .whitespacesAndNewlines) == "51")
+  retry.cancel()
 }
 
 @Test func recordingExpiresDuringSleep() {
@@ -115,4 +122,23 @@ import Testing
   let stale = RecordingWindow(start: .now.advanced(by: .seconds(-80)))
   let audio = Question.wav(Data([1]), window: stale)
   #expect(throws: AssistantError.self) { try audio.checkSubmission() }
+}
+
+@Test func answerBranches() throws {
+  var history = [
+    Exchange(question: .text("first"), answer: "original"),
+    Exchange(question: .text("second"), answer: "follow-up"),
+  ]
+  try #require(Exchange.select(in: &history, at: 1, newAnswer: "another follow-up"))
+  try #require(Exchange.select(in: &history, at: 0, newAnswer: "replacement"))
+  #expect(history.map(\.answer) == ["replacement"])
+  history.append(Exchange(question: .text("other"), answer: "third"))
+  try #require(Exchange.select(in: &history, at: 0, offset: -1))
+  #expect(history.map(\.answer) == ["original", "another follow-up"])
+  try #require(Exchange.select(in: &history, at: 1, offset: -1))
+  #expect(history.map(\.answer) == ["original", "follow-up"])
+  #expect(!Exchange.select(in: &history, at: 0, offset: -1))
+  try #require(Exchange.select(in: &history, at: 0, offset: 1))
+  #expect(history.map(\.answer) == ["replacement", "third"])
+  #expect(!Exchange.select(in: &history, at: 2, newAnswer: "ignored"))
 }

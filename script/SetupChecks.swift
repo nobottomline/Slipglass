@@ -2,6 +2,7 @@ import AppKit
 import Carbon
 import KeyboardShortcuts
 import LumaCore
+import WebKit
 
 @MainActor func export(_ window: NSWindow, _ name: String) throws {
   guard let view = window.contentView else { throw CocoaError(.coderInvalidValue) }
@@ -58,7 +59,8 @@ private final class ReplyFixture: URLProtocol, @unchecked Sendable {
     let response = HTTPURLResponse(
       url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
     client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-    let chunk = #"data: {"choices":[{"delta":{"content":"42"},"finish_reason":"stop"}]}"#
+    let value = request.url!.pathComponents[1]
+    let chunk = #"data: {"choices":[{"delta":{"content":"\#(value)"},"finish_reason":"stop"}]}"#
     client?.urlProtocol(self, didLoad: Data((chunk + "\n\n").utf8))
     client?.urlProtocolDidFinishLoading(self)
   }
@@ -221,9 +223,12 @@ extension Assistant {
         config.protocolClasses = [ReplyFixture.self]
         let session = URLSession(configuration: config)
         defer { session.invalidateAndCancel() }
+        var reply = 42
         apiProvider = { _ in
-          try HTTPProvider(
-            base: "https://example.org/v1", model: "fixture", key: "fixture", session: session)
+          defer { reply += 1 }
+          return try HTTPProvider(
+            base: "https://example.org/\(reply)", model: "fixture", key: "fixture", session: session
+          )
         }
         capture = { _ in Data([1, 2]) }
         try press(.askScreen)
@@ -272,6 +277,73 @@ extension Assistant {
         try check(
           history.count == 3 && draft == "Interrupted Next" && panel.isVisible,
           "cancel restores prior answer and draft")
+        clipboard = NSPasteboard.withUniqueName()
+        defer { clipboard.releaseGlobally() }
+        @MainActor func evaluate(_ code: String) async -> Bool {
+          await withCheckedContinuation { continuation in
+            renderer.web.callAsyncJavaScript(code, arguments: [:], in: nil, in: .page) { result in
+              continuation.resume(returning: (try? result.get() as? Bool) == true)
+            }
+          }
+        }
+        let copied = await evaluate(
+          """
+          const buttons = document.querySelectorAll('article + .actions .copy');
+          if (buttons.length !== 3) return false;
+          await buttons[1].onclick();
+          return buttons[1].title === 'Скопировано' && buttons[0].title === 'Скопировать ответ';
+          """)
+        try check(
+          copied && clipboard.string(forType: .string) == "43",
+          "copy only one answer through WebKit")
+        let stale = await evaluate(
+          """
+          return !await webkit.messageHandlers.messageAction.postMessage({revision:revision-1,index:0,action:'retry'});
+          """)
+        try check(stale && !busy, "stale action rejected")
+        let retried = await evaluate(
+          """
+          const button = document.querySelector('.retry');
+          const sent = button.onclick();
+          const locked = button.disabled && button.classList.contains('working');
+          await sent;
+          return locked;
+          """)
+        await job?.value
+        try check(
+          retried && history.count == 1 && history[0].count == 2 && history[0].selected == 1
+            && draft == "Interrupted Next", "retry first answer keeps draft and creates a branch")
+        try check(
+          act("copy", at: 0) && clipboard.string(forType: .string) == history.first?.answer
+            && history.first?.answer != "42", "copy selected variant")
+        let switched = await evaluate(
+          """
+          const button = document.querySelector('.previous');
+          if (!button || button.disabled) return false;
+          await button.onclick();
+          return true;
+          """)
+        try check(
+          switched && history.count == 3 && history.last?.userText == "Continue",
+          "restore original conversation through WebKit")
+        try check(
+          act("next", at: 0) && history.count == 1 && act("previous", at: 0),
+          "switch versions without a request")
+        try check(act("retry", at: 1) && !act("retry", at: 2), "block duplicate regeneration")
+        let cancelled = job
+        cancel()
+        await cancelled?.value
+        try check(
+          !busy && history.count == 3 && history[1].count == 1 && problem == nil,
+          "cancel retry leaves transcript unchanged")
+        let provider = apiProvider
+        apiProvider = { _ in throw AssistantError("Synthetic error") }
+        try check(act("retry", at: 1), "start failing retry")
+        await job?.value
+        try check(
+          !busy && problem != nil && history.count == 3 && history[1].count == 1
+            && draft == "Interrupted Next", "failed retry preserves answer, continuation and draft")
+        apiProvider = provider
         try press(.askScreen)
         await job?.value
         try check(history.count == 1 && draft.isEmpty, "new screen starts a fresh task")

@@ -69,20 +69,93 @@ function turn(user) {
   return answer;
 }
 
-window.showThread = function(id, previous, user, text, final) {
+const icons = {
+  copy: '<rect x="8" y="8" width="13" height="13" rx="3"/><path d="M16 8V6a3 3 0 0 0-3-3H6a3 3 0 0 0-3 3v7a3 3 0 0 0 3 3h2"/>',
+  copied: '<path d="m4 12 5 5L20 6"/>',
+  retry: '<path d="M20.5 10a8.5 8.5 0 0 0-14.7-4L3.5 8.5m0-5v5h5M3.5 14a8.5 8.5 0 0 0 14.7 4l2.3-2.5m0 5v-5h-5"/>',
+  previous: '<path d="m15 6-6 6 6 6"/>',
+  next: '<path d="m9 6 6 6-6 6"/>'
+};
+function setBusy(busy) {
+  const main = document.querySelector('main');
+  main.setAttribute('aria-busy', String(busy));
+  for (const button of main.querySelectorAll('.actions button:not(.copy)')) {
+    button.disabled = busy || button.hasAttribute('data-limit');
+  }
+}
+function actions(article, index, selected, count) {
+  const id = revision;
+  const row = document.createElement('div');
+  row.className = 'actions';
+  function button(action, label, limit = false) {
+    const item = document.createElement('button');
+    item.className = action;
+    if (limit) item.dataset.limit = '';
+    function draw(icon, title) {
+      item.classList.toggle('copied', icon === 'copied');
+      item.title = title;
+      item.setAttribute('aria-label', title);
+      item.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true">' + icons[icon] + '</svg>';
+    }
+    draw(action, label);
+    let reset;
+    item.onclick = async () => {
+      if (item.disabled || id !== revision) return;
+      if (action !== 'copy') {
+        setBusy(true);
+        if (action === 'retry') item.classList.add('working');
+      }
+      let accepted = false;
+      try {
+        accepted = await window.webkit.messageHandlers.messageAction.postMessage({revision:id,index,action});
+      } finally {
+        if (id === revision && !accepted && action !== 'copy') {
+          item.classList.remove('working');
+          setBusy(false);
+        }
+      }
+      if (accepted && action === 'copy') {
+        clearTimeout(reset);
+        draw('copied', 'Скопировано');
+        reset = setTimeout(() => draw(action, label), 1400);
+      }
+    };
+    row.append(item);
+  }
+  button('copy', 'Скопировать ответ');
+  button('retry', 'Ответить заново');
+  if (count > 1) {
+    button('previous', 'Предыдущий вариант', selected === 0);
+    row.append((selected + 1) + ' / ' + count);
+    button('next', 'Следующий вариант', selected === count - 1);
+  }
+  article.after(row);
+}
+
+window.showThread = function(id, previous, user, text, final, selection = 0, versions = 1, anchor = -1) {
   if (id < revision) return;
+  const main = document.querySelector('main');
   const fresh = id !== revision;
+  const position = () => main.children[anchor]?.getBoundingClientRect().top;
+  const oldTop = position();
   if (fresh) {
     revision = id;
-    document.querySelector('main').replaceChildren();
-    for (const entry of previous) showAnswer(entry.answer, true, turn(entry.user));
+    main.replaceChildren();
+    previous.forEach((entry, index) => {
+      const article = turn(entry.user);
+      showAnswer(entry.answer, true, article);
+      actions(article, index, Number(entry.selection || 0), Number(entry.versions || 1));
+    });
     active = turn(user);
   }
   const atEnd = document.documentElement.scrollHeight - innerHeight - scrollY < 38;
   if (text || final || !user) showAnswer(text, final, active);
   else active.textContent = 'Думаю…';
   active.classList.toggle('thinking', !text && !final);
-  if (fresh && !previous.length) scrollTo(0, 0);
+  if (final && !active.nextElementSibling) actions(active, main.children.length - 1, selection, versions);
+  if (fresh || final) setBusy(!final);
+  if (fresh && oldTop !== undefined && position() !== undefined) scrollBy(0, position() - oldTop);
+  else if (fresh && !previous.length) scrollTo(0, 0);
   else if (fresh || (atEnd && user)) {
     const top = active.parentNode.getBoundingClientRect().top + scrollY - 14;
     scrollTo(0, Math.min(top, document.documentElement.scrollHeight));

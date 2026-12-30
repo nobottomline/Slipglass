@@ -23,6 +23,7 @@ extension Assistant {
             const main=document.querySelector('main');
             if(!await window.mathReady) return false;
             const saved=main.innerHTML;
+            if(main.querySelectorAll('.actions button').length !== 2) return false;
             if(main.querySelectorAll('.katex').length!==5) return false;
             showAnswer(String.raw`\[\begin{pmatrix}1&0\\0&1\end{pmatrix}\]`,true);
             const sides=main.querySelectorAll('.delimsizing');
@@ -49,18 +50,40 @@ extension Assistant {
           let dir = Bundle.main.bundleURL.deletingLastPathComponent()
           try await snapshot(dir.appendingPathComponent("preview.png"))
           let conversationScript = #"""
-            showThread(2, [{user:"",answer:"First answer"}], "<img onerror=alert(1)>", "Next", true);
+            showThread(2, [{user:"",answer:"First answer"}], "<img onerror=alert(1)>", "Next", false);
+            if (document.querySelectorAll('.actions').length !== 1 || !document.querySelector('.retry').disabled) return false;
             if (document.querySelector('img') || document.querySelector('.question').textContent !== '<img onerror=alert(1)>') return false;
-            showThread(3, [{user:"",answer:String.raw`**Ответ** · \(x_1=3\), \(x_2=-\frac{1}{2}\)` }], "Почему второй корень отрицательный?", String.raw`В формуле корней берём знак минус.
+            window.example = (id, selection=0, versions=1) => showThread(id, [{user:"", selection, versions, answer:String.raw`**Ответ** · \(x_1=3\), \(x_2=-\frac{1}{2}\)` }], "Почему второй корень отрицательный?", String.raw`В формуле корней берём знак минус.
 
             \[x_2=\frac{5-7}{4}=\frac{-2}{4}=-\frac{1}{2}\]
 
             Числитель отрицательный, а знаменатель положительный.`, true);
+            window.example(3);
             await document.fonts.ready;
-            return document.querySelectorAll('section').length === 2 && document.querySelectorAll('.katex').length === 3;
+            return document.querySelectorAll('article + .actions').length === 2 && document.querySelectorAll('section').length === 2 && document.querySelectorAll('.katex').length === 3;
             """#
           try await verifyScript(conversationScript)
           try await snapshot(dir.appendingPathComponent("followup.png"))
+          try await verifyScript(
+            """
+            window.example(4, 1, 2);
+            return !document.querySelector('.previous').disabled && document.querySelector('.next').disabled;
+            """)
+          try await snapshot(dir.appendingPathComponent("versions.png"))
+          panel.appearance = NSAppearance(named: .darkAqua)
+          panel.setContentSize(NSSize(width: 334, height: 500))
+          panel.contentView?.layoutSubtreeIfNeeded()
+          try await verifyScript(
+            """
+            const dark = matchMedia('(prefers-color-scheme: dark)');
+            if (!dark.matches) await new Promise(resolve => {
+              dark.addEventListener('change', resolve, {once: true});
+              setTimeout(resolve, 2000);
+            });
+            return matchMedia('(prefers-color-scheme: dark)').matches && document.documentElement.scrollWidth <= innerWidth;
+            """)
+          try await snapshot(dir.appendingPathComponent("actions-dark.png"))
+          clearChat()
           toggle()
           guard !panel.isVisible, checkCancellation() else { throw CocoaError(.coderInvalidValue) }
           try Data("ok".utf8).write(to: dir.appendingPathComponent("verified"))
@@ -75,7 +98,11 @@ extension Assistant {
     panelView.layoutSubtreeIfNeeded()
     let rep = panelView.bitmapImageRepForCachingDisplay(in: panelView.bounds)!
     panelView.cacheDisplay(in: panelView.bounds, to: rep)
-    let background = NSColor.windowBackgroundColor.usingColorSpace(.sRGB)!
+    var resolved = NSColor.windowBackgroundColor
+    panel.effectiveAppearance.performAsCurrentDrawingAppearance {
+      resolved = NSColor.windowBackgroundColor.usingColorSpace(.sRGB)!
+    }
+    let background = resolved
     let chrome = NSImage(size: panelView.bounds.size)
     chrome.addRepresentation(rep)
     var frame = renderer.web.convert(renderer.web.bounds, to: panelView)

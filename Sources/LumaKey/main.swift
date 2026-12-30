@@ -44,6 +44,8 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
   private(set) var job: Task<Void, Never>?
   private var audio: CallAudio?
   private var codex: CodexSession?
+  private var regenerating: Int?
+  var clipboard = NSPasteboard.general
   private var generation = UUID()
   private var voiceApproved = false
   private var window: RecordingWindow?
@@ -53,10 +55,15 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
 
   func applicationDidFinishLaunching(_ notification: Notification) {
     NSApp.setActivationPolicy(.accessory)
+    renderer.actions.handle = { [weak self] revision, index, action in
+      guard let self, revision == self.renderer.revision else { return false }
+      return self.act(action, at: index)
+    }
     panel.escape = { [weak self] in self?.cancel() }
     if verify || CommandLine.arguments.contains("--demo") {
       settings = Settings()
       demo()
+      history = [Exchange(question: .text("Реши 2x² − 5x − 3 = 0."), answer: text)]
       if verify { return }
     }
     let button = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -265,6 +272,11 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
   }
 
   @objc func cancel() {
+    if let index = regenerating {
+      job?.cancel()
+      endRegeneration(at: index)
+      return
+    }
     if busy {
       stopWork()
       interruptedTurn()
@@ -276,6 +288,7 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
   }
 
   private func stopWork() {
+    regenerating = nil
     generation = UUID()
     job?.cancel()
     job = nil
@@ -447,25 +460,135 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
     renderer.begin(history, user: question)
     menu()
     let id = generation
-    var input = question
+    var input = Question.text(question)
+    var instruction: String?
     if !settings.api && codex == nil {
       codex = CodexSession(prompt: settings.prompt, model: settings.model)
-      if !history.isEmpty {
-        // A cancelled or failed turn ends the ephemeral process. Never upload
-        // the media again to recover a conversation.
-        let transcript = history.map { "User: " + $0.userText + "\nAssistant: " + $0.answer }
-          .joined(separator: "\n")
-        input =
-          "Earlier conversation (media no longer available):\n" + transcript + "\nNew question:\n"
-          + question
-      }
+      (input, instruction) = codexInput(input, after: history)
     }
     job = Task {
-      do { try await send(.text(input), id) } catch { finish(id, error: error) }
+      do { try await send(input, id, imageInstruction: instruction) } catch {
+        finish(id, error: error)
+      }
     }
   }
 
-  private func send(_ question: Question, _ id: UUID) async throws {
+  // A selected branch starts a fresh ephemeral thread. Only its visible prefix
+  // belongs in the request. No capture, microphone or prior audio is replayed.
+  private func codexInput(_ question: Question, after prefix: [Exchange]) -> (
+    Question, String?
+  ) {
+    guard !prefix.isEmpty, case .text(let query) = question else { return (question, nil) }
+    let transcript = prefix.map { "User: " + $0.userText + "\nAssistant: " + $0.answer }.joined(
+      separator: "\n")
+    let input = "Conversation so far:\n" + transcript + "\nNew question:\n" + query
+    if !lostAttachment, case .png(let data) = prefix[0].question {
+      return (.png(data), input)
+    }
+    return (.text(input), nil)
+  }
+
+  @discardableResult func act(_ action: String, at index: Int) -> Bool {
+    guard history.indices.contains(index) else { return false }
+    if action == "copy" {
+      clipboard.clearContents()
+      return clipboard.setString(history[index].answer, forType: .string)
+    }
+    guard !busy else { return false }
+    switch action {
+    case "previous", "next":
+      guard Exchange.select(in: &history, at: index, offset: action == "next" ? 1 : -1) else {
+        return false
+      }
+      codex?.cancel()
+      codex = nil
+      problem = nil
+      text = history.last?.answer ?? ""
+      if !settings.api && hasAttachment && history.first?.userText == "" {
+        if case .text = history[0].question { lostAttachment = true }
+      }
+      renderer.restore(history, anchor: index)
+    case "retry":
+      guard configured, prefs?.isVisible != true else {
+        preferences()
+        return false
+      }
+      regenerate(at: index)
+    default: return false
+    }
+    return true
+  }
+
+  private func regenerate(at index: Int) {
+    let prefix = Array(history.prefix(index))
+    let source = history[index]
+    var question = source.question
+    // Inline-audio providers may return no transcript. Never replay raw voice.
+    let voiceOnly =
+      index == 0 && hasAttachment
+      && (source.userText.isEmpty || source.userText == "[Голосовой вопрос]")
+    if voiceOnly, case .text = question {
+      question = .text(
+        "Give a fresh answer to the original spoken question using this previous answer as context. If the question is unclear, ask for clarification.\n"
+          + source.originalAnswer)
+    }
+    let id = generation
+    regenerating = index
+    busy = true
+    problem = nil
+    menu()
+    job = Task {
+      var result = ""
+      let collect: @MainActor @Sendable (String) -> Void = { result += $0 }
+      do {
+        try Task.checkCancellation()
+        var replacement: CodexSession?
+        if settings.api {
+          let api = try apiProvider(settings)
+          try await api.answer(question, prompt: settings.prompt, history: prefix, onText: collect)
+        } else {
+          let session = CodexSession(prompt: settings.prompt, model: settings.model)
+          replacement = session
+          let (input, caption) = codexInput(question, after: prefix)
+          try await session.answer(input, imageInstruction: caption, onText: collect)
+        }
+        try Task.checkCancellation()
+        guard generation == id else { return }
+        guard !result.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+          Exchange.select(in: &history, at: index, newAnswer: result)
+        else {
+          throw AssistantError("Не удалось получить новый ответ.")
+        }
+        codex?.cancel()
+        codex = replacement
+        if !settings.api && hasAttachment {
+          if case .png = history[0].question {
+            if index == 0 { lostAttachment = false }
+          } else {
+            lostAttachment = true
+          }
+        }
+        endRegeneration(at: index)
+      } catch {
+        guard generation == id else { return }
+        problem = error.localizedDescription
+        endRegeneration(at: index)
+      }
+    }
+  }
+
+  private func endRegeneration(at index: Int) {
+    generation = UUID()
+    regenerating = nil
+    job = nil
+    busy = false
+    text = history.last?.answer ?? ""
+    renderer.restore(history, anchor: index)
+    menu()
+  }
+
+  private func send(_ question: Question, _ id: UUID, imageInstruction: String? = nil) async throws
+  {
     try Task.checkCancellation()
     guard generation == id else { return }
     status = "Думаю…"
@@ -477,9 +600,14 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
     }
     let context: Question
     if let codex {
-      try await codex.answer(question, onText: receive)
-      // Codex already has the media in its current ephemeral thread.
-      if case .text = question { context = .text(pendingText) } else { context = .text("") }
+      try await codex.answer(question, imageInstruction: imageInstruction, onText: receive)
+      if !pendingText.isEmpty {
+        context = .text(pendingText)
+      } else if case .png = question {
+        context = question
+      } else {
+        context = .text("")
+      }
     } else if settings.api {
       let api = try apiProvider(settings)
       context = try await api.answer(
