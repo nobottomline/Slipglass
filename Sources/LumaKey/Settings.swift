@@ -10,6 +10,13 @@ extension KeyboardShortcuts.Name {
 }
 
 struct Settings: Codable, Equatable {
+  enum IconVisibility: String, Codable {
+    case always, outsideZoom, never
+  }
+
+  // Missing keys preserve the behavior of pre-0.3.4 installations.
+  var automaticZoom: Bool?
+  var menuIcon: IconVisibility?
   var api = false
   var base = "https://api.openai.com/v1"
   var codexModel = "gpt-6.3-astra"
@@ -119,12 +126,13 @@ struct Preferences: View {
                 Color(red: 0.01, green: 0.38, blue: 0.44),
               ], startPoint: .topLeading, endPoint: .bottomTrailing),
             in: RoundedRectangle(cornerRadius: 11))
-        Text("LumaKey").font(.system(size: 21, weight: .semibold, design: .rounded))
+          .accessibilityLabel("LumaKey")
         Spacer()
         Picker("Раздел", selection: $page) {
           Text("Обзор").tag(0)
           Text("Ответы").tag(1)
           Text("Клавиши").tag(2)
+          Text("Показ").tag(3)
         }.labelsHidden().pickerStyle(.segmented).fixedSize()
         Button(action: close) {
           Image(systemName: "xmark").frame(width: 20, height: 20)
@@ -136,6 +144,7 @@ struct Preferences: View {
         switch page {
         case 1: provider
         case 2: shortcuts
+        case 3: presentation
         default: overview
         }
       }.padding(.horizontal, 24).padding(.vertical, 18)
@@ -149,7 +158,7 @@ struct Preferences: View {
         } else {
           Text(
             setup.screenAllowed
-              ? "LumaKey останется в строке меню" : "Для снимков нужен доступ к экрану"
+              ? "Настройки доступны через панель ответа" : "Для снимков нужен доступ к экрану"
           ).foregroundStyle(.secondary)
         }
         Spacer()
@@ -259,6 +268,29 @@ struct Preferences: View {
       control()
     }.padding(.horizontal, 15).frame(height: 66)
   }
+  private var presentation: some View {
+    VStack(alignment: .leading, spacing: 14) {
+      Toggle("Включать режим Zoom автоматически", isOn: Binding(
+        get: { draft.automaticZoom == true }, set: { draft.automaticZoom = $0 }
+      )).toggleStyle(.switch)
+      Text("В Zoom включи Use Mac System Picker for screen sharing. Проверь пустую панель с другого устройства.")
+      Text("Пока Zoom открыт, другие программы записи могут видеть окна LumaKey.")
+        .foregroundStyle(.secondary)
+      Divider()
+      Picker("Значок в строке меню", selection: Binding(
+        get: { draft.menuIcon ?? .always }, set: { draft.menuIcon = $0 }
+      )) {
+        Text("Всегда").tag(Settings.IconVisibility.always)
+        Text("Пока Zoom закрыт").tag(Settings.IconVisibility.outsideZoom)
+        Text("Никогда").tag(Settings.IconVisibility.never)
+      }
+      Text("Без значка открой настройки в панели ответа или снова запусти LumaKey из Приложений.")
+        .foregroundStyle(.secondary)
+      Spacer(minLength: 0)
+      Button("Выйти из LumaKey") { NSApp.terminate(nil) }
+    }.font(.callout)
+  }
+
   private var provider: some View {
     VStack(alignment: .leading, spacing: 12) {
       Picker("Подключение", selection: $draft.api) {

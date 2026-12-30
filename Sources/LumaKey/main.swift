@@ -24,7 +24,7 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
     renderer.restore(history)
   }
   var canSubmit: Bool {
-    !busy && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    !busy && !confirmingVoice && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
   }
   @Published var problem: String?
   @Published var busy = false
@@ -48,7 +48,9 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
   private var regenerating: Int?
   var clipboard = NSPasteboard.general
   private var generation = UUID()
+  @Published private(set) var confirmingVoice = false
   private var voiceApproved = false
+  private var panelWasVisible = false
   private var window: RecordingWindow?
   private let expired = AssistantError("Запись удалена. Лимит — одна минута.")
   private var configured = Settings.load() != nil
@@ -67,13 +69,12 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
       history = [Exchange(question: .text("Реши 2x² − 5x − 3 = 0."), answer: text)]
       if verify { return }
     }
-    let button = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-    item = button
     setup.changed = { [weak self] in self?.menu() }
     #if SETUP_CHECK
       runSetupChecks()
       return
     #else
+      observeZoom()
       registerShortcuts()
       setup.refreshAccess()
       menu()
@@ -150,6 +151,18 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
   }
 
   private func menu() {
+    let visible: Bool
+    switch settings.menuIcon ?? .always {
+    case .always: visible = true
+    case .outsideZoom: visible = zoomSession == nil && runningZoom == nil
+    case .never: visible = false
+    }
+    guard visible else {
+      if let item { NSStatusBar.system.removeStatusItem(item) }
+      item = nil
+      return
+    }
+    if item == nil { item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength) }
     item?.button?.image = NSImage(
       systemSymbolName: recording ? "record.circle.fill" : "square.stack.3d.up.fill",
       accessibilityDescription: "LumaKey")
@@ -203,9 +216,31 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
     menu.addItem(
       withTitle: "Выйти", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
   }
+  #if SETUP_CHECK
+    var testZoom: NSRunningApplication?
+  #endif
   private var runningZoom: NSRunningApplication? {
-    NSRunningApplication.runningApplications(withBundleIdentifier: "us.zoom.xos")
-      .first { !$0.isTerminated && $0.isFinishedLaunching }
+    #if SETUP_CHECK
+      return testZoom
+    #else
+      return NSRunningApplication.runningApplications(withBundleIdentifier: "us.zoom.xos")
+        .first { !$0.isTerminated && $0.isFinishedLaunching }
+    #endif
+  }
+
+  func observeZoom() {
+    let center = NSWorkspace.shared.notificationCenter
+    center.addObserver(self, selector: #selector(zoomLaunched(_:)),
+      name: NSWorkspace.didLaunchApplicationNotification, object: nil)
+    center.addObserver(self, selector: #selector(zoomExited(_:)),
+      name: NSWorkspace.didTerminateApplicationNotification, object: nil)
+    if settings.automaticZoom == true, let app = runningZoom { setZoomSession(app) }
+  }
+
+  @objc private func zoomLaunched(_ event: Notification) {
+    guard let app = event.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+      app == runningZoom, !app.isTerminated else { return }
+    if settings.automaticZoom == true { setZoomSession(app) } else { menu() }
   }
 
   @objc private func toggleZoom() {
@@ -260,12 +295,11 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
   }
 
   func setZoomSession(_ app: NSRunningApplication?) {
-    let center = NSWorkspace.shared.notificationCenter
-    let name = NSWorkspace.didTerminateApplicationNotification
-    center.removeObserver(self, name: name, object: nil)
-    if app != nil {
-      center.addObserver(self, selector: #selector(zoomExited(_:)), name: name, object: nil)
-    }
+    // A protection change orders both windows out. Never leave a live capture
+    // without an on-screen control, including during asynchronous startup.
+    if audio != nil || recording { stopWork() }
+    panel.orderOut(nil)
+    confirmingVoice = false
     zoomSession = app
     for window in [panel, prefs] {
       (window?.contentView as? CaptureShield)?.setZoomCompatibility(app != nil)
@@ -275,8 +309,8 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
 
   @objc private func zoomExited(_ event: Notification) {
     guard let app = event.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
-      app == zoomSession else { return }
-    setZoomSession(nil)
+      app == zoomSession || app.bundleIdentifier == "us.zoom.xos" else { return }
+    if app == zoomSession { setZoomSession(nil) } else { menu() }
   }
 
   func commit(_ newValue: Settings, key: String, requestAccess: Bool) throws {
@@ -291,7 +325,11 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
   }
 
   func apply(_ newValue: Settings) {
-    if settings != newValue {
+    let changedZoom = settings.automaticZoom != newValue.automaticZoom
+    var prior = settings
+    prior.automaticZoom = newValue.automaticZoom
+    prior.menuIcon = newValue.menuIcon
+    if prior != newValue {
       clearChat()
       voiceApproved = false
     }
@@ -300,11 +338,13 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
     prefs?.makeFirstResponder(nil)
     prefs?.close()
     prefs = nil
+    if changedZoom { setZoomSession(newValue.automaticZoom == true ? runningZoom : nil) }
     setup.retry()
     if !panel.isVisible { NSApp.deactivate() }
   }
 
   @objc func preferences() {
+    confirmingVoice = false
     // Keep the recording controls available until the user stops or cancels.
     guard audio == nil && !recording else {
       panel.present()
@@ -341,11 +381,14 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
   @objc func toggle() {
     if panel.isVisible {
       panel.orderOut(nil)
+      confirmingVoice = false
+      if item == nil && (audio != nil || recording) { stopWork() }
     } else {
       panel.present()
     }
   }
   func clearChat() {
+    confirmingVoice = false
     stopWork()
     history = []
     hasAttachment = false
@@ -358,6 +401,11 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
   }
 
   @objc func cancel() {
+    if confirmingVoice {
+      if !panelWasVisible { panel.orderOut(nil) }
+      confirmingVoice = false
+      return
+    }
     if let index = regenerating {
       job?.cancel()
       endRegeneration(at: index)
@@ -454,6 +502,13 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
       } catch { finish(id, error: error) }
     }
   }
+  func approveVoice() {
+    guard confirmingVoice else { return }
+    confirmingVoice = false
+    voiceApproved = true
+    voice()
+  }
+
   @objc func voice() {
     guard configured, prefs?.isVisible != true else {
       preferences()
@@ -490,15 +545,11 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
       preferences()
       return
     }
-    if !voiceApproved {
-      let alert = NSAlert()
-      alert.messageText = "Записать звук из \(settings.call)?"
-      alert.informativeText =
-        "Записывай с согласия участников. Повторное нажатие отправит звук в \(settings.provider). Через минуту неотправленная запись удалится."
-      alert.addButton(withTitle: "Начать запись")
-      alert.addButton(withTitle: "Отмена")
-      guard alert.runModal() == .alertFirstButtonReturn else { return }
-      voiceApproved = true
+    guard voiceApproved else {
+      if !confirmingVoice { panelWasVisible = panel.isVisible }
+      confirmingVoice = true
+      panel.present()
+      return
     }
     let id = begin("Подключаюсь к \(settings.call)…")
     let current = CallAudio { [weak self] in

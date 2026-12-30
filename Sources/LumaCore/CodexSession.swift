@@ -101,13 +101,22 @@ public final class CodexSession: Sendable {
     let input = Pipe()
     let output = Pipe()
     p.executableURL = url
-    p.currentDirectoryURL = URL(fileURLWithPath: "/")
+    // Never use the user's home or a project as an implicit Codex workspace.
+    let directory = FileManager.default.temporaryDirectory.appendingPathComponent(
+      "LumaKey-" + UUID().uuidString, isDirectory: true)
+    try FileManager.default.createDirectory(
+      at: directory, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+    defer { try? FileManager.default.removeItem(at: directory) }
+    p.currentDirectoryURL = directory
     p.arguments =
       [
         "app-server", "--stdio", "-c", "mcp_servers={}", "-c", "web_search='disabled'", "-c",
         "project_doc_max_bytes=0",
       ]
-      + ["shell_tool", "view_image", "apps", "plugins", "hooks", "multi_agent", "multi_agent_v2"]
+      + [
+        "shell_tool", "view_image", "apps", "plugins", "hooks", "multi_agent", "multi_agent_v2",
+        "memories", "external_agent_memory_import",
+      ]
       .flatMap { ["--disable", $0] }
     p.standardInput = input
     p.standardOutput = output
@@ -127,7 +136,10 @@ public final class CodexSession: Sendable {
       try writer.write(contentsOf: data)
     }
     let failed = AssistantError("Codex could not finish. Check your login, model and usage limits.")
-    try send("initialize", 1, ["clientInfo": ["name": "lumakey", "version": "0.1.0"]])
+    try send("initialize", 1, [
+      "clientInfo": ["name": "lumakey", "version": "0.3.4"],
+      "capabilities": ["experimentalApi": true],
+    ])
     var bytes = Data()
     var thread = ""
     var received = false
@@ -139,7 +151,8 @@ public final class CodexSession: Sendable {
       let question = turn.question
       func attachment(_ type: String, _ url: String) throws -> [JSON] {
         guard modalities.contains(type) else {
-          throw AssistantError("This Codex model cannot accept \(type).")
+          let kind = type == "audio" ? "аудио" : "изображения"
+          throw AssistantError("Модель \(model) не принимает \(kind). Выбери GPT-6.3 Astra в настройках.")
         }
         return [
           [
@@ -177,7 +190,12 @@ public final class CodexSession: Sendable {
         bytes.removeSubrange(...nl)
         guard let obj = try JSONSerialization.jsonObject(with: line) as? JSON else { throw failed }
         if let id = obj["id"] as? Int {
-          guard let result = obj["result"] as? JSON else { throw failed }
+          guard let result = obj["result"] as? JSON else {
+            if id == 4 {
+              throw AssistantError("Не удалось открыть изолированный чат. Проверь вход и обнови Codex CLI.")
+            }
+            throw failed
+          }
           switch id {
           case 1:
             try send("initialized", nil, [:])
@@ -198,7 +216,10 @@ public final class CodexSession: Sendable {
               "thread/start", 4,
               [
                 "model": model, "modelProvider": "openai", "ephemeral": true,
-                "sandbox": "read-only", "approvalPolicy": "never", "developerInstructions": prompt,
+                "cwd": directory.path, "sandbox": "read-only", "approvalPolicy": "never",
+                "isolatedDynamicTools": true, "dynamicTools": [], "environments": [],
+                "baseInstructions": "Answer only from this conversation. Never invoke tools.",
+                "developerInstructions": prompt,
               ])
           case 4:
             guard let id = (result["thread"] as? JSON)?["id"] as? String else { throw failed }

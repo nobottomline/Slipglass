@@ -175,6 +175,34 @@ struct WebAnswer: NSViewRepresentable {
 struct AnswerView: View {
   @ObservedObject var app: Assistant
   var body: some View {
+    Group {
+      if app.confirmingVoice {
+        voiceConsent
+      } else {
+        conversation
+      }
+    }.frame(maxWidth: .infinity, maxHeight: .infinity)
+      .background(Color(nsColor: .windowBackgroundColor))
+  }
+
+  private var voiceConsent: some View {
+    VStack(spacing: 14) {
+      Image(systemName: "waveform").font(.largeTitle).foregroundStyle(.teal)
+      Text("Записать звук из \(app.settings.call)?").font(.headline)
+      Text("Записывай с согласия участников. Микрофон не записывается. Повторное нажатие отправит запись в \(app.settings.provider).")
+        .multilineTextAlignment(.center).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+      HStack(spacing: 12) {
+        Button("Отмена") { app.cancel() }
+        Button("Начать запись") { app.approveVoice() }
+          .buttonStyle(.borderedProminent).tint(.teal)
+      }.controlSize(.large)
+      Text("Лимит — 1 минута. До перезапуска приложение будет начинать запись сразу.")
+        .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
+        .fixedSize(horizontal: false, vertical: true)
+    }.padding(20).frame(maxWidth: 360)
+  }
+
+  private var conversation: some View {
     VStack(spacing: 0) {
       HStack(spacing: 9) {
         Image(systemName: "square.stack.3d.up.fill").foregroundStyle(.teal)
@@ -212,6 +240,9 @@ struct AnswerView: View {
             if app.recording {
               Image(systemName: "waveform").font(.system(size: 33)).foregroundStyle(.red)
               Text(app.settings.call).font(.headline)
+              if app.item == nil {
+                Text("Если скрыть панель, запись удалится.").font(.callout).foregroundStyle(.secondary)
+              }
               Button("Остановить и отправить") { app.voice() }.buttonStyle(.borderedProminent).tint(
                 .teal)
             } else if app.busy {

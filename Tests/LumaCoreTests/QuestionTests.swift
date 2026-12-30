@@ -69,6 +69,9 @@ import Testing
   var answer = ""
   try await client.answer(.wav(try Data(contentsOf: file))) { answer += $0 }
   #expect(answer.trimmingCharacters(in: .whitespacesAndNewlines) == "301")
+  answer = ""
+  try await client.answer(.text("Subtract one from that result.")) { answer += $0 }
+  #expect(answer.trimmingCharacters(in: .whitespacesAndNewlines) == "300")
 }
 
 @Test(.enabled(if: ProcessInfo.processInfo.environment["LUMA_CHECK_CODEX"] == "1"))

@@ -44,6 +44,10 @@ The one-minute deadline discards the buffer. Cancellation cannot retract data al
 
 The Codex path starts an ephemeral, read-only thread at capture time so setup can overlap
 recording. It uses the installed CLI over standard I/O and does not read login tokens.
+The CLI previously requested Documents access. Give each process its own empty
+temporary working directory. Start the thread there with no environments or
+dynamic tools and with explicit instructions. Disable memories and external
+memory import. These experimental options were tested with CLI 0.179.0.
 This is not an OS isolation boundary. Use a trusted CLI configuration. A retry uses a separate process until the new answer succeeds. Individual turns have a 90-second response deadline. No API fallback occurs on quota or login failure.
 
 The HTTPS adapter streams Chat Completions, using image_url or input_audio. The official
@@ -131,16 +135,29 @@ Zoom Workplace 7.1.9 (88375) on macOS 15.7.3. With Use Mac System Picker
 and LumaKey’s Zoom mode enabled, the presenter pressed Option Z and saw
 the empty answer panel on the Mac. A participant viewing the share on a
 phone saw the desktop behind it. Repeat this check after updates or a
-source change. This check covered only the empty panel. A populated chat,
+source change. A subsequent Option A and follow-up worked for the presenter.
 Settings, meeting recordings and Discord remain unverified.
 
-The compatibility option therefore requires explicit consent for one
+In 0.3.3, the compatibility option required explicit consent for one
 running Zoom process. Both windows leave the screen before their mask
 changes. Reopening requires user action. Warn about existing content and
 keep it unless the user expressly clears the conversation. Preserve the
 settings draft. Restore the default when Zoom exits or the user turns
 the option off. A running Zoom process does not indicate an active share
-or which picker was used. Never enable this automatically. A virtual display
+or which picker was used. A virtual display
 would require a private API to create the display, a separate source
 selection in Zoom and continuous capture of the original display. The
 tested configuration avoids those requirements.
+
+### Opt-in Zoom automation and recording controls in 0.3.4
+
+Users can opt in once to enable compatibility whenever Zoom runs. Apply
+the same transition at startup and on launch, and restore the video mask
+on process exit. Older settings retain manual activation. The menu item is
+an independent system surface, so remove it entirely when its visibility
+policy calls for that. Panel controls and Finder reopen remain available.
+
+Confirm voice capture inside the existing panel. Cancel restores prior
+visibility without exposing a hidden chat. Keep a visible recording timer
+or red menu item. A protection change or hiding the last indicator cancels
+the recording without sending it. No raw audio is sent before submission.

@@ -34,7 +34,9 @@ Save and focus the window you want to ask about.
 
 Choose Codex or an HTTPS Chat Completions endpoint on the Answers tab. For Codex,
 install the CLI and sign in with ChatGPT. LumaKey checks the account and input
-modalities before submitting anything. The default model is GPT-6.3 Astra.
+modalities before submitting anything. GPT-6.3 Astra accepts audio, text and
+images in the tested Codex CLI 0.179.0 catalog. GPT-6.2 Sol accepts only
+text and images. Select GPT-6.3 Astra in Answers for voice questions.
 For an API endpoint, supply a base URL ending in the provider's API version
 and a compatible model ID. API usage may be billed separately.
 
@@ -51,34 +53,35 @@ shows the last shortcut received during this session and the time it arrived.
 If Option alone does not reach the app, try the Control–Option alternative
 next to the recorder. Use Reconnect Shortcuts in the menu to retry registration.
 
-During a recording, the menu bar icon turns red. Opening Settings brings back
-the recording controls. Cancel discards unsent audio. Stop and Send submits it. Hiding the
-panel leaves recording active. Unsent audio expires after one minute.
+The first Option S asks for confirmation inside the panel. Start only with
+participants’ consent. Subsequent presses start recording immediately until
+you quit LumaKey or change the source or provider. Press Option S again to
+send. The red timer shows recording progress. Cancel discards unsent audio.
+The limit is one minute. Hiding the panel keeps recording active only when
+the red menu bar indicator is available. With no menu icon, hiding the
+panel cancels recording. Switching Zoom protection also cancels recording.
 
 ## Sharing a monitor
 
-The default video mask can also hide LumaKey on your own Mac during a
-Zoom share. For a whole-display presentation, try the following before
-opening any sensitive material.
-
-1. Open Zoom Workplace → Settings → Share Screen → Advanced. Turn on
+1. In Zoom Workplace → Settings → Share Screen → Advanced, turn on
    **Use Mac System Picker for screen sharing**.
-2. Open LumaKey in the menu bar, choose **Режим Zoom…** and confirm.
-   This item appears while Zoom Workplace is running. The panel and
-   settings leave the screen. With an existing conversation, choose to
-   keep it or explicitly clear it before testing. Keeping it means the
-   next Option Z reveals that conversation and draft.
-3. Share the entire desktop. With an empty conversation, press Option Z.
-   Check that you see the panel and a participant sees the desktop behind
-   it. Repeat after changing the source or restarting the share.
-4. Turn **Режим Zoom** off after presenting. Quitting Zoom or LumaKey
-   also resets it. Stopping a share or leaving a meeting does not.
+2. In LumaKey → Settings → **Показ**, enable automatic Zoom compatibility.
+   Choose **Пока Zoom закрыт** to hide the menu icon while Zoom is running.
+   Save. Option Z opens the panel, where the sliders button opens Settings.
+   Reopening LumaKey from Applications also opens Settings.
+3. Share the whole desktop. With an empty conversation, press Option Z.
+   Verify on a receiving device that the panel is visible only to you.
+   Repeat after updating an app or changing the source.
+4. Quit Zoom to restore the default video mask and conditional icon. Ending
+   a meeting or stopping a share leaves Zoom running.
 
-This mode disables the extra video mask for both windows. It relies on
-a legacy macOS window setting that some capture methods ignore. Another
-recorder or a different Zoom configuration may show your content.
-Menus, tooltips, system dialogs and the menu bar icon can still appear.
-Option Z hides the answer locally. Close Settings separately.
+If you prefer manual activation, leave automatic mode off and keep the icon
+visible. Choose **Режим Zoom…** from LumaKey’s menu while Zoom is running.
+
+Zoom compatibility disables the extra video mask for both LumaKey windows.
+It relies on a legacy macOS window setting that some recorders ignore. Other
+recorders or a different Zoom configuration may show your content. Tooltips,
+system dialogs and other macOS controls can still appear.
 
 ## Privacy
 

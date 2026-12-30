@@ -94,6 +94,7 @@ extension Assistant {
           UInt32(kVK_ANSI_A), UInt32(optionKey), EventHotKeyID(signature: 0x4c55_4d41, id: 1),
           GetApplicationEventTarget(), UInt32(kEventHotKeyExclusive), &ref)
         try check(status == noErr, "reserve Option A")
+        observeZoom()
         registerShortcuts()
         try check(setup.labels[.askScreen] != nil, "load screen shortcut")
         try check(
@@ -169,6 +170,19 @@ extension Assistant {
         setup.checkAccess = { true }
         capture = { _ in throw CocoaError(.userCancelled) }
         apply(Settings(api: true))
+        draft = "Unsent"
+        try press(.askCall)
+        try check(
+          confirmingVoice && panel.isVisible && !recording && !busy && NSApp.modalWindow == nil,
+          "Option S asks inside the panel without recording or opening a modal")
+        await Task.yield()
+        try export(panel, "voice")
+        try press(.askCall)
+        try check(confirmingVoice && !recording, "repeat shortcut cannot approve recording")
+        cancel()
+        try check(
+          !confirmingVoice && draft == "Unsent" && !panel.isVisible,
+          "cancel voice preserves draft without exposing a hidden chat")
         try press(.askScreen)
         try check(
           panel.isVisible && busy && prefs == nil, "screen shortcut immediately shows the panel")
@@ -356,6 +370,59 @@ extension Assistant {
         guard let host = panel.contentView as? CaptureShield else {
           throw CocoaError(.coderInvalidValue)
         }
+        var displayOptions = settings
+        displayOptions.automaticZoom = true
+        displayOptions.menuIcon = .outsideZoom
+        apply(displayOptions)
+        try check(item != nil && host.layer?.mask != nil, "default protection without Zoom")
+        recording = true
+        testZoom = .current
+        NSWorkspace.shared.notificationCenter.post(
+          name: NSWorkspace.didLaunchApplicationNotification, object: NSWorkspace.shared,
+          userInfo: [NSWorkspace.applicationUserInfoKey: NSRunningApplication.current])
+        try check(
+          item == nil && host.layer?.mask == nil && !panel.isVisible,
+          "Zoom launch removes status item and changes protection offscreen")
+        try check(!recording && job == nil, "Zoom launch cancels a recording without sending")
+        try press(.toggleAnswer)
+        try check(panel.isVisible && !panel.ignoresMouseEvents, "hotkeys work without status item")
+        try press(.askCall)
+        try check(
+          confirmingVoice && NSApp.modalWindow == nil && panel.isVisible && item == nil,
+          "Zoom mode keeps voice permission in the original panel")
+        cancel()
+        try check(
+          panel.isVisible && draft == "Synthetic draft" && history.count == 1,
+          "cancel voice restores a previously visible chat")
+        try press(.toggleAnswer)
+        try press(.askCall)
+        try press(.askCall)
+        cancel()
+        try check(
+          !panel.isVisible && draft == "Synthetic draft" && history.count == 1,
+          "cancel after two voice presses keeps the conversation hidden")
+        try press(.toggleAnswer)
+        recording = true
+        try press(.toggleAnswer)
+        try check(!recording && job == nil, "no hidden recording when status item is absent")
+        testZoom = nil
+        NSWorkspace.shared.notificationCenter.post(
+          name: NSWorkspace.didTerminateApplicationNotification, object: NSWorkspace.shared,
+          userInfo: [NSWorkspace.applicationUserInfoKey: NSRunningApplication.current])
+        try check(
+          item?.menu != nil && host.layer?.mask != nil && !panel.isVisible,
+          "Zoom quit restores menu and protection")
+        testZoom = .current
+        displayOptions.automaticZoom = false
+        apply(displayOptions)
+        displayOptions.automaticZoom = true
+        apply(displayOptions)
+        try check(item == nil && host.layer?.mask == nil, "enable with Zoom already open")
+        testZoom = nil
+        displayOptions.automaticZoom = false
+        displayOptions.menuIcon = .always
+        apply(displayOptions)
+        panel.present()
         var warned = false
         confirmZoomSession(.current) { alert in
           warned = alert.informativeText.contains("черновик") && alert.buttons.count == 3
