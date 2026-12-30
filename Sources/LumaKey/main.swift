@@ -40,6 +40,7 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
   var capture: (Bool) async throws -> Data = { try await ScreenInput.png(display: $0) }
   private(set) var prefs: NSWindow?
   private(set) var item: NSStatusItem?
+  private var zoomSession: NSRunningApplication?
   private var timer: Task<Void, Never>?
   private(set) var job: Task<Void, Never>?
   private var audio: CallAudio?
@@ -107,6 +108,7 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
   }
 
   func windowWillClose(_ notification: Notification) {
+    if let window = notification.object as? NSWindow, window === prefs { prefs = nil }
     setup.editShortcut(false)
   }
 
@@ -184,6 +186,11 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
     if busy { add("Отменить", #selector(cancel)) }
     add(panel.isVisible ? "Скрыть ответ" : "Показать ответ", #selector(toggle), .toggleAnswer)
     menu.addItem(.separator())
+    if zoomSession != nil || runningZoom != nil {
+      add("Режим Zoom" + (zoomSession == nil ? "…" : ""), #selector(toggleZoom))
+      menu.items.last?.state = zoomSession == nil ? .off : .on
+      menu.addItem(.separator())
+    }
     let last = setup.lastPress.map { "Получено " + $0 } ?? "Нажатий пока нет"
     menu.addItem(withTitle: last, action: nil, keyEquivalent: "")
     add("Переподключить клавиши", #selector(refreshShortcuts))
@@ -196,6 +203,82 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
     menu.addItem(
       withTitle: "Выйти", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
   }
+  private var runningZoom: NSRunningApplication? {
+    NSRunningApplication.runningApplications(withBundleIdentifier: "us.zoom.xos")
+      .first { !$0.isTerminated && $0.isFinishedLaunching }
+  }
+
+  @objc private func toggleZoom() {
+    if zoomSession != nil {
+      setZoomSession(nil)
+      return
+    }
+    guard let zoom = runningZoom else { return }
+    confirmZoomSession(zoom) { alert in
+      NSApp.activate(ignoringOtherApps: true)
+      return alert.runModal()
+    }
+  }
+
+  private var hasZoomContent: Bool {
+    hasChat || !draft.isEmpty || problem != nil || busy || recording || audio != nil
+  }
+
+  func confirmZoomSession(
+    _ zoom: NSRunningApplication, ask: (NSAlert) -> NSApplication.ModalResponse
+  ) {
+    let alert = NSAlert()
+    let existing = hasZoomContent
+    let canClear = existing && !busy && !recording && audio == nil
+    let notice =
+      existing
+      ? "При открытии панели будут видны текущий диалог и черновик."
+      : "Перед первым вопросом проверь пустую панель с другого устройства."
+    alert.messageText = "Включить режим Zoom?"
+    alert.informativeText = """
+      В Zoom включи Use Mac System Picker for screen sharing. \(notice)
+
+      До выхода из Zoom дополнительная защита окон будет отключена. При смене источника или в другой программе ответ и настройки могут попасть в запись.
+      """
+    alert.addButton(withTitle: existing ? "Включить с текущим чатом" : "Включить")
+    alert.addButton(withTitle: "Отмена")
+    if canClear {
+      alert.addButton(withTitle: "Очистить чат и включить").hasDestructiveAction = true
+    }
+    let before = generation
+    let previousDraft = draft
+    let response = ask(alert)
+    guard !zoom.isTerminated, existing == hasZoomContent,
+      before == generation, previousDraft == draft else { return }
+    switch response {
+    case .alertFirstButtonReturn: break
+    case .alertThirdButtonReturn where canClear && !busy && !recording && audio == nil:
+      clearChat()
+    default: return
+    }
+    setZoomSession(zoom)
+  }
+
+  func setZoomSession(_ app: NSRunningApplication?) {
+    let center = NSWorkspace.shared.notificationCenter
+    let name = NSWorkspace.didTerminateApplicationNotification
+    center.removeObserver(self, name: name, object: nil)
+    if app != nil {
+      center.addObserver(self, selector: #selector(zoomExited(_:)), name: name, object: nil)
+    }
+    zoomSession = app
+    for window in [panel, prefs] {
+      (window?.contentView as? CaptureShield)?.setZoomCompatibility(app != nil)
+    }
+    menu()
+  }
+
+  @objc private func zoomExited(_ event: Notification) {
+    guard let app = event.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+      app == zoomSession else { return }
+    setZoomSession(nil)
+  }
+
   func commit(_ newValue: Settings, key: String, requestAccess: Bool) throws {
     try newValue.save(key: key)
     if !key.isEmpty { clearChat() }
@@ -231,7 +314,7 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
     setup.retry()
     setup.tested = nil
     if !busy { panel.orderOut(nil) }
-    if prefs?.isVisible != true {
+    if prefs == nil {
       let window = SettingsWindow(
         contentRect: NSRect(x: 0, y: 0, width: 518, height: 500),
         styleMask: [.borderless], backing: .buffered, defer: false)
@@ -247,6 +330,7 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
             [weak self] newValue, key, requestAccess in
             try self?.commit(newValue, key: key, requestAccess: requestAccess)
           }))
+      (window.contentView as? CaptureShield)?.setZoomCompatibility(zoomSession != nil)
       window.center()
       prefs = window
     }

@@ -102,6 +102,37 @@ mask depends on the capture path and is not a system privacy guarantee.
 
 A missing frame must not leave an invisible window intercepting clicks or
 expose an unprotected view. Rebuild the sample on renderer loss and hide the
-window if it cannot recover. Never remove the mask in the production path.
-Only the synthetic QA harness removes it as a negative control. Menus,
+window if it cannot recover. Renderer failure must never disable protection.
+The synthetic QA harness removes the mask as a negative control. Menus,
 system dialogs and tooltips are separate surfaces.
+
+### Zoom on macOS 15.7.3
+
+During a whole-display share with Zoom's own picker, 0.3.2 disappeared
+from the presenter's Mac until sharing stopped. The window was on screen
+according to WindowServer and the renderer reported readiness. Neither
+signal proves that the local user can see the final composition.
+
+With Use Mac System Picker enabled, a participant saw the ordinary red
+control. The presenter also saw a blue window using only NSWindowSharingNone.
+The protected video sample disappeared locally and remotely. The visible
+setting alone cannot identify the capture path used by Zoom.
+[Filter changes](https://developer.apple.com/forums/thread/808016) may alter
+what participants see even while the same window remains open.
+
+A second share with Zoom Workplace 7.1.9 reproduced the result using a
+borderless, nonactivating panel over a moving counter. The presenter saw
+the panel before and after reopening it. The receiving phone showed only
+the underlying counter. The result applies only to the tested Zoom and
+macOS configuration.
+
+The compatibility option therefore requires explicit consent for one
+running Zoom process. Both windows leave the screen before their mask
+changes. Reopening requires user action. Warn about existing content and
+keep it unless the user expressly clears the conversation. Preserve the
+settings draft. Restore the default when Zoom exits or the user turns
+the option off. A running Zoom process does not indicate an active share
+or which picker was used. Never enable this automatically. A virtual display
+would require a private API to create the display, a separate source
+selection in Zoom and continuous capture of the original display. The
+tested configuration avoids those requirements.

@@ -57,15 +57,28 @@ panel leaves recording active. Unsent audio expires after one minute.
 
 ## Sharing a monitor
 
-Choose your normal desktop in Zoom and work in your apps as usual. There is
-no separate presentation window. The answer panel and settings use a protected
-video mask. On capture paths that honor the mask, viewers see the desktop
-behind these windows. No continuous desktop capture is needed.
+The default video mask can also hide LumaKey on your own Mac during a
+Zoom share. For a whole-display presentation, try the following before
+opening any sensitive material.
 
-Test with an empty panel and check the receiving device before opening
-sensitive material. Capture behavior can vary with the Mac, OS, recorder
-and sharing mode. System menus, tooltips, dialogs and the menu bar icon can
-still appear. Option Z hides the answer locally. Close Settings separately.
+1. Open Zoom Workplace → Settings → Share Screen → Advanced. Turn on
+   **Use Mac System Picker for screen sharing**.
+2. Open LumaKey in the menu bar, choose **Режим Zoom…** and confirm.
+   This item appears while Zoom Workplace is running. The panel and
+   settings leave the screen. With an existing conversation, choose to
+   keep it or explicitly clear it before testing. Keeping it means the
+   next Option Z reveals that conversation and draft.
+3. Share the entire desktop. With an empty conversation, press Option Z.
+   Check that you see the panel and a participant sees the desktop behind
+   it. Repeat after changing the source or restarting the share.
+4. Turn **Режим Zoom** off after presenting. Quitting Zoom or LumaKey
+   also resets it. Stopping a share or leaving a meeting does not.
+
+This mode disables the extra video mask for both windows. It relies on
+a legacy macOS window setting that some capture methods ignore. Another
+recorder or a different Zoom configuration may show your content.
+Menus, tooltips, system dialogs and the menu bar icon can still appear.
+Option Z hides the answer locally. Close Settings separately.
 
 ## Privacy
 

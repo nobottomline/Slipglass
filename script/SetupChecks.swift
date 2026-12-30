@@ -351,8 +351,56 @@ extension Assistant {
         try press(.askScreen)
         await job?.value
         try check(history.count == 1 && draft.isEmpty, "new screen starts a fresh task")
-        clearChat()
+        draft = "Synthetic draft"
+        panel.present()
+        guard let host = panel.contentView as? CaptureShield else {
+          throw CocoaError(.coderInvalidValue)
+        }
+        var warned = false
+        confirmZoomSession(.current) { alert in
+          warned = alert.informativeText.contains("черновик") && alert.buttons.count == 3
+          return .alertSecondButtonReturn
+        }
+        try check(
+          warned && host.layer?.mask != nil && history.count == 1 && draft == "Synthetic draft",
+          "Zoom warns about content and cancel preserves the protected chat")
+        confirmZoomSession(.current) { _ in .alertFirstButtonReturn }
+        try check(history.count == 1 && draft == "Synthetic draft", "Zoom keeps chat by choice")
+        try check(
+          !panel.isVisible && panel.sharingType == .none && host.layer?.mask == nil,
+          "Zoom opt-in hides existing content and keeps window sharing disabled")
+        try press(.toggleAnswer)
+        host.refresh()
+        try check(
+          panel.isVisible && !panel.ignoresMouseEvents && host.layer?.mask == nil,
+          "Zoom panel opens with keyboard and accepts input")
+        preferences()
+        guard let options = prefs, let settingsHost = options.contentView as? CaptureShield else {
+          throw CocoaError(.coderInvalidValue)
+        }
+        try check(
+          options.isVisible && options.sharingType == .none && settingsHost.layer?.mask == nil
+            && !options.ignoresMouseEvents, "new settings window respects Zoom choice")
+        NSWorkspace.shared.notificationCenter.post(
+          name: NSWorkspace.didTerminateApplicationNotification, object: NSWorkspace.shared,
+          userInfo: [NSWorkspace.applicationUserInfoKey: NSRunningApplication.current])
+        try check(
+          !options.isVisible && host.layer?.mask != nil && settingsHost.layer?.mask != nil,
+          "Zoom exit hides windows and restores both masks")
+        preferences()
+        try check(prefs === options && options.isVisible, "Zoom exit preserves settings draft")
+        options.close()
+        try check(prefs == nil, "closing settings discards the draft")
+        confirmZoomSession(.current) { _ in .alertThirdButtonReturn }
         try check(!hasChat && history.isEmpty && draft.isEmpty, "clear discards the task")
+        try check(host.layer?.mask == nil, "Zoom starts empty after explicit clear")
+        try press(.toggleAnswer)
+        setZoomSession(nil)
+        try check(!panel.isVisible && host.layer?.mask != nil, "manual Zoom exit restores mask")
+        try press(.toggleAnswer)
+        try await CaptureCheck().verify(panel)
+        try check(true, "live capture with control after Zoom mode")
+        panel.orderOut(nil)
         let maskWindow = NSWindow(
           contentRect: NSRect(x: 0, y: 0, width: 64, height: 64),
           styleMask: .borderless, backing: .buffered, defer: false)

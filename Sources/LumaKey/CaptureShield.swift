@@ -7,6 +7,7 @@ import AppKit
 // Keep every visible surface inside this view, including the background.
 @MainActor final class CaptureShield: NSView {
   private let maskLayer = AVSampleBufferDisplayLayer()
+  private var zoomCompatibility = false
   private var recovery: Task<Void, Never>?
   #if SETUP_CHECK
     var simulateFailure = false
@@ -58,11 +59,26 @@ import AppKit
     Task { @MainActor [weak self] in self?.refresh() }
   }
 
+  // Only an explicit choice for a running Zoom session can remove the mask.
+  // Change it offscreen so no existing conversation appears on opt-in.
+  func setZoomCompatibility(_ enabled: Bool) {
+    guard enabled != zoomCompatibility else { return }
+    window?.orderOut(nil)
+    recovery?.cancel()
+    recovery = nil
+    zoomCompatibility = enabled
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    layer?.mask = enabled ? nil : maskLayer
+    CATransaction.commit()
+    window?.ignoresMouseEvents = !enabled
+  }
+
   // Core Animation can discard the queued frame after sleep. Keep the
   // protected mask attached even on failure. Never leave an invisible input
   // surface in front of other apps when the renderer cannot recover.
   func refresh() {
-    guard let window else { return }
+    guard !zoomCompatibility, let window else { return }
     if ready {
       recovery?.cancel()
       recovery = nil
