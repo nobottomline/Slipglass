@@ -87,7 +87,7 @@ struct WebAnswer: NSViewRepresentable {
       standardWindowButton(button)?.isHidden = true
     }
     level = .floating
-    collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+    collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .canJoinAllApplications]
     isMovableByWindowBackground = true
     hidesOnDeactivate = false
     sharingType = .none

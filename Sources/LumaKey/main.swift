@@ -3,7 +3,9 @@ import KeyboardShortcuts
 import LumaCore
 import SwiftUI
 
-@MainActor final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate, ObservableObject
+@MainActor
+final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelegate,
+  ObservableObject
 {
   @Published var settings = Settings.load() ?? Settings()
   @Published var text = ""
@@ -54,40 +56,46 @@ import SwiftUI
       NSWorkspace.shared.notificationCenter.addObserver(
         self, selector: #selector(refreshShortcuts), name: NSWorkspace.didWakeNotification,
         object: nil)
+      NSWorkspace.shared.notificationCenter.addObserver(
+        self, selector: #selector(refreshShortcuts),
+        name: NSWorkspace.sessionDidBecomeActiveNotification,
+        object: nil)
     #endif
   }
 
   func registerShortcuts() {
-    for name in SetupStatus.names {
-      KeyboardShortcuts.onKeyDown(for: name) { [weak self] in
-        self?.handleShortcut(name)
-      }
-    }
+    setup.shortcuts.pressed = { [weak self] name in self?.handleShortcut(name) }
     setup.refreshKeys()
+    // Pinned KeyboardShortcuts 3.1 recorder notification. Never depend on a menu
+    // or the lifetime of a SwiftUI field to restore the system registrations.
     NotificationCenter.default.addObserver(
-      self, selector: #selector(menuTrackingEnded), name: NSMenu.didEndTrackingNotification,
-      object: nil)
+      self, selector: #selector(recorderChanged(_:)),
+      name: Notification.Name("KeyboardShortcuts_recorderActiveStatusDidChange"), object: nil)
   }
 
-  @objc private func menuTrackingEnded() {
-    // KeyboardShortcuts resumes Carbon registrations in its own notification handler.
-    Task { @MainActor [weak self] in
-      guard let self else { return }
-      let previous = setup.unavailable
-      setup.refreshKeys()
-      if previous != setup.unavailable { menu() }
-    }
+  @objc private func recorderChanged(_ notification: Notification) {
+    let active = notification.userInfo?["isActive"] as? Bool == true
+    setup.editShortcut(active && prefs?.isKeyWindow == true)
+  }
+
+  func windowWillClose(_ notification: Notification) {
+    setup.editShortcut(false)
+  }
+
+  func windowDidResignKey(_ notification: Notification) {
+    setup.editShortcut(false)
   }
 
   @objc private func refreshShortcuts() {
     setup.retry()
   }
   func handleShortcut(_ name: KeyboardShortcuts.Name) {
+    setup.received(name)
     guard !setup.unavailable.contains(name) else {
       preferences()
       return
     }
-    if prefs?.isVisible == true {
+    if name != .toggleAnswer && prefs?.isVisible == true {
       NSApp.activate(ignoringOtherApps: true)
       prefs?.makeKeyAndOrderFront(nil)
       setup.tested = name
@@ -105,7 +113,10 @@ import SwiftUI
     preferences()
     return false
   }
-  func applicationWillTerminate(_ notification: Notification) { cancel() }
+  func applicationWillTerminate(_ notification: Notification) {
+    setup.shortcuts.stop()
+    cancel()
+  }
 
   private func menu() {
     item?.button?.image = NSImage(
@@ -142,7 +153,11 @@ import SwiftUI
       add("Проверить сочетания…", #selector(preferences))
     }
     if busy { add("Отменить", #selector(cancel)) }
-    add("Показать или скрыть", #selector(toggle), .toggleAnswer)
+    add(panel.isVisible ? "Скрыть ответ" : "Показать ответ", #selector(toggle), .toggleAnswer)
+    menu.addItem(.separator())
+    let last = setup.lastPress.map { "Получено " + $0 } ?? "Нажатий пока нет"
+    menu.addItem(withTitle: last, action: nil, keyEquivalent: "")
+    add("Переподключить клавиши", #selector(refreshShortcuts))
     menu.addItem(.separator())
     if audio == nil && !recording {
       add("Настройки…", #selector(preferences))
@@ -191,6 +206,7 @@ import SwiftUI
         contentRect: NSRect(x: 0, y: 0, width: 518, height: 500),
         styleMask: [.titled, .closable], backing: .buffered, defer: false)
       window.isReleasedWhenClosed = false
+      window.delegate = self
       window.title = "Настройки LumaKey"
       window.titleVisibility = .hidden
       window.titlebarAppearsTransparent = true
@@ -210,9 +226,6 @@ import SwiftUI
   @objc func toggle() {
     if panel.isVisible {
       panel.orderOut(nil)
-      prefs?.orderOut(nil)
-    } else if prefs?.isVisible == true {
-      prefs?.orderOut(nil)
     } else {
       panel.present()
     }
@@ -398,6 +411,9 @@ import SwiftUI
   }
 }
 let application = NSApplication.shared
+#if SETUP_CHECK
+  if CommandLine.arguments.contains("--probe-shortcuts") { probeShortcuts() }
+#endif
 let delegate = Assistant()
 application.delegate = delegate
 application.run()

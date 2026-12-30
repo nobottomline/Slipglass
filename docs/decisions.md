@@ -16,11 +16,19 @@ Capture exclusion in our own filter does not control another recorder's filter.
 
 ## Shortcut and permission checks
 
-A saved shortcut does not establish that macOS registered it. Settings shows
-registration separately from receipt of a key-down event. While Settings is
-visible, global shortcuts report delivery without starting a question. This makes
-it possible to test the keyboard before granting access or sending anything.
-Conflicts leave the menu commands usable. Only the user can change an assignment.
+The app owns its Carbon handler and requests exclusive registrations on the
+application event target. The previous shared registrations could succeed
+even when another process held an exclusive reservation. Keep registrations
+through menu tracking. Release them for shortcut editing and re-register on
+wake, session activation or explicit retry. KeyboardShortcuts still supplies
+the editor and the stored assignments. Its recorder notification is tied to
+the pinned version and must be checked when upgrading.
+
+A reservation alone cannot confirm physical delivery. Show only the latest
+received shortcut and time in the menu, in memory. While Settings is visible,
+screen and audio shortcuts report delivery without starting a question.
+The panel shortcut still toggles the answer. Conflicts leave menu commands
+usable. Only the user can change an assignment.
 
 The overview requests screen access explicitly. Check it again when the app
 regains focus and before a new capture. Never queue a question across a permission

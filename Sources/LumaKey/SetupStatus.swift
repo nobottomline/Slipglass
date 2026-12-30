@@ -6,6 +6,20 @@ final class SetupStatus: ObservableObject {
   typealias Name = KeyboardShortcuts.Name
   static let names: [Name] = [.askScreen, .askCall, .toggleAnswer]
 
+  let shortcuts = GlobalShortcuts()
+  private var editing = false
+  private(set) var lastPress: String?
+  func received(_ name: Name) {
+    guard let label = labels[name] else { return }
+    lastPress = label + " · " + Date.now.formatted(.dateTime.hour().minute().second())
+  }
+
+  func editShortcut(_ active: Bool) {
+    guard active != editing else { return }
+    editing = active
+    if active { shortcuts.releaseKeys() } else { retry() }
+  }
+
   @Published var screenAllowed = false
   @Published var requested = false
   @Published var tested: Name?
@@ -36,12 +50,18 @@ final class SetupStatus: ObservableObject {
   }
 
   func refreshKeys() {
+    guard !editing else { return }
+    shortcuts.register(
+      Self.names.filter { name in
+        guard let shortcut = name.shortcut else { return false }
+        return !duplicate(shortcut, for: name)
+      })
     var failed = Set<Name>()
     var keys = [Name: String]()
     for name in Self.names {
       guard let shortcut = name.shortcut else { continue }
       keys[name] = shortcut.description
-      if !KeyboardShortcuts.isEnabled(for: name) || duplicate(shortcut, for: name) {
+      if shortcuts.eventID(for: name) == nil {
         failed.insert(name)
       }
     }
@@ -57,7 +77,7 @@ final class SetupStatus: ObservableObject {
   }
 
   func retry() {
-    KeyboardShortcuts.enable(Self.names)
+    shortcuts.releaseKeys()
     refreshKeys()
     changed?()
   }

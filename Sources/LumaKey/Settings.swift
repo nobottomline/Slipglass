@@ -103,7 +103,7 @@ struct Preferences: View {
   }
   private var hint: String {
     if conflict { return "Сочетание недоступно. Нажми справа, чтобы выбрать другое." }
-    return "Проверь сочетание в этом окне.\nСнимок не отправится."
+    return "Здесь нажатие только проверяется.\nДля снимка закрой настройки."
   }
 
   var body: some View {
@@ -312,7 +312,8 @@ struct Preferences: View {
       if !setup.unavailable.isEmpty {
         Button("Проверить ещё раз") { setup.retry() }
       } else {
-        Text("Для проверки нажми сочетание в этом окне.").font(.callout).foregroundStyle(.secondary)
+        Text("Закрой настройки, чтобы отправлять вопросы.").font(.callout).foregroundStyle(
+          .secondary)
       }
     }
   }
@@ -326,7 +327,7 @@ struct Preferences: View {
       : setup.tested == name
         ? "✓ Нажатие получено" : setup.labels[name] == nil ? "Не назначено" : "Зарегистрировано"
     return row(icon, label, hint) {
-      if busy, let k = name.initialShortcut?.key {
+      if let k = name.initialShortcut?.key, busy || name.shortcut == name.initialShortcut {
         let alternate = KeyboardShortcuts.Shortcut(k, modifiers: [.control, .option])
         if alternate != name.shortcut && !setup.duplicate(alternate, for: name) {
           Button(alternate.description) { setup.replace(name) }.help("Назначить другое сочетание")

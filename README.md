@@ -28,10 +28,15 @@ and a compatible model ID. API usage may be billed separately.
 | Option S | Start listening to Discord or Zoom. Press again to send |
 | Option Z | Hide or recall the panel, including while an answer streams |
 
-Shortcut assignments take effect immediately. While Settings is visible, shortcuts
-only test key delivery. Close Settings to start a question. During a recording,
-the menu bar icon turns red and opening Settings brings back the recording
-controls. Cancel discards unsent audio. Stop and Send submits it. Hiding the
+Shortcut assignments take effect immediately. With Settings visible, Option A
+and Option S only test key delivery. Option Z always shows or hides the answer,
+including a previous answer. Close Settings before asking a question. The menu
+shows the last shortcut received during this session and the time it arrived.
+If Option alone does not reach the app, try the Control–Option alternative
+next to the recorder. Use Reconnect Shortcuts in the menu to retry registration.
+
+During a recording, the menu bar icon turns red. Opening Settings brings back
+the recording controls. Cancel discards unsent audio. Stop and Send submits it. Hiding the
 panel leaves recording active. Unsent audio expires after one minute.
 
 ## Privacy
@@ -54,9 +59,14 @@ also sends synthetic speech using the local ChatGPT account and consumes quota.
 sanitization and panel hiding, then exits. `--demo` opens an example without sending a question.
 
 With Codex CLI installed, LumaKey closed and the default shortcuts free,
-run `./script/verify_setup.sh`
-to check registration, conflict recovery, permission routing and panel visibility.
-It uses a separate app identity and in-process Carbon events. The allowed path
-uses a simulated capture failure. No screen content or audio goes to a model.
+run `./script/verify_setup.sh` to check registration, conflict recovery,
+permission routing and panel visibility.
+A second process checks that the test app holds all three shortcuts, including
+during simulated menu tracking. Synthetic Carbon events check routing inside
+the app.
+To check physical input, press Option A with Settings open and confirm the
+receipt, then press Option Z twice and verify the panel appears and disappears.
+The allowed path uses a simulated capture failure. No screen content or audio
+goes to a model.
 
 See [design decisions](docs/decisions.md) for supported transports and limitations.

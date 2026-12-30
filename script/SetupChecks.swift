@@ -12,7 +12,7 @@ import KeyboardShortcuts
     to: Bundle.main.bundleURL.deletingLastPathComponent().appendingPathComponent(name + ".png"))
 }
 
-// Exercise the pinned KeyboardShortcuts Carbon handler within the QA process.
+// Exercise the application Carbon handler within the QA process.
 // Neither a system-wide event nor Accessibility permission is needed.
 @MainActor private func dispatchPress(_ id: UInt32) throws {
   var event: EventRef?
@@ -24,7 +24,7 @@ import KeyboardShortcuts
     throw CocoaError(.coderInvalidValue)
   }
   defer { ReleaseEvent(event) }
-  var key = EventHotKeyID(signature: 1_397_967_699, id: id)
+  var key = EventHotKeyID(signature: GlobalShortcuts.signature, id: id)
   guard
     SetEventParameter(
       event, UInt32(kEventParamDirectObject), UInt32(typeEventHotKeyID),
@@ -32,7 +32,22 @@ import KeyboardShortcuts
   else {
     throw CocoaError(.coderInvalidValue)
   }
-  SendEventToEventTarget(event, GetEventDispatcherTarget())
+  SendEventToEventTarget(event, GetApplicationEventTarget())
+}
+
+// A same-process duplicate can fail even for shared hotkeys. Use a different
+// process so this assertion tests the actual WindowServer reservation.
+@MainActor func probeShortcuts() -> Never {
+  for code in [kVK_ANSI_A, kVK_ANSI_Z, kVK_ANSI_S] {
+    var ref: EventHotKeyRef?
+    let status = RegisterEventHotKey(
+      UInt32(code), UInt32(optionKey),
+      EventHotKeyID(signature: 0x4c55_4d41, id: UInt32(code + 1)), GetApplicationEventTarget(),
+      UInt32(kEventHotKeyExclusive), &ref)
+    if let ref { UnregisterEventHotKey(ref) }
+    guard status == eventHotKeyExistsErr else { exit(1) }
+  }
+  exit(0)
 }
 
 extension Assistant {
@@ -54,10 +69,14 @@ extension Assistant {
         var ref: EventHotKeyRef?
         let status = RegisterEventHotKey(
           UInt32(kVK_ANSI_A), UInt32(optionKey), EventHotKeyID(signature: 0x4c55_4d41, id: 1),
-          GetEventDispatcherTarget(), 0, &ref)
+          GetApplicationEventTarget(), UInt32(kEventHotKeyExclusive), &ref)
         try check(status == noErr, "reserve Option A")
         registerShortcuts()
+        try check(setup.labels[.askScreen] != nil, "load screen shortcut")
+        try check(
+          setup.shortcuts.eventID(for: .askScreen) == nil, "initial conflict blocks registration")
         preferences()
+        try check(setup.shortcuts.eventID(for: .askScreen) == nil, "conflict persists after retry")
         guard let editor = prefs else { throw CocoaError(.coderInvalidValue) }
         try check(setup.unavailable.contains(.askScreen), "report unavailable shortcut")
         try check(
@@ -67,7 +86,7 @@ extension Assistant {
         await Task.yield()
         try export(editor, "conflict")
         setup.replace(.askScreen)
-        try check(KeyboardShortcuts.isEnabled(for: .askScreen), "alternate shortcut")
+        try check(setup.shortcuts.eventID(for: .askScreen) != nil, "alternate shortcut")
         if let ref { UnregisterEventHotKey(ref) }
         KeyboardShortcuts.reset(.askScreen)
         setup.retry()
@@ -82,15 +101,20 @@ extension Assistant {
         await Task.yield()
         try export(editor, "setup-dark")
         editor.appearance = NSAppearance(named: .aqua)
-        var screenID: UInt32?
-        for id: UInt32 in 1...16 {
-          try dispatchPress(id)
-          if setup.tested == .askScreen {
-            screenID = id
-            break
+        @MainActor func press(_ name: KeyboardShortcuts.Name) throws {
+          guard let id = setup.shortcuts.eventID(for: name) else {
+            throw CocoaError(.coderInvalidValue)
           }
+          try dispatchPress(id)
         }
-        try check(screenID != nil, "Carbon key-down reaches screen handler")
+        try press(.toggleAnswer)
+        try check(
+          panel.isVisible && editor.isVisible && !busy, "Option Z opens the panel even during setup"
+        )
+        try press(.toggleAnswer)
+        try check(!panel.isVisible && editor.isVisible, "Option Z hides only the answer")
+        try press(.askScreen)
+        try check(setup.lastPress?.contains("⌥") == true, "Carbon key-down receipt")
         try check(setup.tested == .askScreen && !busy, "shortcut test never starts capture")
         await Task.yield()
         try export(editor, "keys")
@@ -108,10 +132,10 @@ extension Assistant {
         try commit(draft, key: "", requestAccess: false)
         try check(Settings.load() == draft, "save without permission round trips")
         try check(
-          prefs == nil && KeyboardShortcuts.isEnabled(for: .askScreen),
+          prefs == nil && setup.shortcuts.eventID(for: .askScreen) != nil,
           "registration survives saving")
 
-        try dispatchPress(screenID!)
+        try press(.askScreen)
         try check(prefs?.isVisible == true && !busy, "missing access opens setup without capture")
         prefs?.close()
         voice()
@@ -120,19 +144,19 @@ extension Assistant {
         setup.checkAccess = { true }
         capture = { _ in throw CocoaError(.userCancelled) }
         apply(Settings(api: true))
-        try dispatchPress(screenID!)
+        try press(.askScreen)
         try check(
           panel.isVisible && busy && prefs == nil, "screen shortcut immediately shows the panel")
         await job?.value
         try check(panel.isVisible && problem != nil, "capture errors stay visible")
         cancel()
         panel.setFrameOrigin(NSPoint(x: -100000, y: -100000))
-        handleShortcut(.toggleAnswer)
+        try press(.toggleAnswer)
         try check(
           panel.isVisible
             && NSScreen.screens.contains(where: { $0.visibleFrame.intersects(panel.frame) }),
           "recover off-screen panel")
-        handleShortcut(.toggleAnswer)
+        try press(.toggleAnswer)
         try check(!panel.isVisible, "hide panel")
         recording = true
         preferences()
@@ -142,21 +166,40 @@ extension Assistant {
         recording = false
         cancel()
         let center = NotificationCenter.default
+        let original = setup.shortcuts.eventID(for: .askScreen)
         center.post(name: NSMenu.didBeginTrackingNotification, object: item?.menu)
+        let probe = Process()
+        probe.executableURL = Bundle.main.executableURL
+        probe.arguments = ["--probe-shortcuts"]
+        try probe.run()
+        probe.waitUntilExit()
+        try check(probe.terminationStatus == 0, "other processes see all three reservations")
         var collision: EventHotKeyRef?
         let collisionStatus = RegisterEventHotKey(
-          UInt32(kVK_ANSI_A), UInt32(optionKey), EventHotKeyID(signature: 0x4c55_4d41, id: 2),
-          GetEventDispatcherTarget(), 0, &collision)
+          UInt32(kVK_ANSI_A), UInt32(optionKey),
+          EventHotKeyID(signature: 0x4c55_4d41, id: 2), GetApplicationEventTarget(),
+          UInt32(kEventHotKeyExclusive), &collision)
         center.post(name: NSMenu.didEndTrackingNotification, object: item?.menu)
-        try check(collisionStatus == noErr, "shortcut taken during menu tracking")
-        await Task.yield()
-        try check(
-          setup.unavailable.contains(.askScreen)
-            && item?.menu?.items.first?.title.contains("недоступно") == true,
-          "menu reports lost registration")
         if let collision { UnregisterEventHotKey(collision) }
-        setup.retry()
-        try check(setup.unavailable.isEmpty, "recover after menu registration loss")
+        try check(
+          collisionStatus == eventHotKeyExistsErr, "menu tracking keeps Option A registered")
+        try check(
+          original == setup.shortcuts.eventID(for: .askScreen), "menu preserves event identity")
+        setup.editShortcut(true)
+        try check(setup.shortcuts.eventID(for: .askScreen) == nil, "recorder releases shortcuts")
+        setup.editShortcut(false)
+        try check(
+          setup.unavailable.isEmpty && original != setup.shortcuts.eventID(for: .askScreen),
+          "recorder restores shortcuts")
+        if let original { try dispatchPress(original) }
+        try check(!busy && !panel.isVisible, "stale key ignored")
+        try press(.toggleAnswer)
+        try check(panel.isVisible, "panel after restoring shortcuts")
+        try press(.toggleAnswer)
+        setup.shortcuts.stop()
+        try check(
+          SetupStatus.names.allSatisfy { setup.shortcuts.eventID(for: $0) == nil },
+          "shutdown releases keys")
         report += "PASS complete\n"
       } catch { report += "FAIL suite\n" }
     }
