@@ -5,7 +5,7 @@ import LumaCore
 import WebKit
 
 @MainActor func export(_ window: NSWindow, _ name: String) throws {
-  guard let view = window.contentView else { throw CocoaError(.coderInvalidValue) }
+  guard let view = window.contentView?.subviews.first else { throw CocoaError(.coderInvalidValue) }
   view.layoutSubtreeIfNeeded()
   let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds)!
   view.cacheDisplay(in: view.bounds, to: rep)
@@ -108,6 +108,8 @@ extension Assistant {
         editor.appearance = NSAppearance(named: .aqua)
         await Task.yield()
         try export(editor, "conflict")
+        try await CaptureCheck().verify(editor)
+        try check(true, "settings excluded from live capture with control")
         setup.replace(.askScreen)
         try check(setup.shortcuts.eventID(for: .askScreen) != nil, "alternate shortcut")
         if let ref { UnregisterEventHotKey(ref) }
@@ -163,14 +165,6 @@ extension Assistant {
         prefs?.close()
         voice()
         try check(prefs?.isVisible == true && !busy, "missing access blocks recording")
-        prefs?.close()
-        togglePresentation()
-        try check(
-          !presentation.active && presentation.window == nil && prefs?.isVisible == true,
-          "missing access blocks presentation")
-        try check(
-          item?.menu?.items.contains { $0.action == #selector(togglePresentation) } == true,
-          "presentation command is available from the menu")
         // Exercise the permitted path without screen pixels, Keychain or a provider.
         setup.checkAccess = { true }
         capture = { _ in throw CocoaError(.userCancelled) }
@@ -264,6 +258,8 @@ extension Assistant {
         guard let input = field.currentEditor() as? NSTextView else {
           throw CocoaError(.coderInvalidValue)
         }
+        try await CaptureCheck().verify(panel)
+        try check(true, "answer and focused input excluded from live capture with control")
         input.selectAll(nil)
         input.insertText("Why?", replacementRange: input.selectedRange())
         try check(draft == "Why?", "composer updates draft")
@@ -357,6 +353,33 @@ extension Assistant {
         try check(history.count == 1 && draft.isEmpty, "new screen starts a fresh task")
         clearChat()
         try check(!hasChat && history.isEmpty && draft.isEmpty, "clear discards the task")
+        let maskWindow = NSWindow(
+          contentRect: NSRect(x: 0, y: 0, width: 64, height: 64),
+          styleMask: .borderless, backing: .buffered, defer: false)
+        maskWindow.isReleasedWhenClosed = false
+        maskWindow.backgroundColor = .clear
+        maskWindow.isOpaque = false
+        let shield = CaptureShield(content: NSView(), size: maskWindow.frame.size)
+        shield.simulateFailure = true
+        maskWindow.contentView = shield
+        maskWindow.orderFrontRegardless()
+        try check(maskWindow.ignoresMouseEvents, "missing mask never blocks clicks")
+        let timeout = ContinuousClock.now.advanced(by: .seconds(4))
+        while maskWindow.isVisible && ContinuousClock.now < timeout {
+          try await Task.sleep(for: .milliseconds(30))
+        }
+        try check(!maskWindow.isVisible && !shield.ready, "mask failure hides the window")
+        shield.simulateFailure = false
+        shield.refresh()
+        maskWindow.orderFrontRegardless()
+        let recovery = ContinuousClock.now.advanced(by: .seconds(4))
+        while maskWindow.ignoresMouseEvents && ContinuousClock.now < recovery {
+          try await Task.sleep(for: .milliseconds(30))
+        }
+        try check(
+          shield.ready && maskWindow.isVisible && !maskWindow.ignoresMouseEvents,
+          "mask recovers on reopen")
+        maskWindow.close()
         setup.shortcuts.stop()
         try check(
           SetupStatus.names.allSatisfy { setup.shortcuts.eventID(for: $0) == nil },

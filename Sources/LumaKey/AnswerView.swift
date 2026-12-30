@@ -136,6 +136,7 @@ struct WebAnswer: NSViewRepresentable {
   override func cancelOperation(_ sender: Any?) { escape?() }
   var escape: (() -> Void)?
   func present() {
+    (contentView as? CaptureShield)?.refresh()
     if isMiniaturized { deminiaturize(nil) }
     if let screen = NSScreen.screens.first(where: {
       NSMouseInRect(NSEvent.mouseLocation, $0.frame, false)
@@ -155,23 +156,16 @@ struct WebAnswer: NSViewRepresentable {
   init(view: AnswerView) {
     super.init(
       contentRect: NSRect(x: 0, y: 0, width: 420, height: 415),
-      styleMask: [.titled, .fullSizeContentView, .nonactivatingPanel, .resizable],
+      styleMask: [.borderless, .nonactivatingPanel, .resizable],
       backing: .buffered, defer: false)
     isReleasedWhenClosed = false
-    titleVisibility = .hidden
-    titlebarAppearsTransparent = true
-    for button in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
-      standardWindowButton(button)?.isHidden = true
-    }
     level = .floating
     collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .canJoinAllApplications]
-    isMovableByWindowBackground = true
     hidesOnDeactivate = false
-    sharingType = .none
     minSize = NSSize(width: 330, height: 270)
     let host = NSHostingView(rootView: view)
     host.safeAreaRegions = []
-    contentView = host
+    setProtectedContent(host)
     if let frame = NSScreen.main?.visibleFrame {
       setFrameTopLeftPoint(NSPoint(x: frame.maxX - self.frame.width - 22, y: frame.maxY - 24))
     }
@@ -191,24 +185,24 @@ struct AnswerView: View {
             app.cancel()
           } label: {
             Image(systemName: "stop.circle")
-          }.help("Отменить")
+          }.accessibilityLabel("Отменить")
         }
         Button {
           app.clearChat()
         } label: {
           Image(systemName: "square.and.pencil").frame(width: 18)
         }.disabled(app.busy || (!app.hasChat && app.draft.isEmpty && app.problem == nil))
-          .help("Новый диалог")
+          .accessibilityLabel("Новый диалог")
         Button {
           app.preferences()
         } label: {
           Image(systemName: "slider.horizontal.3")
-        }.help("Настройки")
+        }.accessibilityLabel("Настройки")
         Button {
           app.toggle()
         } label: {
           Image(systemName: "xmark")
-        }.help("Скрыть")
+        }.accessibilityLabel("Скрыть")
       }.buttonStyle(.plain).padding(.horizontal, 18).frame(height: 46)
       Divider()
       ZStack {
@@ -241,7 +235,7 @@ struct AnswerView: View {
       }
       if let error = app.problem, app.hasChat {
         Text(error).font(.callout).foregroundStyle(.red).lineLimit(2)
-          .help(error).padding(.horizontal, 16).padding(.vertical, 4)
+          .padding(.horizontal, 16).padding(.vertical, 4)
       }
       if app.recording {
         Label(app.status, systemImage: "record.circle.fill").foregroundStyle(.red)
@@ -262,7 +256,7 @@ struct AnswerView: View {
                 app.canSubmit
                   ? Color(red: 0.03, green: 0.49, blue: 0.45) : Color.secondary.opacity(0.13),
                 in: Circle())
-          }.buttonStyle(.plain).disabled(!app.canSubmit).help("Отправить ↵")
+          }.buttonStyle(.plain).disabled(!app.canSubmit).accessibilityLabel("Отправить ↵")
             .accessibilityLabel("Отправить")
         }.padding(.leading, 14).padding(.trailing, 7).frame(height: 42)
           .background(.background, in: RoundedRectangle(cornerRadius: 15))
@@ -270,5 +264,6 @@ struct AnswerView: View {
           .padding(.horizontal, 14).padding(.bottom, 12).padding(.top, 4)
       }
     }.frame(minWidth: 330, minHeight: 270)
+      .background(Color(nsColor: .windowBackgroundColor))
   }
 }

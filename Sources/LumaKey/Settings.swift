@@ -91,6 +91,7 @@ enum Credentials {
 struct Preferences: View {
   @State var draft: Settings
   @ObservedObject var setup: SetupStatus
+  let close: () -> Void
   let save: (Settings, String, Bool) throws -> Void
   @State private var page = 0
   @State private var key = ""
@@ -125,6 +126,10 @@ struct Preferences: View {
           Text("Ответы").tag(1)
           Text("Клавиши").tag(2)
         }.labelsHidden().pickerStyle(.segmented).fixedSize()
+        Button(action: close) {
+          Image(systemName: "xmark").frame(width: 20, height: 20)
+        }.buttonStyle(.plain).accessibilityLabel("Закрыть настройки")
+          .keyboardShortcut("w", modifiers: .command)
       }.padding(.horizontal, 24).padding(.vertical, 18)
       Divider()
       Group {

@@ -83,24 +83,25 @@ keeps its continuation so returning to it also restores later questions.
 Switching versions makes no request. The next Codex message rebuilds context
 from the selected path. Clearing the task drops all versions together.
 
-## Presenting the desktop
+## Local windows and desktop sharing
 
-Zoom can include the panel in a monitor share even when a local screenshot
-omits it. Apple's [window sharing flag](https://developer.apple.com/documentation/appkit/nswindow/sharingtype-swift.enum/none)
-cannot enforce another recorder's policy. The user selects a single
-presentation window in the meeting client. This keeps app switching possible
-on one display and avoids a virtual display driver.
+The 0.3.1 presentation window duplicated the desktop. It accepted no input
+and a Zoom participant could see both its title bar and the answer panel.
+A user should keep working in the original desktop. The presentation stream
+and its separate window were removed.
 
-The presentation owns a separate, opt-in ScreenCaptureKit stream. It requires
-the current process in the application list, excludes its windows and other
-running instances with the same bundle identifier, and omits the menu bar.
-A stream failure closes the output. There is no unfiltered fallback.
-The window stays behind the user's work. Its video renderer drops frames under
-backpressure. The stream explicitly uses sRGB. On a wide-gamut display,
-letting two capture stages independently choose the color space can change
-even solid test colors. No frame goes to disk or to a model through this path.
+Apple describes [NSWindowSharingNone](https://developer.apple.com/documentation/appkit/nswindow/sharingtype-swift.enum/none)
+as a legacy value. We keep it for compatibility and use an opaque media sample
+as an alpha mask on each window's content. The
+[protected layer](https://developer.apple.com/documentation/avfoundation/avsamplebufferdisplaylayer/preventscapture)
+supplies the mask only. AppKit, SwiftUI and WebKit handle input and drawing
+normally. Windows have no independent opaque frame, shadow or title bar.
+This follows the [published AppKit mask experiment](https://zenn.dev/d_date/articles/macos-capture-protection-preventscapture?locale=en).
+Apple documents protection of video data. The compositing result for a view
+mask depends on the capture path and is not a system privacy guarantee.
 
-Closing the window, quitting, sleep, session deactivation or a display change
-ends local capture. The meeting app does not own this stream. End it manually
-after the meeting. Verify with a second participant before relying on any
-particular Zoom or Discord configuration.
+A missing frame must not leave an invisible window intercepting clicks or
+expose an unprotected view. Rebuild the sample on renderer loss and hide the
+window if it cannot recover. Never remove the mask in the production path.
+Only the synthetic QA harness removes it as a negative control. Menus,
+system dialogs and tooltips are separate surfaces.

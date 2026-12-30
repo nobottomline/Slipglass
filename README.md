@@ -55,28 +55,17 @@ During a recording, the menu bar icon turns red. Opening Settings brings back
 the recording controls. Cancel discards unsent audio. Stop and Send submits it. Hiding the
 panel leaves recording active. Unsent audio expires after one minute.
 
-## Share the desktop in Zoom
+## Sharing a monitor
 
-If Zoom is already sharing the monitor, stop sharing before opening LumaKey.
-Sharing a monitor directly can expose the answer panel even when a macOS
-screenshot omits it.
+Choose your normal desktop in Zoom and work in your apps as usual. There is
+no separate presentation window. The answer panel and settings use a protected
+video mask. On capture paths that honor the mask, viewers see the desktop
+behind these windows. No continuous desktop capture is needed.
 
-1. On the display you want to present, open the LumaKey menu and choose
-   **Открыть «Экран для показа»**. Confirm to start a local video preview.
-2. In Zoom, share the individual window **Экран для показа**. Selecting the
-   monitor or all LumaKey windows can expose answers. Keep the preview open
-   behind your other windows.
-3. Check the audience view with an empty panel. Switch apps and press
-   Option Z to check the panel stays out of the presentation. Other apps,
-   meeting controls and notifications may appear.
-4. Stop sharing in Zoom, then choose **Закрыть окно показа** in LumaKey.
-   Closing the window also stops local capture. Ending the Zoom meeting
-   alone does not close the local preview.
-
-The preview excludes LumaKey windows on the selected display. It sends no
-video to the model and captures no sound. The screen and voice shortcuts
-still send the question you request. If you need only one application,
-share that application's window directly in Zoom.
+Test with an empty panel and check the receiving device before opening
+sensitive material. Capture behavior can vary with the Mac, OS, recorder
+and sharing mode. System menus, tooltips, dialogs and the menu bar icon can
+still appear. Option Z hides the answer locally. Close Settings separately.
 
 ## Privacy
 
@@ -93,23 +82,10 @@ share that application's window directly in Zoom.
   answer as context and may miss details of the spoken question. The selected provider and its CLI have their own data
   and retention policies. API keys live in Keychain. Settings and instructions stay in local
   preferences. Do not put secrets in instructions.
-- A visible panel can appear in screenshots and screen recordings. For private answers,
-  share a specific window and verify the audience view. Hide the panel before capturing a display.
+- If visibility is uncertain, hide the panel before sharing or share only the
+  specific application window you want others to see.
 
 ## Checks
-
-On an unlocked test desktop with screen recording access for the terminal,
-run the following check. It captures a small area of a generated pattern behind
-a second window, verifies the live output, and checks cancellation and cleanup.
-
-```sh
-mkdir -p .build
-swiftc -D PRESENTATION_CHECK -swift-version 6 -target "$(uname -m)-apple-macos15.0" \
-  Sources/LumaKey/Presentation.swift script/CheckPresentation.swift -o .build/testPresentation
-.build/testPresentation
-```
-
-This check does not test Zoom's capture settings or the remote participant view.
 
 `swift test` runs synthetic checks. `LUMA_CHECK_CODEX=1 swift test --filter syntheticVoice`
 also sends synthetic speech using the local ChatGPT account and consumes quota.
@@ -118,7 +94,10 @@ sanitization and panel hiding, then exits. `--demo` opens an example without sen
 
 With Codex CLI installed, LumaKey closed and the default shortcuts free,
 run `./script/verify_setup.sh` to check registration, conflict recovery,
-permission routing and panel visibility.
+permission routing, panel visibility and capture. The capture check composes
+only windows owned by the QA process. It verifies that the actual panel and
+settings can be captured with their mask removed, then checks live background
+changes through the protected window. It does not start Zoom or Discord.
 A second process checks that the test app holds all three shortcuts, including
 during simulated menu tracking. Synthetic Carbon events check routing inside
 the app.

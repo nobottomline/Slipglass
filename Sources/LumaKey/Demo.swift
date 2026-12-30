@@ -94,7 +94,9 @@ extension Assistant {
   }
   private func snapshot(_ file: URL) async throws {
     let webImage = try await renderer.web.takeSnapshot(configuration: nil)
-    let panelView = panel.contentView!
+    guard let panelView = panel.contentView?.subviews.first else {
+      throw CocoaError(.coderInvalidValue)
+    }
     panelView.layoutSubtreeIfNeeded()
     let rep = panelView.bitmapImageRepForCachingDisplay(in: panelView.bounds)!
     panelView.cacheDisplay(in: panelView.bounds, to: rep)

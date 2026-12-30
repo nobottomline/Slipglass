@@ -9,7 +9,7 @@ app="$out/LumaKey.app"
 ditto dist/LumaKey.app "$app"
 plutil -replace CFBundleIdentifier -string app.lumakey.qa.setup "$app/Contents/Info.plist"
 swiftc -swift-version 6 -target "$(uname -m)-apple-macos15.0" -D SETUP_CHECK -I "$bin" \
-  Sources/LumaKey/*.swift script/SetupChecks.swift "$bin"/{KeyboardShortcuts,LumaCore}.o \
+  Sources/LumaKey/*.swift script/SetupChecks.swift script/CheckCapture.swift "$bin"/{KeyboardShortcuts,LumaCore}.o \
   -o "$app/Contents/MacOS/LumaKey"
 codesign --force --sign - "$app"
 open -W -n "$app"
