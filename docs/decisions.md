@@ -50,7 +50,7 @@ no environments and no dynamic tools. Disable memories and external
 memory import. These experimental options were tested with CLI 0.179.0.
 This is not an OS isolation boundary. Use a trusted CLI configuration. A retry uses a separate process until the new answer succeeds. Low and Medium turns without search have a 90-second deadline. Allow five minutes for High or web search and fifteen for Extra High or Max. No API fallback occurs on quota or login failure.
 
-The HTTPS adapter streams Chat Completions, using image_url or input_audio. The official
+The HTTPS adapter streams Quick replies with Chat Completions. The official
 DeepSeek host uses tools/asr for audio followed by a text completion on the same host.
 Keychain entries are scoped to the configured base URL and redirects are refused.
 Model availability, audio compatibility and pricing depend on the provider.
@@ -58,18 +58,18 @@ Model availability, audio compatibility and pricing depend on the provider.
 ## Follow-ups in the answer panel
 
 The current task owns one in-memory conversation. Hiding the panel leaves
-it intact. A new capture, explicit reset, provider or instruction change, or replacement key
-clears it. The nonactivating panel accepts typing on click. Return and the
+it intact. A new call question, capture from a hidden panel, explicit reset,
+provider or instruction change, or replacement key clears it. The nonactivating panel accepts typing on click. Return and the
 send button share a single submission path. Completed messages remain visible
 when a follow-up fails. Partial text never becomes part of the next request.
 
 Codex reuses its ephemeral thread across turns. Turn IDs separate streamed
-answers. Interrupting a request stops the process. The next typed message can
-recover the visible text. Only retrying the original screen question can
-restore the screenshot after an interruption.
-Stateless Chat Completions needs the previous role-tagged messages, including
-the original screenshot. A voice recording is never replayed. Keep the ASR
-transcript where available and otherwise rely on the first answer.
+answers. Interrupting a request stops the process. Rebuild a new thread
+from the visible branch, including retained pages. Stateless Chat Completions
+receives the previous role-tagged turns on every follow-up. Transcribe a call
+in a separate request before answering, even if the model can reason over
+audio directly. This costs one more request but makes the original question
+available for editing, retry and Research without replaying the recording.
 
 ## Actions belong to answers
 
@@ -80,7 +80,7 @@ and copies the selected source text from memory so equations survive pasting.
 Retry sends the original question and the visible history before it. Mutating
 a live Codex thread would include the discarded answer and any later turns.
 A new thread can use the original in-memory screenshot without recapturing.
-For speech without a transcript, the original answer supplies context.
+For voice questions, use the transcript as the original prompt.
 
 Commit a new version only after a successful response. Each inactive version
 keeps its continuation so returning to it also restores later questions.
@@ -269,3 +269,32 @@ read from this snapshot, including earlier turns that checked the same page.
 Keep previews and search hits separate from opened pages. Allow clicked HTTPS links in course
 replies only when web search is enabled. Closing the source viewer returns to the same scroll
 position. Opening a source never makes another model request.
+
+### Multi-page questions and independent conversations in 0.5.0
+
+Use the visible Quick panel as the boundary of a multi-page capture. This keeps
+the existing shortcut and avoids a second capture mode. Preserve press order
+even when screen reads finish out of order. When a new page interrupts an
+answer, combine the unfinished pages and discard partial output. Hold the
+images in memory through cancellation and failed reads. Enforce both image
+count and byte limits on the selected branch before submission.
+
+The book takes a snapshot of submitted questions, completed answers and
+images. A pending question can enter Research before its answer arrives.
+An index alone does not identify a question after an edit or replacement.
+Invalidate the snapshot identity on a branch change. Keep the investigation
+independent until the user opens a different source or closes it. Narrow
+windows bring Quick forward for capture and recording controls.
+
+The native host owns the selected files, microphone and API credentials.
+React receives display names and text, never the key or original image bytes.
+Choose documents before starting so the index and available tools stay
+consistent. A retry preserves the old branch until the replacement succeeds.
+Edits and version switches rebuild the provider context and reset scratch
+files so discarded turns cannot leak into the next answer.
+
+Use the same HTTPS base URL, Keychain entry and model for both panes.
+Research uses complete Chat Completions responses to validate function
+calls before dispatch through the same bounded tools as Codex. Keep native
+search specific to Codex. Track closing API jobs as well as Codex workers
+so quitting waits for running commands and temporary course files.

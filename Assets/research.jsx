@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { ArrowLeft, ArrowUp, BookOpen, Check, ChevronDown, ChevronRight, Copy,
+import { ArrowLeft, ArrowUp, BookOpen, Check, ChevronDown, ChevronRight, Copy, Mic, Pencil, ChevronLeft, Paperclip, RotateCw,
   FileText, Folder, FolderPlus, Globe, LoaderCircle, Minus, Plus, Square, X } from 'lucide-react'
 
 const send = (command, text = '', index = -1) =>
@@ -63,7 +63,7 @@ function Work({steps, running}) {
   </>
 }
 
-function Message({message, index, running, onOpen, course}) {
+function Message({message, index, running, locked, onOpen, course}) {
   const [copied,setCopied] = useState(false)
   const open = source => onOpen({source,index})
   useEffect(() => {
@@ -72,7 +72,10 @@ function Message({message, index, running, onOpen, course}) {
     return () => clearTimeout(timer)
   }, [copied])
   return <section>
-    {message.question && <div className="question">{message.question}</div>}
+    {(message.question || message.names.length > 0) && <div className="prompt">
+      <Icon disabled={locked} title="Edit message" onClick={() => send('edit','',index)}><Pencil/></Icon>
+      <div className="question">{message.names.map((name,i) => <small key={i}>{name}</small>)}{message.question}</div>
+    </div>}
     <Work steps={message.steps} running={running}/>
     <Answer course={course} message={message} running={running} open={open}/>
     {message.incomplete && <p className="notice">No course page opened for this reply.</p>}
@@ -82,8 +85,15 @@ function Message({message, index, running, onOpen, course}) {
           <b>{i + 1}</b><span>{page.title}</span><em>p. {page.page}</em>
         </button>)}
     </div>}
-    {!running && <Icon title={copied ? 'Copied' : 'Copy answer'}
-      onClick={async () => setCopied(await send('copy','',index))}>{copied ? <Check/> : <Copy/>}</Icon>}
+    {!running && <div className="actions"><Icon title={copied ? 'Copied' : 'Copy answer'}
+      onClick={async () => setCopied(await send('copy','',index))}>{copied ? <Check/> : <Copy/>}</Icon>
+      <Icon title="Regenerate answer" disabled={locked} onClick={() => send('retry','',index)}><RotateCw/></Icon>
+      {message.count > 1 && <>
+        <Icon title="Previous version" disabled={locked || !message.selected} onClick={() => send('previous','',index)}><ChevronLeft/></Icon>
+        <small>{message.selected+1} / {message.count}</small>
+        <Icon title="Next version" disabled={locked || message.selected+1===message.count} onClick={() => send('next','',index)}><ChevronRight/></Icon>
+      </>}
+    </div>}
   </section>
 }
 
@@ -142,21 +152,25 @@ function Study({state}) {
   useLayoutEffect(() => {
     if (state.recovery > recovery.current) {
       recovery.current = state.recovery
-      if (state.restored) setDraft(text => [state.restored, text].filter(Boolean).join(' '))
+      if (state.restoreMode === 'edit') setDraft(state.restored)
+      else setDraft(text => (state.restoreMode === 'append' ? [text,state.restored] : [state.restored,text]).filter(Boolean).join(' '))
+      editor.current.focus()
     }
   }, [state.recovery])
   useLayoutEffect(() => {
     editor.current.style.height = 'auto'
     editor.current.style.height = Math.min(editor.current.scrollHeight, 84) + 'px'
-  }, [draft])
+  }, [draft, state.mic])
   const scroll = useRef(null)
   const follow = useRef(true)
   const first = !messages.length
-  const busy = phase === 'running' || phase === 'indexing'
+  const busy = ['running','indexing','importing'].includes(phase)
+  const mic = !!state.mic
+  const locked = busy || mic
   const useSubject = first && !!subject && !draft.trim()
   const tooLong = new TextEncoder().encode(draft).length >= 32000
   const blocked = phase === 'blocked'
-  const enabled = !blocked && (useSubject || !!draft.trim()) && !tooLong && !busy
+  const enabled = !blocked && (useSubject || !!draft.trim() || state.attachments.length > 0) && !tooLong && !locked
   useLayoutEffect(() => {
     if (follow.current) scroll.current.scrollTop = scroll.current.scrollHeight
   }, [state.version])
@@ -164,12 +178,13 @@ function Study({state}) {
     const key = event => {
       if (event.key !== 'Escape' || event.isComposing) return
       event.preventDefault()
-      if (selection) setSelection(null)
+      if (mic) send('cancelMic')
+      else if (selection) setSelection(null)
       else send(busy ? 'stop' : 'close')
     }
     window.addEventListener('keydown', key)
     return () => window.removeEventListener('keydown', key)
-  }, [busy, selection])
+  }, [busy, selection, mic])
   async function submit() {
     if (!enabled || submitting.current) return
     submitting.current = true
@@ -196,29 +211,40 @@ function Study({state}) {
         {first && <div className="setup">
           <BookOpen/>
           <h1>{blocked ? 'Choose another folder' : folder ? 'Ask your course' : subject ? 'Check this answer' : 'Explore a question'}</h1>
-          <p>{blocked ? 'Remove this folder to continue without course materials.' : folder ? 'Codex can read file names, excerpts and pages, and run scripts on the extracted text.' :
+          <p>{blocked ? 'Remove this folder to continue without course materials.' : folder ? state.provider + ' can read file names, excerpts and pages, and run scripts on extracted text.' :
             'Add a folder to search PDFs and notes on this Mac.'}</p>
           {(!folder || blocked) && <button className="choose" onClick={() => send('folder')}><FolderPlus/>Choose folder</button>}
         </div>}
-        {messages.map((message,index) => <Message key={index} message={message}
-          course={!!folder && !web} index={index} running={phase === 'running' && index === messages.length - 1} onOpen={setSelection}/>)}
+        {messages.map((message,index) => <Message key={message.id} message={message} locked={locked}
+          course={!!folder && !web} index={index} running={phase === 'running' && index === messages.length - 1} onOpen={mic ? () => {} : setSelection}/>)}
+        {state.stopped && <div className="prompt">
+          <Icon title="Edit stopped message" onClick={() => send('editStopped')}><Pencil/></Icon>
+          <div className="question">{state.stopped}</div>
+        </div>}
       </main>
       {first && !blocked && phase !== 'indexing' && <div className="web">
         <Globe/>{web ? (folder ? 'Web on · Queries may reveal course details' : 'Web on · Bash available') : 'Web off · Bash available'}
       </div>}
       {(error || tooLong) && <div className="error" role="alert">{tooLong ? 'Shorten your question.' : error}</div>}
+      {!!state.attachments.length && <div className="attachments">{state.attachments.map((name,i) =>
+        <button key={i} disabled={locked} title={'Remove '+name} onClick={() => send('detach','',i)}><span>{name}</span><X/></button>)}</div>}
       <footer>
-        <textarea ref={editor} rows={1} aria-label="Research question" value={draft} onChange={e => setDraft(e.target.value)}
+        {!mic && <Icon title={first && !folder ? "Attach images or documents" : "Attach images"} disabled={busy} onClick={() => send('attach')}><Paperclip/></Icon>}
+        {mic && <><span className="record"><Mic/>{state.mic}</span>
+          <Icon title="Cancel recording" onClick={() => send('cancelMic')}><X/></Icon>
+          <button title="Transcribe" disabled={!state.micReady} onClick={() => send('finishMic')}><Check/></button></>}
+        <textarea hidden={mic} ref={editor} rows={1} aria-label="Research question" value={draft} onChange={e => setDraft(e.target.value)}
           onKeyDown={e => {
             if(e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
               e.preventDefault()
               submit()
             }
           }} placeholder={first ? subject ? 'Add instructions…' : 'Ask a question…' : 'Ask a follow-up…'}/>
-        {busy ? <button aria-label="Stop" title="Stop" onClick={() => send('stop')}><Square fill="currentColor"/></button>
+        {!mic && <Icon title="Dictate a message" disabled={busy} onClick={() => send('mic')}><Mic/></Icon>}
+        {!mic && (busy ? <button aria-label="Stop" title="Stop" onClick={() => send('stop')}><Square fill="currentColor"/></button>
           : <button className={useSubject ? "start" : ""} aria-label="Start research" title="Start research" disabled={!enabled} onClick={submit}>
             {useSubject && 'Start'}<ArrowUp/>
-          </button>}
+          </button>)}
       </footer>
     </div>
     {selection && <Page selection={selection} back={() => setSelection(null)}/>}

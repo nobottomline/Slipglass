@@ -115,7 +115,12 @@ extension Assistant {
           )
         }
         stage = "send"
-        guard await js(web, "document.querySelector('footer button').click(); return true") else {
+        guard
+          await js(
+            web,
+            "document.querySelector('footer button[title=\"Start research\"]').click(); return true"
+          )
+        else {
           throw failure
         }
         try await wait("run") { !side.state.messages.isEmpty || !side.state.error.isEmpty }
@@ -214,9 +219,15 @@ extension Assistant {
             """)
         else { throw failure }
         try await wait("submit follow-up") {
-          await js(web, "return !!document.querySelector('footer button:enabled')")
+          await js(
+            web,
+            "return !!document.querySelector('footer button:enabled[title=\"Start research\"]')")
         }
-        guard await js(web, "document.querySelector('footer button').click();return true") else {
+        guard
+          await js(
+            web,
+            "document.querySelector('footer button[title=\"Start research\"]').click();return true")
+        else {
           throw failure
         }
         try await wait("running follow-up") { side.running }

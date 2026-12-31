@@ -84,6 +84,13 @@ private final class ReplyFixture: URLProtocol, @unchecked Sendable {
       url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
     client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
     let value = request.url!.pathComponents[1]
+    if value == "hold" { return }
+    if value == "study" {
+      let answer = #"{"choices":[{"message":{"content":"Verified."},"finish_reason":"stop"}]}"#
+      client?.urlProtocol(self, didLoad: Data(answer.utf8))
+      client?.urlProtocolDidFinishLoading(self)
+      return
+    }
     let chunk = #"data: {"choices":[{"delta":{"content":"\#(value)"},"finish_reason":"stop"}]}"#
     client?.urlProtocol(self, didLoad: Data((chunk + "\n\n").utf8))
     client?.urlProtocolDidFinishLoading(self)
@@ -260,6 +267,17 @@ extension Assistant {
         preview.appearance = NSAppearance(named: .darkAqua)
         await Task.yield()
         try export(preview, "answers-dark")
+        var apiDraft = settingsDraft
+        apiDraft.api = true
+        apiDraft.base = "https://openrouter.ai/api/v1"
+        apiDraft.apiModel = "provider/model"
+        preview.setProtectedContent(
+          NSHostingView(
+            rootView: Preferences(
+              draft: apiDraft, setup: setup, close: {}, save: { _, _, _ in }, page: 1)))
+        preview.appearance = NSAppearance(named: .aqua)
+        await Task.yield()
+        try export(preview, "api-settings")
         preview.close()
         settingsDraft.instructions = "Synthetic persistence check"
         var savedBeforePrompt = false
@@ -387,6 +405,10 @@ extension Assistant {
           !busy && !recording && recorder.stops == 1 && recorder.starts.count == 1
             && reply == 43 && history.count == 1 && text == "42",
           "second Option S sends once and an extra press during stop is ignored")
+        try check(
+          history.first?.userText == "42" && showResearch() && research?.state.subject == "42",
+          "call audio becomes a text question in both modes")
+        endResearch()
         try press(.askCall)
         await job?.value
         try check(recording && recorder.starts.count == 2, "next question starts immediately")
@@ -579,7 +601,16 @@ extension Assistant {
         apiProvider = provider
         try press(.askScreen)
         await job?.value
-        try check(history.count == 1 && draft.isEmpty, "new screen starts a fresh task")
+        try check(
+          history.count == 4 && draft == "Interrupted Next"
+            && history.flatMap { $0.question.images }.count == 2,
+          "second page keeps context and draft")
+        try await checkResearchFeatures(session: session, check: check)
+        apiProvider = provider
+        clearChat()
+        try press(.askScreen)
+        await job?.value
+        try check(history.count == 1 && draft.isEmpty, "new chat starts a fresh task")
         draft = "Synthetic draft"
         panel.present()
         guard let host = panel.contentView as? CaptureShield else {
@@ -732,5 +763,181 @@ extension Assistant {
         report += "PASS complete\n"
       } catch { report += "FAIL suite\n" }
     }
+  }
+}
+
+extension Assistant {
+  private func checkResearchFeatures(session: URLSession, check: (Bool, String) throws -> Void)
+    async throws
+  {
+    @MainActor func wait(_ name: String, _ test: @MainActor () async -> Bool) async throws {
+      let end = ContinuousClock.now + .seconds(8)
+      while !(await test()) {
+        if ContinuousClock.now >= end { try check(false, name); return }
+        try await Task.sleep(for: .milliseconds(20))
+      }
+      try check(true, name)
+    }
+    var path = "hold"
+    apiProvider = { _ in
+      try HTTPProvider(
+        base: "https://example.org/" + path, model: "fixture", key: "fixture", session: session)
+    }
+    clearChat()
+    screen()
+    try await wait("first pending page") { self.busy && self.draftImages.count == 1 }
+    try check(showResearch(), "open research before first answer")
+    let initial = research
+    path = "quick"
+    screen()
+    await job?.value
+    try check(
+      history.count == 1 && history[0].question.images.count == 2,
+      "page two replaces unfinished reply while preserving both images")
+    try check(
+      showResearch() && research !== initial && research?.state.subject.contains("2 pages") == true,
+      "same turn index updates stale Research snapshot")
+    endResearch()
+    path = "hold"
+    screen()
+    try await wait("third page pending") { self.draftImages.count == 1 }
+    stopReply()
+    try check(
+      !busy && draftImages.count == 1 && pendingText.isEmpty, "stop preserves page for resend")
+    path = "quick"
+    submit()
+    await job?.value
+    try check(history.flatMap { $0.question.images }.count == 3, "resend keeps all images")
+    draft = "Try again"
+    submit()
+    stopReply()
+    try check(stoppedPrompt == "Try again" && !busy, "Quick stop keeps editable message")
+    editStopped()
+    try check(draft == "Try again", "Quick edit stopped message")
+    submit()
+    await job?.value
+    draft = "More"
+    submit()
+    await job?.value
+    try check(
+      act("edit", at: 2) && history.count == 2 && draft == "Try again",
+      "Quick edit truncates only suffix")
+    try check(showResearch(), "custom API Research available")
+    guard let side = research else { throw CocoaError(.coderInvalidValue) }
+    @MainActor func js(_ code: String) async -> Bool {
+      await withCheckedContinuation { completion in
+        side.web.callAsyncJavaScript(code, arguments: [:], in: nil, in: .page) { result in
+          completion.resume(returning: (try? result.get() as? Bool) == true)
+        }
+      }
+    }
+    try await wait("Research composer rendered") {
+      await js("return !!document.querySelector('textarea')")
+    }
+    let mic = RecorderFixture()
+    makeMicrophone = { _ in mic }
+    path = "spoken"
+    try check(
+      await js("document.querySelector('[title=\"Dictate a message\"]').click();return true"),
+      "Research mic tap")
+    try await wait("Research recording") { side.state.micReady }
+    guard let esc = setup.shortcuts.escapeIDs.first else { throw CocoaError(.coderInvalidValue) }
+    try dispatchPress(esc)
+    try check(
+      mic.stops == 0 && !side.dictating && setup.shortcuts.escapeIDs.isEmpty,
+      "Escape discards Research audio")
+    try check(
+      await js("return await webkit.messageHandlers.study.postMessage({command:'mic'})"),
+      "Research mic restart")
+    try await wait("Research can transcribe") {
+      await js("return !!document.querySelector('[title=\"Transcribe\"]:enabled')")
+    }
+    try check(
+      await js("document.querySelector('[title=\"Transcribe\"]').click();return true"),
+      "transcribe tap")
+    try await wait("dictation adds text without sending") {
+      await js(
+        "return document.querySelector('textarea').value==='spoken' && !document.querySelector('section')"
+      )
+    }
+    let folder = Bundle.main.bundleURL.deletingLastPathComponent()
+    let note = folder.appendingPathComponent("Lecture.md")
+    try Data("Synthetic score 42".utf8).write(to: note)
+    side.attach([note, folder.appendingPathComponent("setup.png")])
+    try await wait("individual image and document ready") {
+      side.state.attachments.count == 1 && side.state.count.contains("1 file") && !side.running
+    }
+    path = "study"
+    try check(
+      await js("document.querySelector('[title=\"Start research\"]').click();return true"),
+      "start custom Research")
+    try await wait("Research reply and actions") {
+      await js(
+        "return !!document.querySelector('[title=\"Regenerate answer\"]') && document.querySelector('article').textContent.includes('Verified.')"
+      )
+    }
+    try check(
+      await js("document.querySelector('[title=\"Copy answer\"]').click();return true"),
+      "copy Research")
+    try await wait("copy one Research answer") {
+      self.clipboard.string(forType: .string) == "Verified."
+    }
+    try check(
+      await js(
+        "return await webkit.messageHandlers.study.postMessage({command:'send',text:'Another'})"),
+      "Research follow-up")
+    try await wait("two answers") { side.state.messages.count == 2 && !side.running }
+    try check(
+      await js("document.querySelector('[title=\"Regenerate answer\"]').click();return true"),
+      "regenerate from UI")
+    try await wait("new Research branch") {
+      side.state.messages.count == 1 && side.state.messages[0].count == 2 && !side.running
+    }
+    try await wait("previous version enabled") {
+      await js("return !!document.querySelector('[title=\"Previous version\"]:enabled')")
+    }
+    try check(
+      await js("document.querySelector('[title=\"Previous version\"]').click();return true"),
+      "switch Research version")
+    try await wait("restore suffix and image") {
+      side.state.messages.count == 2 && side.state.messages[0].images.count == 1
+    }
+    path = "hold"
+    try check(
+      await js(
+        "return await webkit.messageHandlers.study.postMessage({command:'send',text:'Stop me'})"),
+      "start pending Research reply")
+    try await wait("stop replaces send") {
+      await js("return !!document.querySelector('footer [title=Stop]')")
+    }
+    try check(
+      await js("document.querySelector('footer [title=Stop]').click();return true"), "stop Research"
+    )
+    try await wait("stopped Research prompt retained") {
+      side.state.stopped == "Stop me" && !side.running
+    }
+    try await wait("edit controls unlocked after stop") {
+      await js(
+        "return !!document.querySelector('[title=\"Edit stopped message\"]') && !!document.querySelector('[title=\"Edit message\"]:enabled')"
+      )
+    }
+    try check(
+      await js("document.querySelector('[title=\"Edit stopped message\"]').click();return true"),
+      "edit stopped prompt")
+    try await wait("stopped message moved to composer") {
+      await js("return document.querySelector('textarea').value==='Stop me'")
+    }
+    try check(
+      await js("document.querySelector('[title=\"Edit message\"]').click();return true"),
+      "edit Research question")
+    try await wait("Research edit truncates native history") {
+      side.state.messages.isEmpty && side.state.restored == "spoken"
+    }
+    try await wait("Research edit restores image, prompt and removes suffix") {
+      await js(
+        "return document.querySelector('textarea').value==='spoken' && !!document.querySelector('.attachments') && !document.querySelector('section')"
+      )
+    }
+    endResearch()
   }
 }

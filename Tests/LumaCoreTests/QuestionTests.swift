@@ -33,7 +33,7 @@ import Testing
     let kind = content.first?["type"] as? String
     switch question {
     case .text: Issue.record("Unexpected text")
-    case .png: #expect(kind == "image_url")
+    case .png, .pages: #expect(kind == "image_url")
     case .wav: #expect(kind == "input_audio")
     }
   }
@@ -170,4 +170,43 @@ import Testing
   ) { text += $0 }
   #expect(!searched)
   #expect(text.trimmingCharacters(in: .whitespacesAndNewlines) == "9111")
+}
+
+@Test func pageLimits() throws {
+  let small = Data([5])
+  try Question.validateImages(Array(repeating: small, count: 8))
+  #expect(throws: AssistantError.self) {
+    try Question.validateImages(Array(repeating: small, count: 9))
+  }
+  let chunk = Data(repeating: 1, count: 4 * 1024 * 1024)
+  #expect(throws: AssistantError.self) {
+    try Question.validateImages(Array(repeating: chunk, count: 7))
+  }
+}
+
+@Test(.enabled(if: ProcessInfo.processInfo.environment["LUMA_CHECK_CODEX"] == "1"))
+@MainActor func splitImageQuestion() async throws {
+  func page(_ label: String) throws -> Data {
+    let image = NSImage(size: NSSize(width: 540, height: 140), flipped: false) { rect in
+      NSColor.white.setFill()
+      rect.fill()
+      (label as NSString).draw(
+        at: NSPoint(x: 26, y: 36),
+        withAttributes: [
+          .font: NSFont.systemFont(ofSize: 48), .foregroundColor: NSColor.black,
+        ])
+      return true
+    }
+    let bytes = try #require(image.tiffRepresentation)
+    return try #require(NSBitmapImageRep(data: bytes)?.representation(using: .png, properties: [:]))
+  }
+  let pages = try [page("Calculate 97 minus"), page("36 times 2.")]
+  let agent = CodexSession(
+    prompt: "Read in order. Output only digits. Never use tools.", model: "gpt-6.3-astra")
+  defer { agent.cancel() }
+  var answer = ""
+  try await agent.answer(
+    .combined("One expression split over two pages. Use standard precedence.", images: pages)
+  ) { answer += $0 }
+  #expect(answer.trimmingCharacters(in: .whitespacesAndNewlines) == "25")
 }

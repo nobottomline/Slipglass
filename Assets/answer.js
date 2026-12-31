@@ -81,6 +81,7 @@ function turn(user) {
 }
 
 const icons = {
+  edit: '<path d="m4 16-1 5 5-1L21 7l-4-4L4 16Zm10-10 4 4"/>',
   copy: '<rect x="8" y="8" width="13" height="13" rx="3"/><path d="M16 8V6a3 3 0 0 0-3-3H6a3 3 0 0 0-3 3v7a3 3 0 0 0 3 3h2"/>',
   copied: '<path d="m4 12 5 5L20 6"/>',
   retry: '<path d="M20.5 10a8.5 8.5 0 0 0-14.7-4L3.5 8.5m0-5v5h5M3.5 14a8.5 8.5 0 0 0 14.7 4l2.3-2.5m0 5v-5h-5"/>',
@@ -91,7 +92,7 @@ const icons = {
 function setBusy(busy) {
   const main = document.querySelector('main');
   main.setAttribute('aria-busy', String(busy));
-  for (const button of main.querySelectorAll('.actions button:not(.copy)')) {
+  for (const button of main.querySelectorAll('.actions button:not(.copy),button.edit')) {
     button.disabled = busy || button.hasAttribute('data-limit');
   }
 }
@@ -132,8 +133,15 @@ function actions(article, index, selected, count) {
         reset = setTimeout(() => draw(action, label), 1400);
       }
     };
-    row.append(item);
+    if (action === 'edit') {
+      const bubble = article.previousElementSibling;
+      const prompt = document.createElement('div');
+      prompt.className = 'prompt';
+      bubble.before(prompt);
+      prompt.append(item, bubble);
+    } else row.append(item);
   }
+  if (article.previousElementSibling) button('edit', 'Edit message');
   button('copy', 'Copy answer');
   button('retry', 'Regenerate answer');
   if (window.canResearch) button('research', 'Research this answer');

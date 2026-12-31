@@ -251,16 +251,17 @@ struct AnswerView: View {
       } else {
         GeometryReader { geo in
           let split = geo.size.width >= 674
-          let single = app.research != nil && !split
+          let side = split || !app.quickInFront ? app.research : nil
+          let single = side != nil && !split
           HStack(spacing: 0) {
-            if let research = app.research, app.panel.researchOnLeft {
+            if let research = side, app.panel.researchOnLeft {
               ResearchView(study: research).id(ObjectIdentifier(research))
               if split { Divider() }
             }
             if !single {
-              conversation.frame(width: app.research == nil ? geo.size.width : floor(geo.size.width / 2))
+              conversation.frame(width: side == nil ? geo.size.width : floor(geo.size.width / 2))
             }
-            if let research = app.research, !app.panel.researchOnLeft {
+            if let research = side, !app.panel.researchOnLeft {
               if split { Divider() }
               ResearchView(study: research).id(ObjectIdentifier(research))
             }
@@ -323,26 +324,28 @@ struct AnswerView: View {
           Label("Searching…", systemImage: "globe").font(.caption).foregroundStyle(.secondary)
             .lineLimit(1)
         }
-        if app.busy && !app.recording && !app.dictating && !app.preparingAudio {
+        Group {
           Button {
-            app.cancel()
-          } label: {
-            Image(systemName: "stop.circle")
-          }.accessibilityLabel("Cancel")
-        }
-        if !app.settings.api {
-          Button {
-            if app.research == nil { app.showResearch() } else { app.endResearch() }
+            if app.research == nil || (app.quickInFront && app.panel.frame.width < 674) {
+              app.revealResearch()
+            } else {
+              app.endResearch()
+            }
           } label: {
             Image(systemName: app.research == nil ? "book" : "book.fill")
               .frame(width: 18).foregroundStyle(app.research == nil ? Color.primary : .teal)
-          }.disabled(app.busy).help(app.research == nil ? "Research" : "Close research")
+          }.disabled(app.recording || app.preparingAudio || app.dictating).help(
+            app.research == nil ? "Research" : "Close research")
         }
         Button {
           app.clearChat()
         } label: {
           Image(systemName: "square.and.pencil").frame(width: 18)
-        }.disabled(app.busy || (!app.hasChat && app.draft.isEmpty && app.problem == nil))
+        }.disabled(
+          app.busy
+            || (!app.hasChat && app.draft.isEmpty && app.draftImages.isEmpty && app.problem == nil
+              && app.research == nil)
+        )
           .accessibilityLabel("New chat")
         Button {
           app.preferences()
@@ -381,9 +384,29 @@ struct AnswerView: View {
           }.padding(24)
         }
       }.frame(maxWidth: .infinity, maxHeight: .infinity)
-      if app.lostAttachment {
-        Text("Only the text of this conversation is available for follow-ups.")
-          .font(.callout).foregroundStyle(.secondary).padding(.horizontal, 16).padding(.vertical, 3)
+      if !app.stoppedPrompt.isEmpty {
+        HStack {
+          Spacer()
+          Button {
+            app.editStopped()
+          } label: {
+            Image(systemName: "pencil")
+          }.buttonStyle(.plain).help("Edit message")
+          Text(app.stoppedPrompt).lineLimit(3).padding(9).background(
+            .quaternary, in: RoundedRectangle(cornerRadius: 12))
+        }.padding(.horizontal, 18)
+      }
+      if !app.busy && !app.draftImages.isEmpty {
+        HStack {
+          Label("\(app.draftImages.count) attached", systemImage: "photo.on.rectangle")
+          Button {
+            app.removeDraftImages()
+          } label: {
+            Image(systemName: "xmark")
+          }
+          .buttonStyle(.plain).help("Remove images")
+          Spacer()
+        }.font(.callout).foregroundStyle(.secondary).padding(.horizontal, 18)
       }
       if let error = app.problem, app.hasChat {
         Text(error).font(.callout).foregroundStyle(.red).lineLimit(2)
@@ -408,17 +431,19 @@ struct AnswerView: View {
           }.buttonStyle(.plain).foregroundStyle(.secondary).disabled(app.busy)
             .accessibilityLabel("Dictate a message")
           Button {
-            app.submit()
+            if app.busy { app.stopReply() } else { app.submit() }
           } label: {
-            Image(systemName: "arrow.up").font(.system(size: 14, weight: .semibold))
-              .foregroundStyle(app.canSubmit ? Color.white : Color.secondary)
+            Image(systemName: app.busy ? "stop.fill" : "arrow.up").font(
+              .system(size: 14, weight: .semibold)
+            )
+            .foregroundStyle(app.busy || app.canSubmit ? Color.white : Color.secondary)
               .frame(width: 28, height: 28)
               .background(
-                app.canSubmit
+              app.busy || app.canSubmit
                   ? Color(red: 0.03, green: 0.49, blue: 0.45) : Color.secondary.opacity(0.13),
                 in: Circle())
-          }.buttonStyle(.plain).disabled(!app.canSubmit)
-            .accessibilityLabel("Send")
+          }.buttonStyle(.plain).disabled(!app.busy && !app.canSubmit)
+            .help(app.busy ? "Stop" : "Send").accessibilityLabel(app.busy ? "Stop" : "Send")
         }.padding(.leading, 14).padding(.trailing, 7).frame(height: 42)
           .background(.background, in: RoundedRectangle(cornerRadius: 15))
           .overlay(RoundedRectangle(cornerRadius: 15).stroke(.quaternary))

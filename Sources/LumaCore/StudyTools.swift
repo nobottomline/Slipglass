@@ -104,7 +104,7 @@ public actor StudyTools {
     }
   }
 
-  func close() { shell = nil }
+  public func close() { shell = nil }
 
   func beginTurn() {
     calls = 0

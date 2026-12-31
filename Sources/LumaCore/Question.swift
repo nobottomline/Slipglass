@@ -3,7 +3,36 @@ import Foundation
 public enum Question: Sendable {
   case text(String)
   case png(Data)
+  case pages([Data], String)
   case wav(Data, window: RecordingWindow = RecordingWindow())
+
+  public var caption: String {
+    switch self {
+    case .text(let text), .pages(_, let text): return text
+    default: return ""
+    }
+  }
+
+  public static func validateImages(_ images: [Data]) throws {
+    guard images.count <= 8, images.reduce(0, { $0 + $1.count }) <= 24 * 1024 * 1024 else {
+      throw AssistantError(
+        "Up to eight images (24 MB total) per chat. Start a new chat or use smaller images.")
+    }
+  }
+
+  public var images: [Data] {
+    switch self {
+    case .png(let data): return [data]
+    case .pages(let pages, _): return pages
+    default: return []
+    }
+  }
+
+  public static func combined(_ text: String, images: [Data]) -> Question {
+    if images.isEmpty { return .text(text) }
+    if text.isEmpty && images.count == 1 { return .png(images[0]) }
+    return .pages(images, text.isEmpty ? "Read the attached pages in order." : text)
+  }
 
   func checkSubmission() throws {
     try Task.checkCancellation()
@@ -39,10 +68,7 @@ public struct Exchange: Sendable {
     self.question = question
     self.versions = [Version(text: answer)]
   }
-  public var userText: String {
-    if case .text(let value) = question { return value }
-    return ""
-  }
+  public var userText: String { question.caption }
 }
 
 extension Exchange {

@@ -12,6 +12,39 @@ private final class FixtureTransport: URLProtocol, @unchecked Sendable {
     let response: String
     let code: Int
     switch url.path {
+    case "/api/v1/audio/transcriptions", "/api/v1/chat/completions":
+      var body = request.httpBody ?? Data()
+      if let stream = request.httpBodyStream {
+        stream.open()
+        defer { stream.close() }
+        var buf = [UInt8](repeating: 0, count: 4096)
+        while true {
+          let n = stream.read(&buf, maxLength: buf.count)
+          if n <= 0 { break }
+          body.append(contentsOf: buf.prefix(n))
+        }
+      }
+      let payload = String(decoding: body, as: UTF8.self)
+      if url.lastPathComponent == "transcriptions" && payload.contains("input_audio")
+        && payload.contains("whisper-large-v3")
+      {
+        code = 200
+        response = #"{"text":"six times seven"}"#
+      } else if payload.contains("run_bash") && payload.contains("six times seven")
+        && payload.components(separatedBy: "base64,").count == 3 && !payload.contains("input_audio")
+      {
+        code = 200
+        if payload.contains("tool_call_id") {
+          response =
+            payload.contains("42")
+            ? #"{"choices":[{"message":{"content":"verified"},"finish_reason":"stop"}]}"# : "{}"
+        } else {
+          response =
+            #"{"choices":[{"message":{"role":"assistant","tool_calls":[{"type":"function","id":"calc","function":{"name":"run_bash","arguments":"{\"command\":\"echo $((6*7))\"}"}}]},"finish_reason":"tool_calls"}]}"#
+        }
+      } else {
+        code = 400; response = "{}"
+      }
     case "/v1/tools/asr", "/dictation/tools/asr":
       code = 200
       response = #"{"text":"What is six times seven?"}"#
@@ -124,4 +157,27 @@ private final class FixtureTransport: URLProtocol, @unchecked Sendable {
     try await client.makeRequest(
       .text("Again"), prompt: "Test", history: [Exchange(question: .wav(Data([1])), answer: "42")])
   }
+}
+
+@MainActor @Test func openRouterResearch() async throws {
+  let config = URLSessionConfiguration.ephemeral
+  config.protocolClasses = [FixtureTransport.self]
+  let session = URLSession(configuration: config)
+  defer { session.invalidateAndCancel() }
+  #expect(throws: AssistantError.self) {
+    try HTTPProvider.baseURL("https://openrouter.ai/api/v1/chat/completions")
+  }
+  let provider = try HTTPProvider(
+    base: "https://openrouter.ai/api/v1", model: "fixture/model", key: "fixture", session: session)
+  let transcript = try await provider.dictate(.wav(Data([1, 2])), prompt: "Transcribe")
+  #expect(transcript == "six times seven")
+  var answer = ""
+  var activity = [String]()
+  let tools = StudyTools { if case .action(let label) = $0 { activity.append(label) } }
+  try await provider.research(
+    .combined(transcript, images: [Data([1]), Data([2])]), prompt: "Verify", tools: tools
+  ) { answer += $0 }
+  #expect(answer == "verified")
+  #expect(activity.first?.hasPrefix("Ran Bash") == true)
+  await tools.close()
 }

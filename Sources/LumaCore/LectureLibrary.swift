@@ -56,6 +56,17 @@ public actor LectureLibrary {
           .isSymbolicLinkKey, .isRegularFileKey, .isAliasFileKey, .isPackageKey,
         ], options: [.skipsHiddenFiles, .skipsPackageDescendants], errorHandler: { _, _ in true })
     else { throw AssistantError("Select a readable course folder.") }
+    return try build(files, prefix: prefix)
+  }
+
+  public func load(files: [URL]) throws -> LibrarySummary {
+    guard index == nil, !reading, !files.isEmpty, files.count <= 160,
+      files.allSatisfy({ $0.isFileURL })
+    else { throw AssistantError("Select up to 160 local files.") }
+    return try build(files, prefix: nil)
+  }
+
+  private func build<S: Sequence>(_ files: S, prefix: String?) throws -> LibrarySummary {
     let index = try PageIndex()
     var remaining = 192 * 1024 * 1024
     var scanned = 0
@@ -67,8 +78,8 @@ public actor LectureLibrary {
         break
       }
       let ext = url.pathExtension.lowercased()
-      guard ["txt", "md", "pdf"].contains(ext) else { continue }
-      guard url.path.hasPrefix(prefix),
+      guard ["txt", "md", "markdown", "pdf"].contains(ext) else { continue }
+      guard prefix.map({ url.path.hasPrefix($0) }) ?? true,
         let keys = try? url.resourceValues(forKeys: [
           .isRegularFileKey, .isAliasFileKey, .isSymbolicLinkKey, .isPackageKey,
         ]), keys.isRegularFile == true, keys.isSymbolicLink != true, keys.isAliasFile != true,
@@ -137,6 +148,31 @@ public actor LectureLibrary {
     }
     self.index = index
     return summary
+  }
+
+  public static func importImages(_ files: [URL]) async throws -> [Data] {
+    guard files.count <= 8 else { throw AssistantError("Choose up to eight images.") }
+    return try files.map { url in
+      try Task.checkCancellation()
+      guard url.isFileURL, let data = read(url, budget: 32 * 1024 * 1024),
+        let source = CGImageSourceCreateWithData(data as CFData, nil),
+        let image = CGImageSourceCreateThumbnailAtIndex(
+          source, 0,
+          [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: 2048,
+          ] as CFDictionary)
+      else { throw AssistantError("Could not read the selected image.") }
+      let bytes = NSMutableData()
+      guard let output = CGImageDestinationCreateWithData(bytes, "public.png" as CFString, 1, nil)
+      else { throw AssistantError("Could not convert the image.") }
+      CGImageDestinationAddImage(output, image, nil)
+      guard CGImageDestinationFinalize(output) else {
+        throw AssistantError("Image conversion failed.")
+      }
+      return bytes as Data
+    }
   }
 
   private static func read(_ url: URL, budget: Int) -> Data? {

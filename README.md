@@ -8,9 +8,18 @@ The floating panel keeps the current conversation. Equations render with bundled
 Type below the answer and press Return or click the arrow. A follow-up never
 captures the screen or records sound. You can also start with a typed question.
 Scroll up to see earlier messages. Option Z hides the panel without losing
-your draft. Use the pencil to clear the conversation. A new screenshot or
-call recording starts a separate conversation. Changing providers or credentials
-also clears the current task.
+your draft. Start a new chat from the title bar for a separate task.
+Changing the provider, credentials or instructions clears both panes.
+
+For a question split across photos, keep the panel open, switch to the next
+photo and press Option A again. Quick keeps earlier answers and adds the
+next page. If it is still answering a screenshot, it cancels that reply and
+solves the unfinished pages together. Capturing with the panel hidden starts
+a fresh task. Each conversation accepts up to eight images totaling 24 MB.
+
+During a reply, the send arrow becomes Stop. Click the pencil beside a
+question to move it into the composer. Editing removes the question and
+everything after it. Stop keeps unfinished images available for resubmission.
 
 The controls below an answer apply to that answer only.
 Copy puts the selected answer on the clipboard, including its original Markdown
@@ -21,17 +30,23 @@ answer and draft.
 
 ## Research a question
 
-With Codex selected, click the book below an answer to check it in a separate
-conversation. The book in the title bar starts from the latest answer, or
-opens a blank question if the chat is empty. Nothing is sent until you press
-**Start** or submit a question. Research uses High reasoning or your chosen
-Extra High or Max. It uses additional Codex quota.
+Click the book in the title bar while Quick is answering, or the book below
+a specific answer. Research opens beside Quick. Click **Start** to check the
+task independently, or add instructions and press Return. With an empty chat,
+you can ask Research directly. Codex uses High or your chosen Extra High or
+Max. The custom API uses the same model as Quick and requires tool calling.
 
-Click **Choose folder** to work with one course. The macOS folder picker
+Use the paperclip to select several images, or add individual PDFs, Markdown
+and text documents before the first question instead of choosing a folder.
+The image picker accepts PNG, JPEG and HEIC. Images are sent with the question.
+The microphone adds a transcript to the Research draft for review. Escape
+discards an unsent recording. Option A and Option S always target Quick.
+
+Click **Choose folder** to work with one course. The macOS file picker
 can appear on a shared screen. Pick a folder containing only material you
-want Codex to use. LumaKey reads its PDF, Markdown and plain text files,
+want the selected provider to use. LumaKey reads its PDF, Markdown and plain text files,
 including subfolders, into a temporary index on this Mac. Once you submit,
-Codex can request file names, excerpts, text sections, page previews and
+the model can request file names, excerpts, text sections, page previews and
 full page images. **Settings → Answers → Web search** also applies when a
 folder is open. With search on, Codex can compare course material with
 public sources. A query may disclose course details. Turn search off before
@@ -41,7 +56,7 @@ Research can run Bash scripts and Python 3 with or without a folder. For
 example, ask it to verify a calculation using Python and cite both the
 lecture and a public reference. Bash works in a temporary directory on
 this Mac. It can read extracted course text, write scratch files and send
-command results to Codex. It has no direct network access. Codex searches
+command results to the selected provider. It has no direct network access. Codex searches
 the web separately. Stop discards the working directory. Each command has
 20 seconds and 24 KB of output.
 
@@ -54,11 +69,12 @@ or a file under the answer to check the page in place. A page button confirms
 the page was opened. Check the original for accuracy. For text files, page
 numbers refer to sections of up to 4,500 characters.
 
-Research receives the selected chat up to that answer and any available
-original screenshot. It never replays audio. Stop cancels the current turn
-and restores the prompt. Option Z hides both panes together. Closing Research,
-starting a new capture or changing the source answer discards the research
-conversation and folder. Choose the folder again to pick up file changes.
+Research starts with the selected Quick conversation, including the original
+images and any call transcripts. An unfinished Quick answer is excluded. Both
+panes then proceed independently. To include later pages, open Research from
+the latest Quick answer. This replaces the previous Research conversation.
+Copy, retry, version switching and editing work within each pane. Option Z
+hides both panes together. Closing Research discards its chat and index.
 
 ## Try it
 
@@ -78,8 +94,11 @@ install the CLI and sign in with ChatGPT. LumaKey checks the account and input
 modalities before submitting anything. GPT-6.3 Astra accepts audio, text and
 images in the tested Codex CLI 0.179.0 catalog. GPT-6.2 Sol accepts only
 text and images. Select GPT-6.3 Astra in Answers for voice questions.
-For an API endpoint, supply a base URL ending in the provider's API version
-and a compatible model ID. API usage may be billed separately.
+For **OpenAI-compatible API**, enter the HTTPS base URL, key and model ID.
+The **OpenRouter** button fills in `https://openrouter.ai/api/v1`. Enter the
+model ID in `provider/model` form. Omit `/chat/completions` from the base URL.
+Choose a vision model for images and scanned pages. Native web search is
+available through Codex only. API requests may be billed separately.
 
 ## Reasoning and web search
 
@@ -122,7 +141,10 @@ for one-press capture. Otherwise confirm the first recording in the panel. Save
 and close Settings. Get everyone’s consent before recording.
 
 - **Tap Option S** to start. Wait for the red timer, then tap again to stop
-  and send the clip as a new question. A second tap during startup cancels.
+  and start a new question. The selected provider transcribes the clip before
+  answering. This extra request takes time and can cost more. OpenRouter uses
+  `openai/whisper-large-v3`, DeepSeek uses its ASR endpoint and other API
+  providers need a model that accepts audio. A second tap during startup cancels.
 - **Hold Option S** for at least 0.35 seconds and release to send. If you
   release before the audio stream is ready, LumaKey discards the attempt.
 - **Click the microphone** to dictate into the current conversation. Allow
@@ -133,8 +155,8 @@ and close Settings. Get everyone’s consent before recording.
   a hold also suppresses submission on release. Once audio has been sent,
   cancellation cannot recall it.
 
-Recordings expire after one minute. Hiding the panel keeps recording active
-only when the red menu bar indicator is available. Changing the window
+Recordings expire after one minute. Hiding the panel discards Research dictation.
+Quick can keep recording while hidden only with a red menu bar indicator. Changing the window
 protection mode cancels recording.
 
 ## Sharing a monitor
@@ -167,13 +189,11 @@ system dialogs and other macOS controls can still appear.
   to the selected provider separately from your chat, without its history.
 - A capture requires macOS Screen & System Audio Recording permission. Check the window
   before pressing the shortcut. A screen question sends an image immediately.
-- The app keeps the current conversation, versions and original screenshot in memory.
-  Codex normally reuses a temporary thread. A retry or a follow-up after switching
-  versions can send the original screenshot again. Chat Completions sends earlier
-  messages and the original screenshot
-  to the same endpoint with each follow-up. Follow-ups never replay audio.
-  DeepSeek uses its transcript. Without a transcript, a retry uses the first
-  answer as context and may miss details of the spoken question. The selected provider and its CLI have their own data
+- LumaKey keeps conversations, versions and images in memory. Codex normally
+  reuses a temporary thread. A retry or branch switch may resend the images.
+  Chat Completions sends previous messages and images to the configured
+  endpoint with each follow-up. Neither pane replays a recording. Follow-ups
+  use its transcript. The provider and CLI have their own data
   and retention policies. API keys live in Keychain. Settings and instructions stay in local
   preferences. Do not put secrets in instructions.
 - If visibility is uncertain, hide the panel before sharing or share only the

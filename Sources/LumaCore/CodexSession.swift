@@ -220,6 +220,15 @@ public final class CodexSession: Sendable {
       let parts: [JSON]
       switch question {
       case .text(let text): parts = [["type": "text", "text": text]]
+      case .pages(let images, let caption):
+        guard modalities.contains("image") else {
+          throw AssistantError("Choose a model that accepts images.")
+        }
+        parts =
+          [["type": "text", "text": caption]]
+          + images.map {
+            ["type": "image", "url": "data:image/png;base64," + $0.base64EncodedString()]
+          }
       case .png(let data):
         parts = try attachment("image", "data:image/png;base64," + data.base64EncodedString())
       case .wav(let data, _):

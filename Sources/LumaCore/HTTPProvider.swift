@@ -12,11 +12,17 @@ public struct HTTPProvider: Sendable {
   let session: URLSession
 
   public static func baseURL(_ raw: String) throws -> URL {
-    guard let url = URL(string: raw, encodingInvalidCharacters: false),
+    guard
+      let url = URL(
+        string: raw.trimmingCharacters(in: .whitespacesAndNewlines),
+        encodingInvalidCharacters: false),
       url.scheme?.lowercased() == "https", let host = url.host, !host.isEmpty,
       url.user == nil, url.password == nil, url.query == nil, url.fragment == nil
     else {
       throw AssistantError("Enter an HTTPS API base URL without credentials or query parameters.")
+    }
+    if url.path.hasSuffix("/chat/completions") {
+      throw AssistantError("Enter the base URL without /chat/completions.")
     }
     return url
   }
@@ -84,6 +90,19 @@ public struct HTTPProvider: Sendable {
   @MainActor public func dictate(_ clip: Question, prompt: String) async throws -> String {
     guard case .wav(let data, _) = clip else { throw AssistantError("Audio required.") }
     if usesASR { return try await transcribe(data, question: clip) }
+    if endpoint.host?.lowercased() == "openrouter.ai" {
+      var req = request("audio/transcriptions")
+      req.httpBody = try JSONSerialization.data(
+        withJSONObject: [
+          "model": "openai/whisper-large-v3",
+          "input_audio": ["data": data.base64EncodedString(), "format": "wav"],
+        ] as [String: Any])
+      try clip.checkSubmission()
+      let (bytes, response) = try await session.data(for: req)
+      try check(response)
+      struct Transcript: Decodable { let text: String }
+      return try JSONDecoder().decode(Transcript.self, from: bytes).text
+    }
     var result = ""
     try await answer(clip, prompt: prompt) { result += $0 }
     return result
@@ -92,6 +111,14 @@ public struct HTTPProvider: Sendable {
   private func content(_ question: Question) -> Any {
     switch question {
     case .text(let text): return text
+    case .pages(let images, let text):
+      return [["type": "text", "text": text] as [String: Any]]
+        + images.map {
+          [
+            "type": "image_url",
+            "image_url": ["url": "data:image/png;base64," + $0.base64EncodedString()],
+          ]
+        }
     case .png(let data):
       return [
         [
@@ -187,5 +214,89 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
     newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void
   ) {
     completionHandler(nil)
+  }
+}
+
+// The Chat Completions adapter sends the same model and credentials as Quick.
+// Tool calls must go through the same bounded dispatcher used by Codex.
+extension HTTPProvider {
+  @MainActor public func research(
+    _ question: Question, prompt: String, tools: StudyTools,
+    onText: @MainActor @Sendable (String) -> Void
+  ) async throws {
+    let thread = UUID().uuidString
+    let turn = UUID().uuidString
+    await tools.beginTurn()
+    var messages: [[String: Any]] = [
+      ["role": "system", "content": prompt + "\n" + tools.instructions],
+      ["role": "user", "content": content(question)],
+    ]
+    let functions = tools.definitions.map { spec -> [String: Any] in
+      [
+        "type": "function",
+        "function": [
+          "name": spec["name"]!, "description": spec["description"]!,
+          "parameters": spec["inputSchema"]!,
+        ],
+      ]
+    }
+    for _ in 0...16 {
+      try Task.checkCancellation()
+      var req = request("chat/completions")
+      req.timeoutInterval = 180
+      req.httpBody = try JSONSerialization.data(
+        withJSONObject: [
+          "model": model, "stream": false, "messages": messages, "tools": functions,
+        ] as [String: Any])
+      let (data, response) = try await session.data(for: req)
+      try Task.checkCancellation()
+      try check(response)
+      guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+        let choice = (json["choices"] as? [[String: Any]])?.first,
+        let message = choice["message"] as? [String: Any]
+      else {
+        throw AssistantError("Research needs a Chat Completions model with tool support.")
+      }
+      let calls = message["tool_calls"] as? [[String: Any]] ?? []
+      if calls.isEmpty {
+        guard choice["finish_reason"] as? String == "stop",
+          let text = message["content"] as? String,
+          !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        else {
+          throw AssistantError("The provider did not finish its answer.")
+        }
+        onText(text)
+        return
+      }
+      guard calls.count <= 16, choice["finish_reason"] as? String == "tool_calls" else {
+        throw AssistantError("Invalid tool response.")
+      }
+      messages.append(message)
+      var images = [[String: Any]]()
+      for call in calls {
+        guard let id = call["id"] as? String, call["type"] as? String == "function",
+          let function = call["function"] as? [String: Any], let name = function["name"] as? String,
+          let raw = function["arguments"] as? String, raw.utf8.count < 16384,
+          let args = try JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any]
+        else {
+          throw AssistantError("Invalid tool arguments.")
+        }
+        let input = try JSONSerialization.data(
+          withJSONObject: [
+            "threadId": thread, "turnId": turn, "callId": id, "tool": name, "arguments": args,
+          ] as [String: Any])
+        let result = try await tools.execute(input, thread: thread, turn: turn)
+        let text = result.contentItems.compactMap { $0["text"] }.joined(separator: "\n")
+        messages.append(["role": "tool", "tool_call_id": id, "content": text])
+        for item in result.contentItems {
+          if let url = item["imageUrl"] {
+            images.append(["type": "text", "text": "Page from tool call " + id])
+            images.append(["type": "image_url", "image_url": ["url": url]])
+          }
+        }
+      }
+      if !images.isEmpty { messages.append(["role": "user", "content": images]) }
+    }
+    throw AssistantError("Research reached its tool limit.")
   }
 }
