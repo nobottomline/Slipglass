@@ -6,8 +6,8 @@
 <key>CFBundleLocalizations</key><array><string>en</string></array>
 <key>CFBundleName</key><string>LumaKey</string>
 <key>CFBundleExecutable</key><string>LumaKey</string>
-<key>CFBundleShortVersionString</key><string>0.5.3</string>
-<key>CFBundleVersion</key><string>20</string>
+<key>CFBundleShortVersionString</key><string>0.5.4</string>
+<key>CFBundleVersion</key><string>21</string>
 <key>LSMinimumSystemVersion</key><string>15.0</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>NSPrincipalClass</key><string>NSApplication</string>

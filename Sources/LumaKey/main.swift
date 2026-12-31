@@ -34,6 +34,43 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
   private var researchRevision: UUID?
   @Published private(set) var quickInFront = false
   @Published private(set) var draftImages = [Data]()
+  @Published private(set) var importing = false
+
+  func pasteImages(into target: Research?) -> Bool {
+    guard target?.canAttach ?? (!busy && !confirmingVoice) else { return false }
+    do {
+      guard let payload = try clipboard.imagePayload() else { return false }
+      if let target {
+        target.attach([], pasted: payload)
+        return true
+      }
+      let id = generation
+      importing = true
+      busy = true
+      problem = nil
+      status = "Adding images…"
+      job = Task {
+        do {
+          let images = try await payload.load()
+          guard generation == id else { return }
+          try Question.validateImages(history.flatMap { $0.question.images } + draftImages + images)
+          draftImages += images
+        } catch {
+          guard generation == id else { return }
+          problem = error.localizedDescription
+        }
+        importing = false
+        busy = false
+        status = "Ready"
+        job = nil
+        menu()
+      }
+    } catch {
+      if let target { target.pasteFailed(error) } else { problem = error.localizedDescription }
+    }
+    return true
+  }
+
   func removeDraftImage(at index: Int) {
     guard !busy, draftImages.indices.contains(index) else { return }
     draftImages.remove(at: index)
@@ -72,7 +109,7 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
   @Published private(set) var research: Research?
 
   @discardableResult func showResearch(at index: Int? = nil) -> Bool {
-    guard !recording, !dictating, !preparingAudio, prefs?.isVisible != true else { return false }
+    guard !audioActive, !importing, prefs?.isVisible != true else { return false }
     if index == nil && busy && pendingQuestion == nil && regenerating == nil {
       openWhenReady = true
       return true
@@ -145,6 +182,9 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
     didSet { if audio == nil && research?.dictating != true { setup.shortcuts.releaseEscape() } }
   }
   var preparingAudio: Bool { audio != nil && window == nil }
+  var audioActive: Bool {
+    recording || dictating || audio != nil || (window != nil && pendingQuestion == nil)
+  }
   private var codex: CodexSession?
   private var regenerating: Int?
   var clipboard = NSPasteboard.general
@@ -164,6 +204,12 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
       return self.act(action, at: index)
     }
     renderer.canResearch = true
+    panel.pasteImages = { [weak self] web in
+      guard let self else { return false }
+      let target = web.flatMap { $0 === self.research?.web ? self.research : nil }
+      guard web == nil || target != nil else { return false }
+      return self.pasteImages(into: target)
+    }
     panel.escape = { [weak self] in self?.cancel() }
     panel.didHide = { [weak self] in
       self?.research?.dismissChooser()
@@ -268,7 +314,10 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
   }
   func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
     endResearch()
-    let tasks = Array(Research.closing.values)
+    let quick = codex
+    stopWork()
+    var tasks = Array(Research.closing.values)
+    if let quick { tasks.append(Task { await quick.waitForShutdown() }) }
     guard !tasks.isEmpty else { return .terminateNow }
     Task {
       for task in tasks { await task.value }
@@ -518,7 +567,7 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
   @objc func preferences() {
     confirmingVoice = false
     // Keep the recording controls available until the user stops or cancels.
-    guard audio == nil && !recording && !dictating else {
+    guard !audioActive && research?.dictating != true else {
       panel.present()
       return
     }
@@ -574,11 +623,12 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
   }
 
   private func cancelRecording() {
-    if dictating { endDictation(generation) } else { stopWork() }
+    endAudio(generation)
   }
 
   func stopReply() {
-    guard busy, !recording, !dictating, !preparingAudio else { return }
+    guard busy, !audioActive else { return }
+    if importing { cancelImport(); return }
     if let index = regenerating { job?.cancel(); endRegeneration(at: index); return }
     sourceRevision = UUID()
     if let pendingQuestion { draftImages = pendingQuestion.images }
@@ -604,14 +654,25 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
     stoppedPrompt = ""
   }
 
+  private func cancelImport() {
+    generation = UUID()
+    job?.cancel()
+    job = nil
+    importing = false
+    busy = false
+    status = "Ready"
+    menu()
+  }
+
   @objc func cancel() {
+    if importing { cancelImport(); return }
     if research?.dictating == true { research?.cancelMic(); return }
     if !busy, !confirmingVoice, let research, !quickInFront || panel.frame.width >= 674 {
       if research.running { research.stop() } else { endResearch() }
       return
     }
-    if dictating {
-      endDictation(generation)
+    if audioActive {
+      endAudio(generation)
       return
     }
     if confirmingVoice {
@@ -642,6 +703,7 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
     openWhenReady = false
     dictating = false
     heldGeneration = nil
+    importing = false
     regenerating = nil
     generation = UUID()
     job?.cancel()
@@ -711,7 +773,7 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
       preferences()
       return
     }
-    guard audio == nil && !dictating && window == nil else {
+    guard audio == nil && !dictating && window == nil && !importing else {
       panel.present()
       return
     }
@@ -720,13 +782,15 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
       preferences()
       return
     }
+    let chatVisible = panel.isVisible && (!confirmingVoice || panelWasVisible)
+    confirmingVoice = false
     let display = settings.display
     if panel.frame.width < 674 { research?.cancelMic() }
     quickInFront = true
     let prior = history.flatMap { $0.question.images }
     let old = pendingQuestion?.images ?? draftImages
-    let caption = !pendingCapture && pendingQuestion != nil && panel.isVisible ? pendingText : ""
-    let continuing = panel.isVisible && (!prior.isEmpty || !old.isEmpty || !captures.isEmpty)
+    let caption = !pendingCapture && pendingQuestion != nil && chatVisible ? pendingText : ""
+    let continuing = chatVisible && (!prior.isEmpty || !old.isEmpty || !captures.isEmpty)
     guard !continuing || old.count + prior.count + captures.count < 8 else {
       problem = "Eight pages captured. Start a new chat for more."
       return
@@ -823,12 +887,18 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
     guard window == nil else { return }
     if audio != nil {
       job?.cancel()
-      finish(generation, error: AssistantError("Recording hasn’t started yet. Wait for the red timer."))
+      endAudio(
+        generation, error: AssistantError("Recording hasn’t started yet. Wait for the red timer."))
       return
     }
     setup.refreshAccess()
     guard setup.screenAllowed else {
       preferences()
+      return
+    }
+    guard !busy else {
+      problem = "Stop the current reply before recording a new question."
+      panel.present()
       return
     }
     guard settings.instantVoice == true || voiceApproved else {
@@ -847,18 +917,13 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
   }
 
   private func startRecording(microphone: Bool) {
-    let id: UUID
-    if microphone {
-      // Dictation edits the draft. Keep the existing chat and its Codex thread.
-      generation = UUID()
-      id = generation
-      problem = nil
-      busy = true
-      dictating = true
-      status = "Connecting microphone…"
-    } else {
-      id = begin("Connecting to \(settings.call)…")
-    }
+    // Starting a recorder leaves the current conversation untouched.
+    generation = UUID()
+    let id = generation
+    problem = nil
+    busy = true
+    dictating = microphone
+    status = microphone ? "Connecting microphone…" : "Connecting to \(settings.call)…"
     guard setup.shortcuts.reserveEscape(forCall: !microphone) else {
       recordingFailed(id, AssistantError("Escape is in use. Free the shortcut to start recording."))
       panel.present()
@@ -875,6 +940,7 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
       audio = mic
       start = { try await mic.start() }
     } else {
+      if !settings.api && history.isEmpty && codex == nil { codex = answerSession() }
       let call = makeRecorder(interrupted)
       let source = settings.source
       audio = call
@@ -909,7 +975,8 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
   }
 
   private func recordingFailed(_ id: UUID, _ error: Error) {
-    if dictating { endDictation(id, error: error) } else { finish(id, error: error) }
+    guard generation == id else { return }
+    if pendingQuestion == nil { endAudio(id, error: error) } else { finish(id, error: error) }
   }
 
   @objc func stopRecording() {
@@ -937,13 +1004,24 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
           guard generation == id else { return }
           if let last = draft.last, !last.isWhitespace { draft += " " }
           draft += transcript
-          endDictation(id)
+          endAudio(id)
         } else {
           status = "Transcribing…"
           let client = settings.api ? try apiProvider(settings) : nil
           let words = try await transcribe(clip, client: client)
           try Task.checkCancellation()
           guard generation == id else { return }
+          // A call starts a fresh thread. Never send earlier pages with the transcript.
+          if !history.isEmpty || codex?.webSearch != settings.searchEnabled {
+            codex?.cancel()
+            codex = settings.api ? nil : answerSession()
+          }
+          history = []
+          sourceRevision = UUID()
+          draftImages = []
+          draft = ""
+          stoppedPrompt = ""
+          text = ""
           pendingText = words
           renderer.begin(history, user: words)
           try await send(.text(words), id, client: client)
@@ -952,9 +1030,10 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
     }
   }
 
-  private func endDictation(_ id: UUID, error: Error? = nil) {
+  private func endAudio(_ id: UUID, error: Error? = nil) {
     guard generation == id else { return }
     generation = UUID()
+    heldGeneration = nil
     job?.cancel()
     job = nil
     timer?.cancel()

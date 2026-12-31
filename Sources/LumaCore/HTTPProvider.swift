@@ -27,6 +27,16 @@ public struct HTTPProvider: Sendable {
     return url
   }
 
+  // Share the transport, never credentials, cookies or response storage.
+  private static let transport: URLSession = {
+    let configuration = URLSessionConfiguration.ephemeral
+    configuration.httpShouldSetCookies = false
+    configuration.httpCookieStorage = nil
+    configuration.urlCredentialStorage = nil
+    configuration.urlCache = nil
+    return URLSession(configuration: configuration, delegate: NoRedirect(), delegateQueue: nil)
+  }()
+
   public init(base: String, model: String, key: String, session: URLSession? = nil) throws {
     endpoint = try Self.baseURL(base)
     self.model = model.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -34,8 +44,7 @@ public struct HTTPProvider: Sendable {
     guard !self.key.isEmpty, !self.model.isEmpty else {
       throw AssistantError("Set an API key and model in Settings.")
     }
-    self.session =
-      session ?? URLSession(configuration: .ephemeral, delegate: NoRedirect(), delegateQueue: nil)
+    self.session = session ?? Self.transport
   }
 
   private func request(_ path: String, type: String = "application/json") -> URLRequest {
@@ -254,8 +263,8 @@ extension HTTPProvider {
         ],
       ]
     }
-    var rounds = 0
-    while rounds <= 16 {
+    var completedCalls = 0
+    while true {
       try Task.checkCancellation()
       for text in input.pending {
         messages.append(["role": "user", "content": text])
@@ -263,10 +272,14 @@ extension HTTPProvider {
       input.pending.removeAll()
       var req = request("chat/completions")
       req.timeoutInterval = 180
-      req.httpBody = try JSONSerialization.data(
-        withJSONObject: [
-          "model": model, "stream": false, "messages": messages, "tools": functions,
-        ] as [String: Any])
+      let final = completedCalls >= StudyTools.callBudget
+      var body: [String: Any] = ["model": model, "stream": false, "messages": messages]
+      if final {
+        body["messages"] = messages + [["role": "user", "content": StudyTools.finishInstruction]]
+      } else {
+        body["tools"] = functions
+      }
+      req.httpBody = try JSONSerialization.data(withJSONObject: body)
       let request = Task { try await session.data(for: req) }
       input.request = request
       let result = await withTaskCancellationHandler {
@@ -279,7 +292,6 @@ extension HTTPProvider {
       // Do not execute stale tool calls even if the network beat cancellation.
       if !input.pending.isEmpty { continue }
       let (data, response) = try result.get()
-      rounds += 1
       try check(response)
       guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
         let choice = (json["choices"] as? [[String: Any]])?.first,
@@ -298,7 +310,9 @@ extension HTTPProvider {
         onText(text)
         return
       }
-      guard calls.count <= 16, choice["finish_reason"] as? String == "tool_calls" else {
+      guard !final else { throw AssistantError("Research reached its tool limit.") }
+      guard calls.count <= StudyTools.callBudget, choice["finish_reason"] as? String == "tool_calls"
+      else {
         throw AssistantError("Invalid tool response.")
       }
       messages.append(message)
@@ -315,6 +329,13 @@ extension HTTPProvider {
           ])
           continue
         }
+        if completedCalls >= StudyTools.callBudget {
+          messages.append([
+            "role": "tool", "tool_call_id": id, "content": StudyTools.finishInstruction,
+          ])
+          continue
+        }
+        completedCalls += 1
         guard call["type"] as? String == "function",
           let function = call["function"] as? [String: Any], let name = function["name"] as? String,
           let raw = function["arguments"] as? String, raw.utf8.count < 16384,
@@ -338,6 +359,5 @@ extension HTTPProvider {
       }
       if !images.isEmpty { messages.append(["role": "user", "content": images]) }
     }
-    throw AssistantError("Research reached its tool limit.")
   }
 }

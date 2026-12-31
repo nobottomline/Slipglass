@@ -159,6 +159,8 @@ import WebKit
 
   func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
     ready = false
+    state.recovery = 0
+    state.restored = ""
     if !closed { webView.reload() }
   }
 
@@ -240,7 +242,7 @@ import WebKit
     cancelMic()
     resetSession()
     if state.phase == "importing" {
-      state.phase = library == nil && !state.folder.isEmpty ? "blocked" : "ready"
+      state.phase = idlePhase
     }
     if state.phase == "indexing" {
       state.phase = "blocked"
@@ -258,7 +260,7 @@ import WebKit
       } else {
         pending = message.images
         state.attachments = message.names
-        if keepPrompt && !message.question.isEmpty {
+        if keepPrompt && message.images.isEmpty && !message.question.isEmpty {
           state.stopped = message.question
         } else {
           restore(message.question, mode: "recover")
@@ -369,8 +371,19 @@ import WebKit
 
   private var images: [Data] { snapshot.images + state.messages.flatMap(\.images) }
 
-  func attach(_ urls: [URL]) {
-    guard !closed, !running, !dictating, !urls.isEmpty else { return }
+  func pasteFailed(_ error: Error) {
+    state.error = error.localizedDescription
+    publish()
+  }
+
+  var canAttach: Bool { !closed && !running && !dictating && chooser == nil }
+  private var idlePhase: String {
+    if library == nil && !state.folder.isEmpty { return "blocked" }
+    return state.messages.isEmpty ? "ready" : "done"
+  }
+
+  func attach(_ urls: [URL], pasted: PastedImages? = nil) {
+    guard canAttach, !urls.isEmpty || pasted != nil else { return }
     let docs = urls.filter {
       ["pdf", "txt", "md", "markdown"].contains($0.pathExtension.lowercased())
     }
@@ -391,18 +404,21 @@ import WebKit
     publish()
     job = Task { [weak self] in
       do {
-        let imported = try await LectureLibrary.importImages(pics)
+        let imported = try await (pasted ?? .files(pics)).load()
         guard let self, self.stamp == ticket, !self.closed else { return }
         try Question.validateImages(self.images + self.pending + imported)
         self.pending += imported
         self.state.attachments += pics.map(\.lastPathComponent)
-        self.state.phase = self.library == nil && !self.state.folder.isEmpty ? "blocked" : "ready"
+        for _ in imported where pasted != nil {
+          self.state.attachments.append("Pasted image \(self.state.attachments.count + 1)")
+        }
+        self.state.phase = self.idlePhase
         self.job = nil
         if let url = docs.first { self.load(url, files: docs) }
         self.publish()
       } catch {
         guard let self, self.stamp == ticket else { return }
-        self.state.phase = self.library == nil && !self.state.folder.isEmpty ? "blocked" : "ready"
+        self.state.phase = self.idlePhase
         self.state.error = error.localizedDescription
         self.job = nil
         self.publish()
@@ -473,6 +489,8 @@ import WebKit
       do {
         let data = try await mic.stop()
         try Task.checkCancellation()
+        guard micID == id else { return }
+        app.setup.shortcuts.releaseEscape()
         let text = try await app.transcribe(.wav(data, window: clock))
         guard micID == id else { return }
         restore(text, mode: "append")

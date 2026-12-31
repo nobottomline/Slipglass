@@ -59,6 +59,12 @@ private func temporaryCourse() throws -> URL {
     to: course.appendingPathComponent(".hidden.md"), atomically: true, encoding: .utf8)
   try "The spectral theorem for real matrices.".write(
     to: course.appendingPathComponent("Algebra.md"), atomically: true, encoding: .utf8)
+  let selected = course.appendingPathComponent("dir/other.txt")
+  let imported = try await LectureLibrary().load(files: [selected])
+  #expect(imported.documents == 1)
+  await #expect(throws: AssistantError.self) {
+    try await LectureLibrary().load(files: [course.appendingPathComponent("escape.txt")])
+  }
   let lib = LectureLibrary()
   let summary = try await lib.load(course)
   #expect(summary.documents == 1 && summary.pages == 1)

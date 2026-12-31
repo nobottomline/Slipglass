@@ -63,7 +63,17 @@ public actor LectureLibrary {
     guard index == nil, !reading, !files.isEmpty, files.count <= 160,
       files.allSatisfy({ $0.isFileURL })
     else { throw AssistantError("Select up to 160 local files.") }
-    return try build(files, prefix: nil)
+    return try build(files.map(Self.selectedFile), prefix: nil)
+  }
+
+  // Resolve the explicitly chosen parent once. Never follow the leaf or links
+  // discovered while walking a folder.
+  private static func selectedFile(_ url: URL) -> URL {
+    guard url.isFileURL, let parent = realpath(url.deletingLastPathComponent().path, nil)
+    else { return url }
+    defer { free(parent) }
+    return URL(fileURLWithPath: String(cString: parent), isDirectory: true)
+      .appendingPathComponent(url.lastPathComponent, isDirectory: false)
   }
 
   private func build<S: Sequence>(_ files: S, prefix: String?) throws -> LibrarySummary {
@@ -154,25 +164,45 @@ public actor LectureLibrary {
     guard files.count <= 8 else { throw AssistantError("Choose up to eight images.") }
     return try files.map { url in
       try Task.checkCancellation()
-      guard url.isFileURL, let data = read(url, budget: 32 * 1024 * 1024),
-        let source = CGImageSourceCreateWithData(data as CFData, nil),
-        let image = CGImageSourceCreateThumbnailAtIndex(
-          source, 0,
-          [
-            kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: 2048,
-          ] as CFDictionary)
-      else { throw AssistantError("Could not read the selected image.") }
-      let bytes = NSMutableData()
-      guard let output = CGImageDestinationCreateWithData(bytes, "public.png" as CFString, 1, nil)
-      else { throw AssistantError("Could not convert the image.") }
-      CGImageDestinationAddImage(output, image, nil)
-      guard CGImageDestinationFinalize(output) else {
-        throw AssistantError("Image conversion failed.")
+      guard url.isFileURL, let data = read(selectedFile(url), budget: 32 * 1024 * 1024) else {
+        throw AssistantError("Could not read the selected image.")
       }
-      return bytes as Data
+      return try normalizedImage(data)
     }
+  }
+
+  public static func pastedImages(_ items: [Data]) async throws -> [Data] {
+    guard !items.isEmpty, items.count <= 8 else {
+      throw AssistantError("Paste up to eight images.")
+    }
+    var result = [Data]()
+    for data in items {
+      try Task.checkCancellation()
+      result.append(try normalizedImage(data))
+      try Question.validateImages(result)
+    }
+    return result
+  }
+
+  private static func normalizedImage(_ data: Data) throws -> Data {
+    guard data.count <= 32 * 1024 * 1024,
+      let source = CGImageSourceCreateWithData(data as CFData, nil),
+      let image = CGImageSourceCreateThumbnailAtIndex(
+        source, 0,
+        [
+          kCGImageSourceCreateThumbnailFromImageAlways: true,
+          kCGImageSourceCreateThumbnailWithTransform: true,
+          kCGImageSourceThumbnailMaxPixelSize: 2048,
+        ] as CFDictionary)
+    else { throw AssistantError("Could not read the selected image.") }
+    let bytes = NSMutableData()
+    guard let output = CGImageDestinationCreateWithData(bytes, "public.png" as CFString, 1, nil)
+    else { throw AssistantError("Could not convert the image.") }
+    CGImageDestinationAddImage(output, image, nil)
+    guard CGImageDestinationFinalize(output) else {
+      throw AssistantError("Image conversion failed.")
+    }
+    return bytes as Data
   }
 
   private static func read(_ url: URL, budget: Int) -> Data? {

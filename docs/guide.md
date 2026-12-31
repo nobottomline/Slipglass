@@ -42,6 +42,11 @@ Scroll up to see earlier messages. Option Z hides the panel without losing
 your draft. Start a new chat from the title bar for a separate task.
 Changing the provider, credentials or instructions clears both panes.
 
+To add pictures without sending them yet, click the input field in Quick
+or Research and press **Command V**. Paste a screenshot or copy image files
+in Finder. Add a caption, check the attachments and press Return. Plain
+text still pastes into the field.
+
 For a question split across photos, keep the panel open, switch to the next
 photo and press Option A again. Quick keeps earlier answers and adds the
 next page. If it is still answering a screenshot, it cancels that reply and
@@ -57,7 +62,10 @@ may incur an additional charge.
 
 Both panels draw function graphs from a structured `plot` block. Ask for
 a graph along with the solution. Dashed lines mark asymptotes and hollow
-dots mark excluded points. Curves are sampled from the model's expressions.
+dots mark excluded points. Move the pointer along a curve to read approximate
+coordinates. Use **+** and **−** to zoom, drag to move the view and choose
+**Reset** to return to the original range. The graph uses local samples
+of the model's expressions.
 Check the formula, domain and marked points against the question.
 
 During a reply, scroll up to keep your place. Return to the bottom to
@@ -185,8 +193,11 @@ In **Shortcuts**, select the desktop call app. Enable **Start recording immediat
 for one-press capture. Otherwise confirm the first recording in the panel. Save
 and close Settings. Get everyone’s consent before recording.
 
-**Save anything you need from Quick first.** Starting a call question clears
-the Quick conversation and draft, even if the call app is unavailable.
+A call starts a new Quick conversation once a transcript is ready. Save any
+draft you want to keep first. If recording or transcription fails, or you
+cancel before the transcript arrives, Quick keeps the previous chat and draft.
+Pressing Option A instead of confirming a recording dismisses the prompt and
+takes a screenshot. Finish or stop an active reply before starting a call question.
 
 - **Tap Option S** to start. Wait for the red timer, then tap again to stop
   and start a new question. The selected provider transcribes the clip before

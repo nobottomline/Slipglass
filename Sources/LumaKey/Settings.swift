@@ -86,7 +86,7 @@ struct Settings: Codable, Equatable {
     {"x":[-4,6],"y":[-2,6],"curves":["exp(1/(1-x))"],"vertical":[1],"horizontal":[1],"points":[[1,0,"open"],[0,2.71828]]}
     ```
     Choose readable finite axis ranges including important features. Up to four curves in x, explicit
-    multiplication, ^ for powers, pi, e, parentheses, sqrt, abs, exp, ln, log10, sin, cos, tan, asin,
+    multiplication, ^ for powers, pi, e, parentheses, sqrt, cbrt, abs, exp, ln, log10, sin, cos, tan, asin,
     acos, atan. Optional vertical and horizontal arrays are dashed asymptotes. Mark key points only,
     with "open" for excluded points. Use only the actual problem's data.
     """

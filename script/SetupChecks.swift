@@ -64,9 +64,11 @@ import SwiftUI
   var starts = [String]()
   var stops = 0
   var cancellations = 0
+  var failStart = false
   var onStart: (() async -> Void)?
   func start(bundleID: String) async throws {
     starts.append(bundleID)
+    if failStart { throw AssistantError("Call unavailable") }
     await onStart?()
   }
   func stop() async throws -> Data {
@@ -208,7 +210,7 @@ extension Assistant {
       var report = ""
       defer {
         try? Data(report.utf8).write(to: directory.appendingPathComponent("report"))
-        NSApp.terminate(nil)
+        RunLoop.main.perform { MainActor.assumeIsolated { NSApp.terminate(nil) } }
       }
       do {
         func check(_ condition: Bool, _ title: String) throws {
@@ -227,6 +229,21 @@ extension Assistant {
           guard let editor = prefs else { throw CocoaError(.coderInvalidValue) }
           await Task.yield()
           try export(editor, "setup")
+          let field = NSTextField(string: "Example")
+          editor.contentView?.addSubview(field)
+          editor.makeFirstResponder(field)
+          guard let text = field.currentEditor() as? NSTextView else {
+            throw CocoaError(.coderInvalidValue)
+          }
+          text.setSelectedRange(NSRange(location: 2, length: 0))
+          try check(
+            try editShortcut(editor, "a", code: 0) && text.selectedRange().length == 7,
+            "Settings Command A selects all text")
+          text.setSelectedRange(NSRange(location: 2, length: 0))
+          try check(
+            try editShortcut(editor, "ф", code: 0) && text.selectedRange().length == 7,
+            "Settings Command A works with a Cyrillic layout")
+          field.removeFromSuperview()
           editor.close()
           panel.present()
           let config = URLSessionConfiguration.ephemeral
@@ -840,6 +857,18 @@ extension Assistant {
 }
 
 extension Assistant {
+  private func editShortcut(_ window: NSWindow, _ key: String, code: UInt16) throws -> Bool {
+    guard
+      let event = NSEvent.keyEvent(
+        with: .keyDown, location: .zero, modifierFlags: .command,
+        timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+        context: nil, characters: key, charactersIgnoringModifiers: key, isARepeat: false,
+        keyCode: code
+      )
+    else { throw CocoaError(.coderInvalidValue) }
+    return window.performKeyEquivalent(with: event)
+  }
+
   private func checkResearchFeatures(session: URLSession, check: (Bool, String) throws -> Void)
     async throws
   {
@@ -897,6 +926,89 @@ extension Assistant {
     try await wait("panel returns to floating when the photo closes") { panelOnTop() == false }
     popup.orderOut(nil)
 
+    clearChat()
+    let failingCall = RecorderFixture()
+    failingCall.failStart = true
+    let makeCall = makeRecorder
+    makeRecorder = { _ in failingCall }
+    setStudyFixture("Which variant?", "Variant 2")
+    draft = "Continue"
+    voice()
+    try check(confirmingVoice, "call confirmation offered")
+    screen()
+    try check(!confirmingVoice && busy, "screenshot dismisses the call confirmation")
+    cancel()
+    setStudyFixture("Which variant?", "Variant 2")
+    draft = "Continue"
+    voice()
+    // Keep the session's one-time approval untouched for later consent checks.
+    cancel()
+    let originalVoiceSettings = settings
+    var immediate = settings
+    immediate.instantVoice = true
+    apply(immediate)
+    voice()
+    await job?.value
+    try check(
+      problem == "Call unavailable" && history.count == 1 && draft == "Continue"
+        && setup.shortcuts.escapeIDs.isEmpty, "failed call keeps the previous chat and draft")
+    failingCall.failStart = false
+    path = "hold"
+    voice()
+    await job?.value
+    try check(recording && draft == "Continue", "connecting keeps the draft")
+    stopRecording()
+    try await wait("transcription keeps Cancel available") {
+      self.status == "Transcribing…" && self.audioActive && !self.canSubmit
+    }
+    let transcription = job
+    cancel()
+    await transcription?.value
+    try check(
+      !busy && !audioActive && draft == "Continue" && history.count == 1,
+      "cancelled transcription preserves the previous answer and draft")
+    path = "spoken"
+    voice()
+    await job?.value
+    stopRecording()
+    await job?.value
+    try check(
+      !busy && !audioActive && history.count == 1 && draft.isEmpty
+        && history.first?.userText == "spoken", "a successful call starts a fresh conversation")
+    path = "hold"
+    makeRecorder = makeCall
+    apply(originalVoiceSettings)
+    clearChat()
+    clipboard.clearContents()
+    clipboard.setString("Text only", forType: .string)
+    try check(panel.pasteImages?(nil) == false, "plain text uses the native paste action")
+    _ = clipboard.copyQuestion("", images: [sample, sample])
+    draft = "Compare"
+    try await wait("Quick input is editable after the call") {
+      guard let content = self.panel.contentView, let input = findField(content),
+        input.stringValue == "Compare", self.panel.makeFirstResponder(input)
+      else { return false }
+      return (self.panel.firstResponder as? NSTextView)?.isFieldEditor == true
+    }
+    try check(try editShortcut(panel, "v", code: 9), "Command V into Quick")
+    await job?.value
+    try check(
+      draft == "Compare" && draftImages.count == 2 && history.isEmpty,
+      "pasted pages stay in Quick until sent")
+    _ = clipboard.copyQuestion("", images: [Data([1, 2, 3])])
+    _ = panel.pasteImages?(nil)
+    await job?.value
+    try check(draftImages.count == 2 && problem != nil, "bad paste leaves pages intact")
+    clipboard.clearContents()
+    let file = NSPasteboardItem()
+    file.setString(root.appendingPathComponent("setup.png").absoluteString, forType: .fileURL)
+    file.setData(Data([0]), forType: .tiff)
+    clipboard.writeObjects([file])
+    _ = panel.pasteImages?(nil)
+    await job?.value
+    try check(
+      draftImages.count == 3 && draftImages.last == draftImages.first,
+      "Finder paste loads the selected image instead of its icon")
     clearChat()
     screen()
     draft = "3"
@@ -1039,6 +1151,18 @@ extension Assistant {
     try await wait("Research composer rendered") {
       await js("return !!document.querySelector('textarea')")
     }
+    _ = clipboard.copyQuestion("", images: [sample])
+    panel.makeFirstResponder(side.web)
+    try check(
+      await js("document.querySelector('textarea').focus(); return true"), "focus Research input")
+    try check(try editShortcut(panel, "v", code: 9), "Command V into Research")
+    try await wait("pasted page stays in Research only") {
+      !side.running && side.state.attachments.count == 1 && self.draftImages.isEmpty
+    }
+    try await wait("remove pasted image") {
+      await js("return await webkit.messageHandlers.study.postMessage({command:'detach',index:0})")
+        && side.state.attachments.isEmpty
+    }
     let mic = RecorderFixture()
     makeMicrophone = { _ in mic }
     path = "spoken"
@@ -1098,7 +1222,11 @@ extension Assistant {
       await js(
         "return await webkit.messageHandlers.study.postMessage({command:'send',text:'Another'})"),
       "Research follow-up")
-    try await wait("two answers") { side.state.messages.count == 2 && !side.running }
+    try await wait("two answers") {
+      guard side.state.messages.count == 2 && !side.running else { return false }
+      return await js(
+        "return document.querySelectorAll('[title=\"Regenerate answer\"]:enabled').length === 2")
+    }
     try check(
       await js("document.querySelector('[title=\"Regenerate answer\"]').click();return true"),
       "regenerate from UI")

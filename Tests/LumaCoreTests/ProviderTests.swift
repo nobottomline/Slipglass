@@ -12,7 +12,8 @@ private final class FixtureTransport: URLProtocol, @unchecked Sendable {
     let response: String
     let code: Int
     switch url.path {
-    case "/api/v1/audio/transcriptions", "/api/v1/chat/completions", "/steer/chat/completions":
+    case "/api/v1/audio/transcriptions", "/api/v1/chat/completions", "/steer/chat/completions",
+      "/budget/chat/completions":
       var body = request.httpBody ?? Data()
       if let stream = request.httpBodyStream {
         stream.open()
@@ -25,7 +26,20 @@ private final class FixtureTransport: URLProtocol, @unchecked Sendable {
         }
       }
       let payload = String(decoding: body, as: UTF8.self)
-      if url.path == "/steer/chat/completions" {
+      if url.path == "/budget/chat/completions" {
+        code = 200
+        let json = try? JSONSerialization.jsonObject(with: body) as? [String: Any]
+        let messages = json?["messages"] as? [[String: Any]] ?? []
+        let count = messages.filter { $0["role"] as? String == "tool" }.count
+        if count < 16 {
+          response =
+            #"{"choices":[{"message":{"role":"assistant","tool_calls":[{"type":"function","id":"step\#(count)","function":{"name":"calculate","arguments":"{\"expression\":\"1+1\"}"}}]},"finish_reason":"tool_calls"}]}"#
+        } else {
+          response =
+            json?["tools"] == nil && payload.contains("Finish now")
+            ? #"{"choices":[{"message":{"content":"finished"},"finish_reason":"stop"}]}"# : "{}"
+        }
+      } else if url.path == "/steer/chat/completions" {
         code = 200
         if payload.contains("tool_call_id") {
           let json = try? JSONSerialization.jsonObject(with: body) as? [String: Any]
@@ -227,4 +241,19 @@ private final class FixtureTransport: URLProtocol, @unchecked Sendable {
   await tools.close()
   #expect(answer == "steered")
   #expect(activity.count == 1)
+}
+
+@MainActor @Test func finalAnswerAfterToolBudget() async throws {
+  let config = URLSessionConfiguration.ephemeral
+  config.protocolClasses = [FixtureTransport.self]
+  let session = URLSession(configuration: config)
+  defer { session.invalidateAndCancel() }
+  let provider = try HTTPProvider(
+    base: "https://example.org/budget", model: "fixture", key: "fixture", session: session)
+  var count = 0
+  let tools = StudyTools(library: LectureLibrary()) { _ in count += 1 }
+  var answer = ""
+  try await provider.research(.text("Test"), prompt: "Test", tools: tools) { answer = $0 }
+  #expect(count == 16)
+  #expect(answer == "finished")
 }

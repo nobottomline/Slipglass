@@ -123,15 +123,34 @@ extension Assistant {
             }
             const small = renderPlot(JSON.stringify({x:[0.00001,0.00009],y:[1,2],curves:['1+x']}));
             if (small.querySelector('.axis') || !small.querySelector('text[y="297"]')) return false;
+            const cube = renderPlot(JSON.stringify({x:[-8,8],y:[-3,3],curves:['x^(1/3)','cbrt(x)']}));
+            if (![...cube.querySelectorAll('.curve')].every(c => c.getAttribute('d').startsWith('M43.00 233.00'))) return false;
+            const smallRange = renderPlot(JSON.stringify({x:[-2,2],y:[-1000.5,-1000],curves:['-1000.2+x/20']}));
+            const ticks = [...smallRange.querySelectorAll('text[text-anchor=end]')].map(t => t.textContent);
+            if (ticks.length < 3 || new Set(ticks).size !== ticks.length) return false;
+            showAnswer('It costs $20 and then $30.',true,temp);
+            if (temp.querySelector('.katex') || temp.textContent.trim() !== 'It costs $20 and then $30.') return false;
             const curves = JSON.parse(graph);
             curves.curves = ['-x^2','sin(x)','sqrt(x)','2^(-x)'];
             showAnswer(fence + JSON.stringify(curves) + '\n```', true, temp);
             if (temp.querySelectorAll('.curve').length !== 4) return false;
             showThread(8, [], '', 'Graph of $y=e^{1/(1-x)}$\n\n' + fence + graph + '\n```\n\nAsymptotes: $x=1$, $y=1$.', true);
             const plot = document.querySelector('article .function-plot');
-            return plot && plot.querySelectorAll('.guide').length === 2 && !!plot.querySelector('circle.open')
-              && plot.querySelector('.curve').getAttribute('d').split('M').length === 3
-              && plot.clientWidth > 240 && document.documentElement.scrollWidth <= innerWidth;
+            const card = plot.closest('.plot-card');
+            const d = () => card.querySelector('.curve').getAttribute('d');
+            const original = d();
+            card.querySelector('[title="Zoom in"]').click();
+            if (d() === original) return false;
+            card.querySelector('[title="Reset view"]').click();
+            if (d() !== original) return false;
+            const view = card.querySelector('svg');
+            const at = new DOMPoint(109,120).matrixTransform(view.getScreenCTM());
+            view.dispatchEvent(new PointerEvent('pointermove',{clientX:at.x,clientY:at.y}));
+            if (!card.querySelector('.coordinates')?.textContent.includes('y ')) return false;
+            view.dispatchEvent(new PointerEvent('pointerleave'));
+            return view && view.querySelectorAll('.guide').length === 2 && !!view.querySelector('circle.open')
+              && view.querySelector('.curve').getAttribute('d').split('M').length === 3
+              && view.clientWidth > 240 && document.documentElement.scrollWidth <= innerWidth;
             """#)
           try await snapshot(dir.appendingPathComponent("graph-dark.png"))
           panel.appearance = NSAppearance(named: .aqua)
@@ -153,7 +172,7 @@ extension Assistant {
           guard !panel.isVisible, checkCancellation() else { throw CocoaError(.coderInvalidValue) }
           try Data("ok".utf8).write(to: dir.appendingPathComponent("verified"))
         } catch { NSLog("Renderer verification failed: %@", String(describing: error)) }
-        NSApp.terminate(nil)
+        RunLoop.main.perform { MainActor.assumeIsolated { NSApp.terminate(nil) } }
       }
     }
   }

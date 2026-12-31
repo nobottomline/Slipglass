@@ -9,6 +9,8 @@ public actor StudyTools {
   private nonisolated let library: LectureLibrary?
   private var shell: ResearchShell?
   private let activity: @MainActor @Sendable (StudyActivity) -> Void
+  static let callBudget = 16
+  static let finishInstruction = "Tool budget exhausted. Finish now using the evidence available."
   private var calls = 0
   private var images = 0
   private var read = Set<String>()
@@ -118,9 +120,8 @@ public actor StudyTools {
     guard calls <= 20 else {
       throw AssistantError("Research reached its tool limit. Try a narrower question.")
     }
-    guard calls <= 16 else {
-      return .text(
-        "Tool budget exhausted. Finish now using the evidence available.", success: false)
+    guard calls <= Self.callBudget else {
+      return .text(Self.finishInstruction, success: false)
     }
     guard data.count < 16384, let call = try? JSONDecoder().decode(Call.self, from: data),
       call.threadId == thread, call.turnId == turn, call.namespace == nil,

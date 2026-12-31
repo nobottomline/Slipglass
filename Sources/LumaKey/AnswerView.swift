@@ -3,7 +3,48 @@ import SwiftUI
 import WebKit
 import ImageIO
 
+enum PastedImages: Sendable {
+  case files([URL])
+  case bytes([Data])
+
+  func load() async throws -> [Data] {
+    switch self {
+    case .files(let files): return try await LectureLibrary.importImages(files)
+    case .bytes(let items): return try await LectureLibrary.pastedImages(items)
+    }
+  }
+}
+
 extension NSPasteboard {
+  // Read only after the user invokes Paste. Finder's TIFF may be a file icon.
+  @MainActor func imagePayload() throws -> PastedImages? {
+    let items = pasteboardItems ?? []
+    if items.contains(where: { $0.types.contains(.fileURL) }) {
+      let files = items.compactMap { $0.string(forType: .fileURL).flatMap(URL.init(string:)) }
+      guard !files.isEmpty, files.count == items.count,
+        files.allSatisfy({
+          $0.isFileURL
+            && ["png", "jpg", "jpeg", "heic", "heif", "tif", "tiff"].contains(
+              $0.pathExtension.lowercased())
+        })
+      else { return nil }
+      guard files.count <= 8 else { throw AssistantError("Paste up to eight images.") }
+      return .files(files)
+    }
+    let types: [PasteboardType] = [.png, .init("public.jpeg"), .tiff, .init("public.heic")]
+    var bytes = [Data]()
+    var remaining = 64 * 1024 * 1024
+    for item in items {
+      guard let type = item.availableType(from: types) else { continue }
+      guard bytes.count < 8, let data = item.data(forType: type), data.count <= remaining else {
+        throw AssistantError("Paste up to eight images, 64 MB total before conversion.")
+      }
+      remaining -= data.count
+      bytes.append(data)
+    }
+    return bytes.isEmpty ? nil : .bytes(bytes)
+  }
+
   @MainActor func copyQuestion(_ text: String, images: [Data]) -> Bool {
     var items = images.map { bytes in
       let item = NSPasteboardItem()
@@ -146,6 +187,12 @@ enum ScreenshotPreview {
     }
   }
 
+  func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+    ready = false
+    sentRevision = -1
+    webView.reload()
+  }
+
   func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
     ready = true
     flush()
@@ -187,39 +234,61 @@ struct WebAnswer: NSViewRepresentable {
   func updateNSView(_ web: WKWebView, context: Context) {}
 }
 
+// Accessory windows have no main Edit menu. Fall back to physical shortcut
+// positions for layouts whose Command characters are not Latin.
+extension NSEvent {
+  var editingKey: String? {
+    let flags = modifierFlags.intersection([.command, .control, .option, .shift])
+    guard flags == .command || flags == [.command, .shift] else { return nil }
+    let keys: [UInt16: String] = [0: "a", 6: "z", 7: "x", 8: "c", 9: "v"]
+    let character = charactersIgnoringModifiers?.lowercased() ?? ""
+    let key = character.utf8.count == 1 ? character : keys[keyCode]
+    if flags.contains(.shift) { return key == "z" ? "redo" : nil }
+    return key
+  }
+}
+
+extension NSTextView {
+  func handleEdit(_ key: String) -> Bool {
+    switch key {
+    case "a": selectAll(nil)
+    case "c": copy(nil)
+    case "v": pasteAsPlainText(nil)
+    case "x": cut(nil)
+    case "z": undoManager?.undo()
+    case "redo": undoManager?.redo()
+    default: return false
+    }
+    return true
+  }
+}
+
 @MainActor final class AnswerPanel: NSPanel {
   override var canBecomeKey: Bool { true }
-  // This accessory app has no main Edit menu to dispatch text shortcuts.
+  var pasteImages: ((WKWebView?) -> Bool)?
   override func performKeyEquivalent(with event: NSEvent) -> Bool {
-    if event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
-      let editor = firstResponder as? NSTextView, editor.isFieldEditor
-    {
-      switch event.charactersIgnoringModifiers {
-      case "a": editor.selectAll(nil)
-      case "c": editor.copy(nil)
-      case "v": editor.pasteAsPlainText(nil)
-      case "x": editor.cut(nil)
-      case "z": editor.undoManager?.undo()
-      default: return super.performKeyEquivalent(with: event)
-      }
-      return true
+    guard let key = event.editingKey, let editor = firstResponder as? NSView else {
+      return super.performKeyEquivalent(with: event)
     }
-    if event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
-      let editor = firstResponder as? NSView {
-      var view: NSView? = editor
-      while let candidate = view {
-        if candidate is WKWebView {
-          if event.charactersIgnoringModifiers == "z", let undo = editor.undoManager {
-            undo.undo()
-            return true
-          }
-          let actions = ["a": "selectAll:", "x": "cut:", "c": "copy:", "v": "paste:"]
-          if let key = event.charactersIgnoringModifiers, let action = actions[key],
-            editor.tryToPerform(NSSelectorFromString(action), with: nil) { return true }
-          break
+    if let field = editor as? NSTextView, field.isFieldEditor {
+      if key == "v", pasteImages?(nil) == true { return true }
+      return field.handleEdit(key)
+    }
+    var view: NSView? = editor
+    while let candidate = view {
+      if let web = candidate as? WKWebView {
+        if key == "v", pasteImages?(web) == true { return true }
+        if let undo = editor.undoManager, key == "z" || key == "redo" {
+          if key == "redo" { undo.redo() } else { undo.undo() }
+          return true
         }
-        view = candidate.superview
+        let actions = ["a": "selectAll:", "x": "cut:", "c": "copy:", "v": "paste:"]
+        if let action = actions[key], editor.tryToPerform(NSSelectorFromString(action), with: nil) {
+          return true
+        }
+        break
       }
+      view = candidate.superview
     }
     return super.performKeyEquivalent(with: event)
   }
@@ -310,6 +379,7 @@ struct WebAnswer: NSViewRepresentable {
       styleMask: [.borderless, .nonactivatingPanel, .resizable],
       backing: .buffered, defer: false)
     isReleasedWhenClosed = false
+    acceptsMouseMovedEvents = true
     level = .floating
     NSWorkspace.shared.notificationCenter.addObserver(
       self, selector: #selector(foregroundChanged),
@@ -418,7 +488,7 @@ struct AnswerView: View {
           } label: {
             Image(systemName: app.research == nil ? "book" : "book.fill")
               .frame(width: 18).foregroundStyle(app.research == nil ? Color.primary : .teal)
-          }.disabled(app.recording || app.preparingAudio || app.dictating).help(
+          }.disabled(app.audioActive || app.importing).help(
             app.research == nil ? "Research" : "Close research")
         }
         Button {
@@ -499,7 +569,7 @@ struct AnswerView: View {
         Text(error).font(.callout).foregroundStyle(.red).lineLimit(2)
           .padding(.horizontal, 16).padding(.vertical, 4)
       }
-      if app.recording || app.dictating || app.preparingAudio {
+      if app.audioActive {
         if app.dictating && app.recording {
           Text("Transcribe sends audio to \(app.settings.provider) and adds the text to your draft.")
             .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)

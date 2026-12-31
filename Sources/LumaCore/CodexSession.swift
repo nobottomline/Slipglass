@@ -31,7 +31,25 @@ public enum ReasoningEffort: String, CaseIterable, Codable, Sendable {
 // One ephemeral thread per task, including its text follow-ups. Prepare it while the user speaks.
 public final class CodexSession: Sendable {
   private typealias JSON = [String: Any]
-  private let process = Process()
+  // Cancellation can arrive before Process.run returns. Publish only a started child.
+  private final class Child: Sendable {
+    private let running = Mutex<Process?>(nil)
+    func start(_ process: Process) throws {
+      try running.withLock { slot in
+        try Task.checkCancellation()
+        try process.run()
+        slot = process
+      }
+    }
+    func terminate() {
+      let active = running.withLock { slot in
+        defer { slot = nil }
+        return slot
+      }
+      if let active { CodexSession.terminate(active) }
+    }
+  }
+  private let process = Child()
   private struct Turn: Sendable {
     let question: Question
     let imageInstruction: String?
@@ -138,7 +156,7 @@ public final class CodexSession: Sendable {
     let stream = input.stream
     let p = process
     worker = Task.detached {
-      defer { Self.terminate(p) }
+      defer { p.terminate() }
       do {
         guard let executable else {
           throw AssistantError("Install Codex CLI and sign in with ChatGPT.")
@@ -228,7 +246,7 @@ public final class CodexSession: Sendable {
     input.continuation.finish()
     worker.cancel()
     output.continuation.finish(throwing: CancellationError())
-    Self.terminate(process)
+    process.terminate()
   }
 
   deinit { cancel() }
@@ -283,7 +301,7 @@ public final class CodexSession: Sendable {
 
   private static func run(
     _ stream: AsyncStream<Turn>, _ sink: AsyncThrowingStream<Event, Error>.Continuation,
-    _ prompt: String, _ model: String, _ url: URL, _ p: Process,
+    _ prompt: String, _ model: String, _ url: URL, _ child: Child,
     webSearch: Bool, catalog: Bool, study: StudyTools?
   ) async throws {
     let input = Pipe()
@@ -311,6 +329,7 @@ public final class CodexSession: Sendable {
         arguments += ["--disable", feature]
       }
     }
+    let p = Process()
     try configureLaunch(
       p, executable: url, directory: directory,
       home: FileManager.default.homeDirectoryForCurrentUser, arguments: arguments)
@@ -318,7 +337,7 @@ public final class CodexSession: Sendable {
     p.standardOutput = output
     p.standardError = FileHandle.nullDevice
     try Task.checkCancellation()
-    try p.run()
+    try child.start(p)
     let writer = LineWriter(input.fileHandleForWriting)
     defer { writer.close() }
     func send(_ method: String, _ id: Int?, _ params: JSON, submission: Question? = nil) throws {

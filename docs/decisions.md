@@ -358,3 +358,24 @@ Chat Completions has no live input. Research keeps the current tool transcript
 and replaces only the pending network request. Finish an active tool, mark
 unstarted call IDs as skipped, then append the clarification. This avoids
 replaying commands and preserves the tool result ordering providers require.
+
+### Drafts and interactive graphs in 0.5.4
+
+A call replaces the Quick conversation only once transcription succeeds.
+A failed start or a cancelled recording leaves the old conversation, its
+attachments and its model session available. The recording controls own
+the composer through transcription so a late result cannot erase new typing.
+
+Only an explicit paste in the panel reads the clipboard. The native host
+selects the destination by first responder. It decodes image data or
+selected Finder files locally, applies the same limits as the file picker
+and commits a whole batch to the draft. Neither WebView gets clipboard access.
+
+Graph controls reuse the bounded expression parser. A literal integer
+fraction carries its reduced denominator so real odd roots work to the left
+of zero. Guessing a fraction from rounded decimal digits could create a
+branch outside the function's domain. Zoom and cursor reads run locally.
+
+Chat Completions counts dispatched tools across batches. Once the allowance
+is used, the model receives the results and a request for a final answer
+without tools. This leaves room for synthesis after the last calculation.

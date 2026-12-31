@@ -15,7 +15,7 @@ extension Assistant {
       var stage = "fixture"
       defer {
         try? Data(stage.utf8).write(to: report)
-        NSApp.terminate(nil)
+        RunLoop.main.perform { MainActor.assumeIsolated { NSApp.terminate(nil) } }
       }
       do {
         let failure = CocoaError(.coderInvalidValue)

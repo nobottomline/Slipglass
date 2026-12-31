@@ -158,6 +158,14 @@ extension NSWindow {
 @MainActor final class SettingsWindow: NSWindow {
   override var canBecomeKey: Bool { true }
   override var canBecomeMain: Bool { true }
+  override func performKeyEquivalent(with event: NSEvent) -> Bool {
+    if let key = event.editingKey, let editor = firstResponder as? NSTextView,
+      editor.handleEdit(key)
+    {
+      return true
+    }
+    return super.performKeyEquivalent(with: event)
+  }
   override func cancelOperation(_ sender: Any?) { close() }
   override func performClose(_ sender: Any?) { close() }
 }

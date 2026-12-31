@@ -21,6 +21,13 @@ function tokenize(source, final) {
       text += final ? 'Incomplete graph. Ask for a revised plot.' : 'Drawing graph…';
       return {text, formulas, prefix};
     }
+    // A dollar followed by another price is not a closing math delimiter.
+    if (token === '$' && (end < 0 ? /^\d/.test(source.slice(start.lastIndex))
+        : /\s/.test(source[end-1]) || /\d/.test(source[end+1] || ''))) {
+      text += '$';
+      last = start.lastIndex;
+      continue;
+    }
     if (end < 0) {
       if (final || token.startsWith('`')) text += source.slice(match.index);
       return {text, formulas, prefix};
@@ -40,6 +47,9 @@ function tokenize(source, final) {
 }
 window.showAnswer = function(source, final, root = document.querySelector('main')) {
   const {text, formulas, prefix} = tokenize(source, final);
+  // Keep zoom, pan and the active pointer while following tokens stream in.
+  const charts = root.querySelectorAll('.plot-card');
+  let chart = 0;
   const tree = DOMPurify.sanitize(marked.parse(text, {breaks:true}), {
     RETURN_DOM_FRAGMENT:true, ALLOWED_TAGS:['a','p','strong','em','del','blockquote','pre','code','br','hr','ul','ol','li','h1','h2','h3','h4','table','thead','tbody','th','tr','td','sup','sub'],ALLOWED_ATTR:['href']
   });
@@ -63,7 +73,13 @@ window.showAnswer = function(source, final, root = document.querySelector('main'
     node.replaceWith(...parts.map((part,i)=>{
       if(i%2===0) return part;
       const {tex,display,plot}=formulas[Number(part)];
-      if (plot !== undefined) return window.renderPlot(plot);
+      if (plot !== undefined) {
+        const prior = charts[chart];
+        if (prior?.source === plot) { chart++; return prior; }
+        const element = window.renderPlot(plot);
+        if (element.classList.contains('plot-card')) { element.source = plot; chart++; }
+        return element;
+      }
       const span=document.createElement('span');
       try { katex.render(tex,span,{displayMode:display,trust:false,throwOnError:true,maxExpand:500,maxSize:10}); }
       catch { span.textContent=tex; span.className='unrendered'; }
