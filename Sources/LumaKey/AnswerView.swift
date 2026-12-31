@@ -199,9 +199,6 @@ struct AnswerView: View {
         Button("Start Recording") { app.approveVoice() }
           .buttonStyle(.borderedProminent).tint(.teal)
       }.controlSize(.large)
-      Text("One minute maximum. Recording starts immediately for the rest of this session.")
-        .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
-        .fixedSize(horizontal: false, vertical: true)
     }.padding(20).frame(maxWidth: 360)
   }
 
