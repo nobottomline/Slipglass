@@ -40,6 +40,27 @@ text and images. Select GPT-6.3 Astra in Answers for voice questions.
 For an API endpoint, supply a base URL ending in the provider's API version
 and a compatible model ID. API usage may be billed separately.
 
+## Reasoning and web search
+
+Under **Settings → Answers → Codex subscription**, choose **Reasoning**.
+Low keeps answers fast. Try High for a difficult question. The list comes from
+the installed Codex CLI. On the tested Astra account it includes Low, Medium,
+High, Extra High and Max. Save to apply it to the next question or retry.
+The current chat and draft stay in place.
+
+Turn on **Web search** to let Codex look up public facts when needed. You can
+also ask explicitly for a search. A search indicator appears when Codex reports
+a web lookup. Click an HTTPS citation to open it in your default browser.
+A link alone does not prove the model checked the page.
+
+Web search is off by default. Search queries can disclose information from the
+conversation to search providers. Leave it off for sensitive material.
+Switching it starts a fresh Codex thread on the next question using the visible
+conversation and any retained screenshot. Previous audio is never replayed.
+Dictation stays on Low with search off. Custom API settings are independent.
+
+## Shortcuts
+
 | Shortcut | Action |
 | --- | --- |
 | Option A | Send the front window, or the display under the pointer if explicitly selected |
@@ -121,6 +142,8 @@ system dialogs and other macOS controls can still appear.
 
 `swift test` runs synthetic checks. `LUMA_CHECK_CODEX=1 swift test --filter syntheticVoice`
 also sends synthetic speech using the local ChatGPT account and consumes quota.
+`LUMA_CHECK_SEARCH=1 swift test --filter liveSearchAndEffort` uses the same
+account to check a real web search and a follow-up at a different effort.
 `./script/build_and_run.sh --verify` opens a temporary app instance, checks math rendering,
 sanitization and panel hiding, then exits. `--demo` opens an example without sending a question.
 

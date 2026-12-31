@@ -145,3 +145,29 @@ import Testing
   #expect(history.map(\.answer) == ["replacement", "third"])
   #expect(!Exchange.select(in: &history, at: 2, newAnswer: "ignored"))
 }
+
+@Test(.enabled(if: ProcessInfo.processInfo.environment["LUMA_CHECK_SEARCH"] == "1"))
+@MainActor func liveSearchAndEffort() async throws {
+  let model = "gpt-6.3-astra"
+  let choices = try await CodexSession.supportedEfforts(for: model)
+  try #require(choices.contains(.low) && choices.contains(.high))
+  let session = CodexSession(prompt: "Answer in English.", model: model, webSearch: true)
+  defer { session.cancel() }
+  var searched = false
+  var text = ""
+  try await session.answer(
+    .text("Search the web for RFC 9110 at rfc-editor.org. Give its title and a Markdown link to the RFC."),
+    effort: .low, onSearch: { searched = true }
+  ) { text += $0 }
+  #expect(searched)
+  #expect(text.contains("HTTP Semantics"))
+  #expect(text.contains("https://www.rfc-editor.org/"))
+  text = ""
+  searched = false
+  try await session.answer(
+    .text("Add one to that RFC number. Only output the integer. Do not search."),
+    effort: .high, onSearch: { searched = true }
+  ) { text += $0 }
+  #expect(!searched)
+  #expect(text.trimmingCharacters(in: .whitespacesAndNewlines) == "9111")
+}

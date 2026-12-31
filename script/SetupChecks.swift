@@ -3,6 +3,7 @@ import Carbon
 import KeyboardShortcuts
 import LumaCore
 import WebKit
+import SwiftUI
 
 @MainActor func export(_ window: NSWindow, _ name: String) throws {
   guard let view = window.contentView?.subviews.first else { throw CocoaError(.coderInvalidValue) }
@@ -244,12 +245,30 @@ extension Assistant {
         await Task.yield()
         try export(editor, "keys")
         var settingsDraft = Settings()
+        try check(settingsDraft.effort == .low && !settingsDraft.searchEnabled,
+          "existing settings default to Low and no web access")
+        settingsDraft.codexEffort = .high
+        settingsDraft.webSearch = true
+        let preview = NSWindow(contentRect: editor.frame, styleMask: .borderless, backing: .buffered, defer: false)
+        preview.isReleasedWhenClosed = false
+        preview.setProtectedContent(NSHostingView(rootView: Preferences(
+          draft: settingsDraft, setup: setup, close: {}, save: { _, _, _ in }, page: 1)))
+        preview.appearance = NSAppearance(named: .aqua)
+        preview.orderFrontRegardless()
+        await Task.yield()
+        try export(preview, "answers")
+        preview.appearance = NSAppearance(named: .darkAqua)
+        await Task.yield()
+        try export(preview, "answers-dark")
+        preview.close()
         settingsDraft.instructions = "Synthetic persistence check"
         var savedBeforePrompt = false
         setup.checkAccess = { false }
         setup.promptForAccess = { savedBeforePrompt = Settings.load() == settingsDraft }
         try commit(settingsDraft, key: "", requestAccess: true)
         try check(savedBeforePrompt, "settings persisted before permission prompt")
+        try check(Settings.load()?.effort == .high && Settings.load()?.searchEnabled == true,
+          "reasoning and search persist together")
         try check(prefs?.isVisible == true, "denied access keeps recovery visible")
         screen()
         voice()
@@ -482,6 +501,24 @@ extension Assistant {
             }
           }
         }
+        let links = await evaluate(
+          """
+          const div = document.createElement('div');
+          showAnswer('[Source](https://example.org/p) [Bad](file:///tmp/test) [Unsafe](http://example.org) [Auth](https://a:b@example.org) <a onclick="x()" href="javascript:x()">No</a>', true, div);
+          const items = div.querySelectorAll('a');
+          return items.length === 1 && items[0].href === 'https://example.org/p'
+            && items[0].title === 'example.org' && !div.querySelector('[onclick]');
+          """)
+        try check(links && Renderer.sourceURL(URL(string: "https://example.org")!)
+          && !Renderer.sourceURL(URL(string: "file:///tmp/test")!)
+          && !Renderer.sourceURL(URL(string: "https://a:b@example.org")!),
+          "only HTTPS source links without credentials can open externally")
+        var changed = settings
+        changed.codexEffort = .xhigh
+        changed.webSearch = true
+        apply(changed)
+        try check(history.count == 3 && draft == "Interrupted Next" && !settings.searchEnabled,
+          "changing reasoning keeps the conversation and custom API stays separate")
         let copied = await evaluate(
           """
           const buttons = document.querySelectorAll('article + .actions .copy');

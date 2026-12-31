@@ -32,8 +32,19 @@ function tokenize(source, final) {
 window.showAnswer = function(source, final, root = document.querySelector('main')) {
   const {text, formulas, prefix} = tokenize(source, final);
   const tree = DOMPurify.sanitize(marked.parse(text, {breaks:true}), {
-    RETURN_DOM_FRAGMENT:true, ALLOWED_TAGS:['p','strong','em','del','blockquote','pre','code','br','hr','ul','ol','li','h1','h2','h3','h4','table','thead','tbody','th','tr','td','sup','sub'],ALLOWED_ATTR:[]
+    RETURN_DOM_FRAGMENT:true, ALLOWED_TAGS:['a','p','strong','em','del','blockquote','pre','code','br','hr','ul','ol','li','h1','h2','h3','h4','table','thead','tbody','th','tr','td','sup','sub'],ALLOWED_ATTR:['href']
   });
+  for (const link of tree.querySelectorAll('a')) {
+    let url;
+    try { url = new URL(link.getAttribute('href')); } catch {}
+    if (url?.protocol !== 'https:' || url.username || url.password) {
+      link.replaceWith(...link.childNodes);
+    } else {
+      link.href = url.href;
+      link.title = url.hostname;
+      link.rel = 'noreferrer noopener';
+    }
+  }
   const walker=document.createTreeWalker(tree,NodeFilter.SHOW_TEXT);
   const nodes=[];
   while(walker.nextNode()) nodes.push(walker.currentNode);

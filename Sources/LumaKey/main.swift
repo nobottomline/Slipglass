@@ -392,6 +392,8 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
     prior.alwaysCompatible = newValue.alwaysCompatible
     prior.menuIcon = newValue.menuIcon
     prior.instantVoice = newValue.instantVoice
+    prior.codexEffort = newValue.codexEffort
+    prior.webSearch = newValue.webSearch
     if settings.instantVoice != newValue.instantVoice { voiceApproved = false }
     if prior != newValue {
       clearChat()
@@ -512,12 +514,16 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
     menu()
   }
 
+  private func answerSession() -> CodexSession {
+    CodexSession(prompt: settings.prompt, model: settings.model, webSearch: settings.searchEnabled)
+  }
+
   private func begin(_ message: String) -> UUID {
     clearChat()
     status = message
     busy = true
     menu()
-    if !settings.api { codex = CodexSession(prompt: settings.prompt, model: settings.model) }
+    if !settings.api { codex = answerSession() }
     return generation
   }
   private func finish(_ id: UUID, error: Error? = nil) {
@@ -776,8 +782,14 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
     let id = generation
     var input = Question.text(question)
     var instruction: String?
+    // Search is a thread capability. Rebuild from the visible branch on a change.
+    if let session = codex, session.webSearch != settings.searchEnabled {
+      session.cancel()
+      codex = nil
+      if hasAttachment, case .text = history.first?.question { lostAttachment = true }
+    }
     if !settings.api && codex == nil {
-      codex = CodexSession(prompt: settings.prompt, model: settings.model)
+      codex = answerSession()
       (input, instruction) = codexInput(input, after: history)
     }
     job = Task {
@@ -848,6 +860,7 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
     }
     let id = generation
     regenerating = index
+    status = "Thinking…"
     busy = true
     problem = nil
     menu()
@@ -861,10 +874,12 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
           let api = try apiProvider(settings)
           try await api.answer(question, prompt: settings.prompt, history: prefix, onText: collect)
         } else {
-          let session = CodexSession(prompt: settings.prompt, model: settings.model)
+          let session = answerSession()
           replacement = session
           let (input, caption) = codexInput(question, after: prefix)
-          try await session.answer(input, imageInstruction: caption, onText: collect)
+          try await session.answer(
+            input, imageInstruction: caption, effort: settings.effort,
+            onSearch: searchStarted(id), onText: collect)
         }
         try Task.checkCancellation()
         guard generation == id else { return }
@@ -901,6 +916,13 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
     menu()
   }
 
+  private func searchStarted(_ id: UUID) -> @MainActor @Sendable () -> Void {
+    { [weak self] in
+      guard let self, self.generation == id else { return }
+      self.status = "Searching the web…"
+    }
+  }
+
   private func send(_ question: Question, _ id: UUID, imageInstruction: String? = nil) async throws
   {
     try Task.checkCancellation()
@@ -914,7 +936,9 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
     }
     let context: Question
     if let codex {
-      try await codex.answer(question, imageInstruction: imageInstruction, onText: receive)
+      try await codex.answer(
+        question, imageInstruction: imageInstruction, effort: settings.effort,
+        onSearch: searchStarted(id), onText: receive)
       if !pendingText.isEmpty {
         context = .text(pendingText)
       } else if case .png = question {

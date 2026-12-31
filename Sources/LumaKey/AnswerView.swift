@@ -75,6 +75,28 @@ import WebKit
       web.loadFileURL(file, allowingReadAccessTo: file.deletingLastPathComponent())
     }
   }
+  static func sourceURL(_ url: URL) -> Bool {
+    url.scheme?.lowercased() == "https" && url.host?.isEmpty == false
+      && url.user == nil && url.password == nil
+  }
+
+  func webView(
+    _ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
+    decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy) -> Void
+  ) {
+    guard let url = action.request.url else { decisionHandler(.cancel); return }
+    if action.navigationType == .other && url.isFileURL
+      && url.standardizedFileURL == Bundle.main.url(forResource: "answer", withExtension: "html")?.standardizedFileURL
+    {
+      decisionHandler(.allow)
+      return
+    }
+    decisionHandler(.cancel)
+    if action.navigationType == .linkActivated && action.sourceFrame.isMainFrame && Self.sourceURL(url) {
+      NSWorkspace.shared.open(url)
+    }
+  }
+
   func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
     ready = true
     flush()
@@ -238,6 +260,10 @@ struct AnswerView: View {
         Image(systemName: "square.stack.3d.up.fill").foregroundStyle(.teal)
         Text("LumaKey").font(.system(size: 14, weight: .semibold))
         Spacer()
+        if app.busy && app.status == "Searching the web…" && app.hasChat {
+          Label("Searching…", systemImage: "globe").font(.caption).foregroundStyle(.secondary)
+            .lineLimit(1)
+        }
         if app.busy && !app.recording && !app.dictating && !app.preparingAudio {
           Button {
             app.cancel()

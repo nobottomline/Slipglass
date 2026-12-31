@@ -48,7 +48,7 @@ The CLI previously requested Documents access. Give each process its own empty
 temporary working directory. Start the thread there with no environments or
 dynamic tools and with explicit instructions. Disable memories and external
 memory import. These experimental options were tested with CLI 0.179.0.
-This is not an OS isolation boundary. Use a trusted CLI configuration. A retry uses a separate process until the new answer succeeds. Individual turns have a 90-second response deadline. No API fallback occurs on quota or login failure.
+This is not an OS isolation boundary. Use a trusted CLI configuration. A retry uses a separate process until the new answer succeeds. Low and Medium turns without search have a 90-second deadline. Allow five minutes for High or web search and fifteen for Extra High or Max. No API fallback occurs on quota or login failure.
 
 The HTTPS adapter streams Chat Completions, using image_url or input_audio. The official
 DeepSeek host uses tools/asr for audio followed by a text completion on the same host.
@@ -58,7 +58,7 @@ Model availability, audio compatibility and pricing depend on the provider.
 ## Follow-ups in the answer panel
 
 The current task owns one in-memory conversation. Hiding the panel leaves
-it intact. A new capture, explicit reset, changed settings or replacement key
+it intact. A new capture, explicit reset, provider or instruction change, or replacement key
 clears it. The nonactivating panel accepts typing on click. Return and the
 send button share a single submission path. Completed messages remain visible
 when a follow-up fails. Partial text never becomes part of the next request.
@@ -191,3 +191,28 @@ Using a browser for sharing exposed a dependency on Zoom’s lifetime. Always
 keeps compatibility enabled across Zoom launches and exits, with the same
 capture limitations as manual mode. The icon policy still follows Zoom
 independently. Existing installations retain their previous policy until changed.
+
+### Codex reasoning and public search in 0.3.7
+
+The CLI reports the model’s supported efforts via `model/list`. Limit the
+picker to single-answer levels. Ultra allows delegation and Persistent is
+for open-ended work. Validate the chosen value again on each `turn/start`.
+Reasoning belongs to a turn. A follow-up can change it without rebuilding
+the chat. Low preserves previous behavior when settings omit the field.
+
+Native search needs built-in tools. With `isolatedDynamicTools` enabled,
+the CLI returned a plausible link without a search even when `web_search`
+was set to live. Search-enabled threads request native search with no
+environment and a read-only sandbox. Disable shell, app, browser and
+computer tools. An empty MCP config merges with inherited entries, so
+disable individual entries from the effective configuration and check
+thread status before submitting any input. Never log configuration values.
+The CLI may still load its own global instructions. Keep a trusted CLI setup.
+Search-off threads and dictation retain dynamic-only isolation.
+
+A search setting change takes effect on the next question. Rebuild its
+thread from the selected history and retained screenshot, as for a branch
+switch. Ignore commentary deltas and show search progress only on a real
+webSearch item. Treat all Markdown as untrusted. Keep web content outside
+the answer view. Only a clicked HTTPS link without credentials can open
+in the system browser.
