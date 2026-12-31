@@ -17,9 +17,13 @@ next page. If it is still answering a screenshot, it cancels that reply and
 solves the unfinished pages together. Capturing with the panel hidden starts
 a fresh task. Each conversation accepts up to eight images totaling 24 MB.
 
-During a reply, the send arrow becomes Stop. Click the pencil beside a
-question to move it into the composer. Editing removes the question and
-everything after it. Stop keeps unfinished images available for resubmission.
+During a reply, scroll up to keep your place. Return to the bottom to
+follow new text. Stop returns unfinished screenshots to the composer.
+Remove an individual thumbnail with its × or add a caption and send again.
+
+Under a question, Copy puts its text and original images on the clipboard.
+Click the pencil to move the question and its images into the composer.
+Editing removes the question and everything after it.
 
 The controls below an answer apply to that answer only.
 Copy puts the selected answer on the clipboard, including its original Markdown
@@ -87,7 +91,10 @@ Open Settings and grant Screen & System Audio Recording access. Relaunch LumaKey
 if macOS requests it. With Settings open, press Option A to check the shortcut
 without taking a screenshot. A checkmark on the Shortcuts tab confirms delivery.
 If registration fails, choose an alternative or free the shortcut and retry.
-Save and focus the window you want to ask about.
+Save and focus the window you want to ask about. In Telegram for Mac,
+wait for the photo to finish opening before you capture it. When LumaKey
+recognizes the full-screen viewer, it targets the photo window and keeps
+the panel above it. If the viewer size is ambiguous, try again once it settles.
 
 Choose Codex or an HTTPS Chat Completions endpoint on the Answers tab. For Codex,
 install the CLI and sign in with ChatGPT. LumaKey checks the account and input
@@ -185,6 +192,10 @@ system dialogs and other macOS controls can still appear.
 - Get participants' consent before recording. Choose the desktop call app in Settings.
   Option S can include all sounds from that app. It excludes the microphone and
   does not capture browser tabs. Browser sharing compatibility only affects the panel.
+- Quick does not require access to Documents. Each Codex process runs in
+  an empty temporary folder with direct access to Documents, Desktop and
+  Downloads restricted. Research can still read files you explicitly select
+  through the native file picker.
 - Only the microphone button requests microphone access. Dictation sends audio
   to the selected provider separately from your chat, without its history.
 - A capture requires macOS Screen & System Audio Recording permission. Check the window

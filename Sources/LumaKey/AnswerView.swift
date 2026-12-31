@@ -1,6 +1,24 @@
 import LumaCore
 import SwiftUI
 import WebKit
+import ImageIO
+
+extension NSPasteboard {
+  @MainActor func copyQuestion(_ text: String, images: [Data]) -> Bool {
+    var items = images.map { bytes in
+      let item = NSPasteboardItem()
+      item.setData(bytes, forType: .png)
+      return item
+    }
+    if !text.isEmpty {
+      if items.isEmpty { items.append(NSPasteboardItem()) }
+      items[0].setString(text, forType: .string)
+    }
+    guard !items.isEmpty else { return false }
+    clearContents()
+    return writeObjects(items)
+  }
+}
 
 @MainActor final class MessageActions: NSObject, WKScriptMessageHandlerWithReply {
   var handle: ((Int, Int, String) -> Bool)?
@@ -23,12 +41,31 @@ import WebKit
   }
 }
 
+// Only small, re-encoded previews enter WebKit. Original PNGs remain native.
+enum ScreenshotPreview {
+  static func jpeg(_ data: Data) -> Data? {
+    guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+      let thumbnail = CGImageSourceCreateThumbnailAtIndex(
+        source, 0,
+        [
+          kCGImageSourceCreateThumbnailFromImageAlways: true,
+          kCGImageSourceThumbnailMaxPixelSize: 300,
+          kCGImageSourceCreateThumbnailWithTransform: true,
+        ] as CFDictionary)
+    else { return nil }
+    return NSBitmapImageRep(cgImage: thumbnail).representation(
+      using: .jpeg, properties: [.compressionFactor: 0.82])
+  }
+}
+
 @MainActor final class Renderer: NSObject, WKNavigationDelegate {
   let web: WKWebView
   private var ready = false
   private var text = ""
   private var finished = false
-  private var previous = [[String: String]]()
+  private var previous = [[String: Any]]()
+  private var previews = [String]()
+  private var thumbnailCache = [Data: String]()
   private var user = ""
   private(set) var revision = 0
   let actions = MessageActions()
@@ -38,15 +75,26 @@ import WebKit
   private var anchor = -1
   private var sentRevision = -1
 
-  func begin(_ exchanges: [Exchange], user: String, last: Exchange? = nil, anchor: Int = -1) {
+  func begin(
+    _ exchanges: [Exchange], user: String, images: [Data] = [], last: Exchange? = nil,
+    anchor: Int = -1
+  ) {
     selection = last?.selected ?? 0
     versions = last?.count ?? 1
     self.anchor = anchor
     revision += 1
+    let pages = last?.question.images ?? images
+    let retained = Set(exchanges.flatMap { $0.question.images } + pages)
+    thumbnailCache = thumbnailCache.filter { retained.contains($0.key) }
+    for image in retained where thumbnailCache[image] == nil {
+      thumbnailCache[image] = ScreenshotPreview.jpeg(image)?.base64EncodedString()
+    }
+    previews = pages.compactMap { thumbnailCache[$0] }
     previous = exchanges.map {
       [
         "user": $0.userText, "answer": $0.answer, "selection": String($0.selected),
         "versions": String($0.count),
+        "previews": $0.question.images.compactMap { thumbnailCache[$0] }
       ]
     }
     self.user = user
@@ -121,13 +169,15 @@ import WebKit
     }
   }
   private func flush() {
-    let prior = revision == sentRevision ? [] : previous
+    let fresh = revision != sentRevision
+    let prior = fresh ? previous : []
     sentRevision = revision
     web.callAsyncJavaScript(
-      "await window.mathReady; window.canResearch = research; window.showThread(revision, previous, user, text, final, selection, versions, anchor)",
+      "await window.mathReady; window.canResearch = research; window.showThread(revision, previous, user, text, final, selection, versions, anchor, previews)",
       arguments: [
         "research": canResearch, "revision": revision, "previous": prior, "selection": selection, "versions": versions,
-        "anchor": anchor, "user": user, "text": text, "final": finished,
+        "previews": fresh ? previews : [], "anchor": anchor, "user": user, "text": text,
+        "final": finished
       ], in: nil, in: .page, completionHandler: nil)
   }
 }
@@ -201,7 +251,36 @@ struct WebAnswer: NSViewRepresentable {
   override func cancelOperation(_ sender: Any?) { escape?() }
   var escape: (() -> Void)?
   var didHide: (() -> Void)?
+  private var galleryWatch: Task<Void, Never>?
+
+  func updateGalleryLevel(_ visible: Bool) {
+    let desired =
+      visible ? NSWindow.Level(rawValue: NSWindow.Level.popUpMenu.rawValue + 1) : .floating
+    if level != desired { level = desired }
+  }
+
+  // Opening or closing a photo does not change the frontmost application.
+  // Check window metadata only while Telegram and this panel are both visible.
+  @objc private func foregroundChanged() {
+    galleryWatch?.cancel()
+    galleryWatch = nil
+    guard isVisible, ScreenInput.telegramIsActive else {
+      updateGalleryLevel(false)
+      return
+    }
+    updateGalleryLevel(ScreenInput.galleryVisible)
+    galleryWatch = Task { [weak self] in
+      while !Task.isCancelled {
+        do { try await Task.sleep(for: .milliseconds(450)) } catch { return }
+        guard let self, self.isVisible else { return }
+        self.updateGalleryLevel(ScreenInput.galleryVisible)
+      }
+    }
+  }
+
   override func orderOut(_ sender: Any?) {
+    galleryWatch?.cancel()
+    galleryWatch = nil
     super.orderOut(sender)
     didHide?()
   }
@@ -221,7 +300,9 @@ struct WebAnswer: NSViewRepresentable {
         setFrame(target, display: false)
       }
     }
+    updateGalleryLevel(ScreenInput.galleryVisible)
     orderFrontRegardless()
+    foregroundChanged()
   }
   init(view: AnswerView) {
     super.init(
@@ -230,6 +311,9 @@ struct WebAnswer: NSViewRepresentable {
       backing: .buffered, defer: false)
     isReleasedWhenClosed = false
     level = .floating
+    NSWorkspace.shared.notificationCenter.addObserver(
+      self, selector: #selector(foregroundChanged),
+      name: NSWorkspace.didActivateApplicationNotification, object: nil)
     collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .canJoinAllApplications]
     hidesOnDeactivate = false
     minSize = NSSize(width: 330, height: 270)
@@ -385,28 +469,31 @@ struct AnswerView: View {
         }
       }.frame(maxWidth: .infinity, maxHeight: .infinity)
       if !app.stoppedPrompt.isEmpty {
-        HStack {
-          Spacer()
-          Button {
-            app.editStopped()
-          } label: {
-            Image(systemName: "pencil")
-          }.buttonStyle(.plain).help("Edit message")
+        VStack(alignment: .trailing, spacing: 3) {
           Text(app.stoppedPrompt).lineLimit(3).padding(9).background(
             .quaternary, in: RoundedRectangle(cornerRadius: 12))
-        }.padding(.horizontal, 18)
+          HStack(spacing: 2) {
+            Button {
+              app.copyStopped()
+            } label: {
+              Image(systemName: "doc.on.doc").frame(width: 26, height: 26)
+            }.help("Copy message")
+            Button {
+              app.editStopped()
+            } label: {
+              Image(systemName: "pencil").frame(width: 26, height: 26)
+            }.help("Edit message")
+          }.buttonStyle(.plain).foregroundStyle(.secondary)
+        }.frame(maxWidth: .infinity, alignment: .trailing).padding(.horizontal, 18)
       }
       if !app.busy && !app.draftImages.isEmpty {
-        HStack {
-          Label("\(app.draftImages.count) attached", systemImage: "photo.on.rectangle")
-          Button {
-            app.removeDraftImages()
-          } label: {
-            Image(systemName: "xmark")
-          }
-          .buttonStyle(.plain).help("Remove images")
-          Spacer()
-        }.font(.callout).foregroundStyle(.secondary).padding(.horizontal, 18)
+        ScrollView(.horizontal, showsIndicators: false) {
+          HStack(spacing: 9) {
+            ForEach(app.draftImages.indices, id: \.self) { index in
+              DraftThumbnail(data: app.draftImages[index]) { app.removeDraftImage(at: index) }
+            }
+          }.padding(.trailing, 6).padding(.top, 6)
+        }.frame(height: 61).padding(.horizontal, 15)
       }
       if let error = app.problem, app.hasChat {
         Text(error).font(.callout).foregroundStyle(.red).lineLimit(2)
@@ -451,5 +538,33 @@ struct AnswerView: View {
       }
     }.frame(minWidth: 330, minHeight: 270)
       .background(Color(nsColor: .windowBackgroundColor))
+  }
+}
+
+private struct DraftThumbnail: View {
+  let data: Data
+  let remove: () -> Void
+  @State private var preview: NSImage?
+  var body: some View {
+    ZStack {
+      if let preview {
+        Image(nsImage: preview).resizable().scaledToFit()
+      } else {
+        Image(systemName: "photo").foregroundStyle(.secondary)
+      }
+    }
+    .frame(width: 74, height: 50)
+    .background(.quaternary).clipShape(RoundedRectangle(cornerRadius: 8))
+    .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(.quaternary))
+    .overlay(alignment: .topTrailing) {
+      Button(action: remove) {
+        Image(systemName: "xmark").font(.system(size: 9, weight: .bold))
+          .foregroundStyle(.white).frame(width: 17, height: 17)
+          .background(.black.opacity(0.78), in: Circle())
+      }.buttonStyle(.plain).offset(x: 5, y: -5).help("Remove screenshot")
+    }
+    .task(id: data) {
+      preview = ScreenshotPreview.jpeg(data).flatMap(NSImage.init(data:))
+    }
   }
 }

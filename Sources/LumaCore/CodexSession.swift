@@ -136,6 +136,46 @@ public final class CodexSession: Sendable {
     }
   }
 
+  // A read-only thread does not constrain the CLI during startup. Restrict the
+  // whole process, including model discovery, without moving its login state.
+  static func configureLaunch(
+    _ process: Process, executable: URL, directory: URL, home: URL, arguments: [String]
+  ) throws {
+    let launcher = URL(fileURLWithPath: "/usr/bin/sandbox-exec")
+    guard FileManager.default.isExecutableFile(atPath: launcher.path) else {
+      throw AssistantError("Cannot start Codex with private folder restrictions on this Mac.")
+    }
+    let folders = [
+      "Documents", "Downloads", "Desktop", "Library/Mobile Documents/com~apple~CloudDocs/Documents",
+      "Library/Mobile Documents/com~apple~CloudDocs/Desktop",
+    ]
+    // Seatbelt matches the kernel path. Foundation can shorten /private/var to /var.
+    guard let path = realpath(home.path, nil) else {
+      throw AssistantError("Could not determine the home directory for Codex restrictions.")
+    }
+    defer { free(path) }
+    let canonicalHome = URL(fileURLWithPath: String(cString: path), isDirectory: true)
+    var parameters = [String]()
+    var rules = [String]()
+    for (i, path) in folders.enumerated() {
+      // Construct names lexically. Even resolving a symlink here could prompt for access.
+      let key = "BLOCKED_\(i)"
+      parameters += [
+        "-D", key + "=" + canonicalHome.appendingPathComponent(path, isDirectory: true).path,
+      ]
+      rules.append("(subpath (param \"\(key)\"))")
+    }
+    let profile =
+      "(version 1)(allow default)(deny file-read* file-write* " + rules.joined(separator: " ") + ")"
+    var environment = ProcessInfo.processInfo.environment
+    environment["PWD"] = directory.path
+    environment["OLDPWD"] = nil
+    process.environment = environment
+    process.currentDirectoryURL = directory
+    process.executableURL = launcher
+    process.arguments = parameters + ["-p", profile, executable.path] + arguments
+  }
+
   private static func run(
     _ stream: AsyncStream<Turn>, _ sink: AsyncThrowingStream<Event, Error>.Continuation,
     _ prompt: String, _ model: String, _ url: URL, _ p: Process,
@@ -143,31 +183,32 @@ public final class CodexSession: Sendable {
   ) async throws {
     let input = Pipe()
     let output = Pipe()
-    p.executableURL = url
     // Never use the user's home or a project as an implicit Codex workspace.
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(
       "LumaKey-" + UUID().uuidString, isDirectory: true)
     try FileManager.default.createDirectory(
       at: directory, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
     defer { try? FileManager.default.removeItem(at: directory) }
-    p.currentDirectoryURL = directory
-    p.arguments =
+    var arguments =
       [
         "app-server", "--stdio", "-c", "mcp_servers={}", "-c",
         webSearch ? "web_search='live'" : "web_search='disabled'", "-c",
-        "project_doc_max_bytes=0",
+        "project_doc_max_bytes=0", "--enable", "skip_host_skill_discovery",
       ]
       + [
-        "shell_tool", "view_image", "apps", "plugins", "hooks", "multi_agent", "multi_agent_v2",
+        "shell_snapshot", "shell_snapshot_v2", "shell_tool", "view_image", "apps", "plugins",
+        "hooks", "multi_agent", "multi_agent_v2",
         "memories", "external_agent_memory_import",
       ]
       .flatMap { ["--disable", $0] }
     if webSearch {
-      p.arguments! += ["--enable", "skip_host_skill_discovery"]
       for feature in ["browser_use", "browser_use_external", "in_app_browser", "computer_use"] {
-        p.arguments! += ["--disable", feature]
+        arguments += ["--disable", feature]
       }
     }
+    try configureLaunch(
+      p, executable: url, directory: directory,
+      home: FileManager.default.homeDirectoryForCurrentUser, arguments: arguments)
     p.standardInput = input
     p.standardOutput = output
     p.standardError = FileHandle.nullDevice

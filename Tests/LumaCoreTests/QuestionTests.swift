@@ -210,3 +210,66 @@ import Testing
   ) { answer += $0 }
   #expect(answer.trimmingCharacters(in: .whitespacesAndNewlines) == "25")
 }
+
+@Test func codexLaunchRestrictsOnlyDesignatedFolders() throws {
+  let fm = FileManager.default
+  let home = fm.temporaryDirectory.appendingPathComponent("Fixture Home " + UUID().uuidString)
+  defer { try? fm.removeItem(at: home) }
+  let workspace = home.appendingPathComponent("Work")
+  try fm.createDirectory(at: workspace, withIntermediateDirectories: true)
+  let blocked = [
+    "Documents", "Desktop", "Downloads", "Library/Mobile Documents/com~apple~CloudDocs/Documents",
+    "Library/Mobile Documents/com~apple~CloudDocs/Desktop",
+  ]
+  for folder in blocked + ["Documents Sample"] {
+    let root = home.appendingPathComponent(folder)
+    try fm.createDirectory(at: root, withIntermediateDirectories: true)
+    try Data("fixture".utf8).write(to: root.appendingPathComponent("sample"))
+  }
+  let process = Process()
+  let script = """
+    test "$PWD" = "$1" && test -z "$OLDPWD" || exit 2
+    shift
+    cat "../Documents Sample/sample" >/dev/null || exit 3
+    for folder in "$@"; do
+      if cat "../$folder/sample" >/dev/null; then exit 4; fi
+      if touch "../$folder/write"; then exit 5; fi
+    done
+    exit 0
+    """
+  try CodexSession.configureLaunch(
+    process, executable: URL(fileURLWithPath: "/bin/sh"),
+    directory: workspace, home: home, arguments: ["-c", script, "test", workspace.path] + blocked)
+  process.standardError = FileHandle.nullDevice
+  try process.run()
+  process.waitUntilExit()
+  #expect(process.terminationStatus == 0)
+}
+
+@Test @MainActor func telegramViewerWinsOverUnderlyingChat() throws {
+  let display = CGRect(x: -1440, y: 0, width: 1440, height: 900)
+  func row(_ id: CGWindowID, _ layer: NSWindow.Level, _ rect: CGRect, pid: pid_t = 123) -> [String:
+    Any]
+  {
+    [
+      kCGWindowNumber as String: id, kCGWindowOwnerPID as String: pid,
+      kCGWindowBounds as String: rect.dictionaryRepresentation,
+      kCGWindowLayer as String: layer.rawValue,
+    ]
+  }
+  let chat = row(1, .normal, display)
+  let viewer = row(2, .popUpMenu, display)
+  let small = row(3, .popUpMenu, CGRect(x: 0, y: 0, width: 150, height: 75))
+  let other = row(4, .popUpMenu, display, pid: 999)
+  func select(_ windows: [[String: Any]], _ bundle: String = "ru.keepcoder.Telegram") -> CGWindowID?
+  {
+    ScreenInput.selectedWindow(windows, pid: 123, bundle: bundle, displays: [display])?.id
+  }
+  #expect(select([small, other, viewer, chat]) == 2)
+  #expect(select([chat, viewer]) == 2)
+  #expect(select([small, other, chat]) == 1)
+  #expect(select([viewer, chat], "example.other") == 1)
+  let transition = row(5, .popUpMenu, display.insetBy(dx: 0, dy: 12))
+  #expect(select([transition, chat]) == nil)
+  #expect(select([other, small]) == nil)
+}

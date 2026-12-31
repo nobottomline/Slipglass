@@ -63,6 +63,24 @@ function Work({steps, running}) {
   </>
 }
 
+function PromptActions({index, locked}) {
+  const [copied,setCopied] = useState(false)
+  useEffect(() => {
+    if (!copied) return
+    const timer = setTimeout(() => setCopied(false), 1400)
+    return () => clearTimeout(timer)
+  }, [copied])
+  const stopped = index === undefined
+  return <div className="prompt-actions">
+    <Icon title={copied ? 'Copied' : 'Copy message'} onClick={async () =>
+      setCopied(await send(stopped ? 'copyStopped' : 'copyPrompt','',index))}>
+      {copied ? <Check/> : <Copy/>}
+    </Icon>
+    <Icon disabled={locked} title={stopped ? 'Edit stopped message' : 'Edit message'}
+      onClick={() => send(stopped ? 'editStopped' : 'edit','',index)}><Pencil/></Icon>
+  </div>
+}
+
 function Message({message, index, running, locked, onOpen, course}) {
   const [copied,setCopied] = useState(false)
   const open = source => onOpen({source,index})
@@ -73,8 +91,8 @@ function Message({message, index, running, locked, onOpen, course}) {
   }, [copied])
   return <section>
     {(message.question || message.names.length > 0) && <div className="prompt">
-      <Icon disabled={locked} title="Edit message" onClick={() => send('edit','',index)}><Pencil/></Icon>
       <div className="question">{message.names.map((name,i) => <small key={i}>{name}</small>)}{message.question}</div>
+      <PromptActions index={index} locked={locked}/>
     </div>}
     <Work steps={message.steps} running={running}/>
     <Answer course={course} message={message} running={running} open={open}/>
@@ -201,7 +219,7 @@ function Study({state}) {
         <Icon title="Close research" onClick={() => send('close')}><X/></Icon>
       </header>
       <main ref={scroll} onScroll={({currentTarget:el}) => {
-        follow.current = el.scrollHeight - el.clientHeight - el.scrollTop < 36
+        follow.current = el.scrollHeight - el.clientHeight - el.scrollTop <= 1
       }}>
         {subject && <div className="context"><FileText/><div>{subject}</div></div>}
         {!!folder && <div className="folder">
@@ -218,8 +236,8 @@ function Study({state}) {
         {messages.map((message,index) => <Message key={message.id} message={message} locked={locked}
           course={!!folder && !web} index={index} running={phase === 'running' && index === messages.length - 1} onOpen={mic ? () => {} : setSelection}/>)}
         {state.stopped && <div className="prompt">
-          <Icon title="Edit stopped message" onClick={() => send('editStopped')}><Pencil/></Icon>
           <div className="question">{state.stopped}</div>
+          <PromptActions locked={locked}/>
         </div>}
       </main>
       {first && !blocked && phase !== 'indexing' && <div className="web">

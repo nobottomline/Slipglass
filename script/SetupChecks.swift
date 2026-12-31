@@ -783,6 +783,101 @@ extension Assistant {
       try HTTPProvider(
         base: "https://example.org/" + path, model: "fixture", key: "fixture", session: session)
     }
+    let root = Bundle.main.bundleURL.deletingLastPathComponent()
+    let sample = try Data(contentsOf: root.appendingPathComponent("setup.png"))
+    let savedCapture = capture
+    defer { capture = savedCapture }
+    capture = { _ in sample }
+    @MainActor func quickJS(_ code: String) async -> Bool {
+      await withCheckedContinuation { completion in
+        renderer.web.callAsyncJavaScript(code, arguments: [:], in: nil, in: .page) { result in
+          completion.resume(returning: (try? result.get() as? Bool) == true)
+        }
+      }
+    }
+    let popup = NSWindow(
+      contentRect: panel.frame, styleMask: .borderless, backing: .buffered, defer: false)
+    popup.isReleasedWhenClosed = false
+    popup.level = .popUpMenu
+    popup.backgroundColor = .darkGray
+    popup.orderFrontRegardless()
+    defer { popup.orderOut(nil) }
+    func panelOnTop() -> Bool? {
+      guard
+        let rows = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID)
+          as? [[String: Any]],
+        let a = rows.firstIndex(where: {
+          $0[kCGWindowNumber as String] as? Int == panel.windowNumber
+        }),
+        let b = rows.firstIndex(where: {
+          $0[kCGWindowNumber as String] as? Int == popup.windowNumber
+        })
+      else { return nil }
+      return a < b
+    }
+    try await wait("ordinary floating panel is below a Telegram-level photo") {
+      panelOnTop() == false
+    }
+    panel.updateGalleryLevel(true)
+    try await wait("panel clears the photo viewer in WindowServer") { panelOnTop() == true }
+    panel.updateGalleryLevel(false)
+    try await wait("panel returns to floating when the photo closes") { panelOnTop() == false }
+    popup.orderOut(nil)
+
+    clearChat()
+    screen()
+    try await wait("screenshot visible during generation") {
+      await quickJS(
+        "const img=document.querySelector('.previews img');return img?.naturalWidth>0 && img.naturalWidth<=300 && !!document.querySelector('article.thinking')"
+      )
+    }
+    stopReply()
+    try check(draftImages == [sample] && !busy && history.isEmpty, "stop returns the original PNG")
+    try await wait("stopped image has left the conversation") {
+      await quickJS("return !document.querySelector('.previews img')")
+    }
+    draft = "Which setting should I change?"
+    panel.contentView?.layoutSubtreeIfNeeded()
+    try await snapshot(root.appendingPathComponent("quick-draft.png"))
+    path = "quick"
+    submit()
+    await job?.value
+    try await wait("sent message includes the image, caption and actions below both") {
+      await quickJS(
+        """
+          const prompt = document.querySelector('.prompt');
+          const controls = prompt.querySelector('.prompt-actions');
+          const bubble = prompt.querySelector('.question');
+          return bubble.textContent==='Which setting should I change?' && prompt.querySelector('img').naturalWidth>0
+            && controls.getBoundingClientRect().top>=bubble.getBoundingClientRect().bottom
+            && !!controls.querySelector('.edit:enabled') && !!controls.querySelector('.copyPrompt')
+            && !!document.querySelector('article + .actions .copy');
+        """)
+    }
+    try await snapshot(root.appendingPathComponent("quick-sent.png"))
+    try check(
+      await quickJS("await document.querySelector('.copyPrompt').onclick();return true")
+        && clipboard.string(forType: .string) == "Which setting should I change?"
+        && clipboard.data(forType: .png) == sample, "copy only the question and original image")
+    try check(
+      await quickJS("await document.querySelector('.edit').onclick();return true")
+        && draftImages == [sample] && draft == "Which setting should I change?" && history.isEmpty,
+      "edit restores both caption and original screenshot")
+    path = "hold"
+    submit()
+    path = "quick"
+    screen()
+    await job?.value
+    try check(
+      history.count == 1 && history[0].question.images.count == 2
+        && history[0].userText == "Which setting should I change?",
+      "a second page keeps the caption of the unfinished question")
+    try check(act("edit", at: 0), "edit combined question")
+    removeDraftImage(at: 1)
+    try check(draftImages == [sample], "remove only the selected page")
+    removeDraftImage(at: 0)
+    try check(draftImages.isEmpty && !draft.isEmpty, "removing a screenshot keeps the draft")
+    path = "hold"
     clearChat()
     screen()
     try await wait("first pending page") { self.busy && self.draftImages.count == 1 }
@@ -822,6 +917,11 @@ extension Assistant {
     try check(
       act("edit", at: 2) && history.count == 2 && draft == "Try again",
       "Quick edit truncates only suffix")
+    try await wait("restored history retains all three image previews") {
+      await quickJS(
+        "const images=[...document.querySelectorAll('.previews img')];return images.length===3 && images.every(i=>i.naturalWidth>0)"
+      )
+    }
     try check(showResearch(), "custom API Research available")
     guard let side = research else { throw CocoaError(.coderInvalidValue) }
     @MainActor func js(_ code: String) async -> Bool {
@@ -881,6 +981,13 @@ extension Assistant {
       "copy Research")
     try await wait("copy one Research answer") {
       self.clipboard.string(forType: .string) == "Verified."
+    }
+    try check(
+      await js("document.querySelector('.prompt-actions button').click();return true"),
+      "copy Research question from below its bubble")
+    try await wait("Research copies its own prompt and attachment") {
+      self.clipboard.string(forType: .string) == "spoken"
+        && self.clipboard.data(forType: .png) != nil
     }
     try check(
       await js(

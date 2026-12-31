@@ -240,7 +240,7 @@ import WebKit
   private func chooseFolder() {
     guard chooser == nil, !running, state.messages.isEmpty else { return }
     let panel = NSOpenPanel()
-    panel.level = .floating
+    panel.level = NSWindow.Level(rawValue: (app?.panel.level ?? .floating).rawValue + 1)
     panel.canChooseFiles = false
     panel.canChooseDirectories = true
     panel.allowsMultipleSelection = false
@@ -317,7 +317,7 @@ import WebKit
   private func chooseFiles() {
     guard chooser == nil, !running, !dictating else { return }
     let panel = NSOpenPanel()
-    panel.level = .floating
+    panel.level = NSWindow.Level(rawValue: (app?.panel.level ?? .floating).rawValue + 1)
     panel.allowsMultipleSelection = true
     panel.allowedContentTypes = [.png, .jpeg, .heic]
     if state.messages.isEmpty && library == nil {
@@ -623,6 +623,11 @@ import WebKit
     case "send" where !running:
       start(text)
       return running
+    case "copyPrompt" where state.messages.indices.contains(index):
+      let message = state.messages[index]
+      return (app?.clipboard ?? NSPasteboard.general).copyQuestion(message.question, images: message.images)
+    case "copyStopped" where !state.stopped.isEmpty:
+      return (app?.clipboard ?? NSPasteboard.general).copyQuestion(state.stopped, images: [])
     case "copy" where state.messages.indices.contains(index):
       let clipboard = app?.clipboard ?? NSPasteboard.general
       clipboard.clearContents()

@@ -4,18 +4,72 @@ import AudioToolbox
 @preconcurrency import ScreenCaptureKit
 
 @MainActor public enum ScreenInput {
-  private static func target() -> CGWindowID? {
-    guard let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier,
-      pid != getpid(),
+  static let telegram = ["ru.keepcoder.Telegram", "org.telegram.desktop"]
+
+  public static var telegramIsActive: Bool {
+    telegram.contains(NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "")
+  }
+
+  // Telegram puts its photo viewer in a separate screen-sized popup. Capturing
+  // layer zero in this state would send the conversation behind the photo.
+  static func selectedWindow(
+    _ windows: [[String: Any]], pid: pid_t, bundle: String, displays: [CGRect]
+  ) -> (id: CGWindowID, gallery: Bool)? {
+    var normal: CGWindowID?
+    var ambiguous = false
+    for window in windows {
+      guard window[kCGWindowOwnerPID as String] as? pid_t == pid,
+        let id = window[kCGWindowNumber as String] as? CGWindowID,
+        let layer = window[kCGWindowLayer as String] as? Int,
+        (window[kCGWindowAlpha as String] as? Double ?? 1) > 0
+      else { continue }
+      if normal == nil && layer == 0 { normal = id }
+      guard telegram.contains(bundle), layer == NSWindow.Level.popUpMenu.rawValue else { continue }
+      guard let bounds = window[kCGWindowBounds as String] as? [String: Any],
+        let frame = CGRect(dictionaryRepresentation: bounds as CFDictionary)
+      else { ambiguous = true; continue }
+      // Never guess that the underlying chat is the intended target while
+      // a large popup is animating or the connected displays are changing.
+      if displays.isEmpty
+        || displays.contains(where: {
+          frame.width >= $0.width * 0.6 && frame.height >= $0.height * 0.6
+        })
+      {
+        ambiguous = true
+      }
+      if displays.contains(where: { screen in
+        abs(frame.minX - screen.minX) <= 2 && abs(frame.minY - screen.minY) <= 2
+          && abs(frame.width - screen.width) <= 2 && abs(frame.height - screen.height) <= 2
+      }) {
+        return (id, true)
+      }
+    }
+    if ambiguous { return nil }
+    return normal.map { ($0, false) }
+  }
+
+  private static func foregroundWindow() -> (id: CGWindowID, gallery: Bool)? {
+    guard let app = NSWorkspace.shared.frontmostApplication, app.processIdentifier != getpid(),
       let list = CGWindowListCopyWindowInfo(
         [.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID
       ) as? [[String: Any]]
     else { return nil }
-    return list.first {
-      $0[kCGWindowOwnerPID as String] as? pid_t == pid && $0[kCGWindowLayer as String] as? Int == 0
-        && ($0[kCGWindowAlpha as String] as? Double ?? 1) > 0
-    }?[kCGWindowNumber as String] as? CGWindowID
+    let displays = NSScreen.screens.compactMap { screen -> CGRect? in
+      guard
+        let id = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")]
+          as? CGDirectDisplayID
+      else { return nil }
+      return CGDisplayBounds(id)
+    }
+    return selectedWindow(
+      list, pid: app.processIdentifier, bundle: app.bundleIdentifier ?? "", displays: displays)
   }
+
+  public static var galleryVisible: Bool {
+    telegramIsActive && foregroundWindow()?.gallery == true
+  }
+
+  private static func target() -> CGWindowID? { foregroundWindow()?.id }
 
   public static func png(display: Bool) async throws -> Data {
     guard CGPreflightScreenCaptureAccess() else {

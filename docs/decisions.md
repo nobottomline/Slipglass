@@ -9,8 +9,13 @@ until its closing delimiter arrives. The original answer remains available for c
 
 ScreenCaptureKit provides both single-frame capture and app-filtered audio.
 Using the same framework avoids a virtual input device and a second audio routing path.
-Window selection uses the front application's top visible normal window, without
-Accessibility permission. A missing window does not authorize a full display capture.
+Window selection usually uses the front application's top visible normal window,
+without Accessibility permission. Telegram's [photo viewer](https://github.com/TelegramMessenger/telegram-macos/blob/46a3378ec05122a2adddd6ba32e0419f6c770a26/packages/GalleryUI/Sources/GalleryUI/GalleryViewer.swift#L303-L318)
+uses a screen-sized popup above that window. Select the viewer by owner,
+level and display bounds. Reject ambiguous large popups instead of capturing
+a chat behind them. Recheck the target before and after the screenshot.
+Raise the answer panel one level above the viewer only while it is present.
+Stop checking metadata when the panel hides or Telegram loses focus. A missing window does not authorize a full display capture.
 Likewise, an unavailable call app never authorizes global system audio.
 Capture exclusion in our own filter does not control another recorder's filter.
 
@@ -44,8 +49,15 @@ The one-minute deadline discards the buffer. Cancellation cannot retract data al
 
 The Codex path starts an ephemeral, read-only thread at capture time so setup can overlap
 recording. It uses the installed CLI over standard I/O and does not read login tokens.
-The CLI previously requested Documents access. Give each process its own empty
-temporary working directory. Quick answers start there with explicit instructions,
+The CLI requested Documents access even with an empty temporary working
+directory. A read-only thread starts too late to control CLI initialization.
+Keep a private temporary directory per process, align PWD with it and disable
+shell snapshots and host skill discovery. Apply a narrow sandbox-exec deny
+list to Codex itself, including model discovery. Resolve the home directory
+to its kernel path without probing Documents, Desktop or Downloads. The
+launcher is a private macOS dependency. Fail closed if it is unavailable.
+This preserves the CLI login and avoids a second copy of credentials.
+Explicit Research selection stays in the host process. Quick answers start there with explicit instructions,
 no environments and no dynamic tools. Disable memories and external
 memory import. These experimental options were tested with CLI 0.179.0.
 This is not an OS isolation boundary. Use a trusted CLI configuration. A retry uses a separate process until the new answer succeeds. Low and Medium turns without search have a 90-second deadline. Allow five minutes for High or web search and fifteen for Extra High or Max. No API fallback occurs on quota or login failure.
@@ -70,6 +82,15 @@ receives the previous role-tagged turns on every follow-up. Transcribe a call
 in a separate request before answering, even if the model can reason over
 audio directly. This costs one more request but makes the original question
 available for editing, retry and Research without replaying the recording.
+
+## Reading a streaming answer
+
+Measure the distance from the bottom before replacing the active Markdown.
+Follow the bottom only within one pixel to accommodate fractional offsets.
+Otherwise preserve the reader's position, including on the final chunk.
+Reserve the question toolbar and thumbnail dimensions before the first
+chunk. WebKit receives small re-encoded JPEGs once per conversation revision.
+Original PNGs stay in the native history for copy, edit and retry.
 
 ## Actions belong to answers
 

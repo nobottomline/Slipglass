@@ -83,6 +83,31 @@ extension Assistant {
             return matchMedia('(prefers-color-scheme: dark)').matches && document.documentElement.scrollWidth <= innerWidth;
             """)
           try await snapshot(dir.appendingPathComponent("actions-dark.png"))
+          try await verifyScript(
+            """
+            const body = 'A long paragraph with a formula $x^2+1$ and a line of explanation.\\n\\n'.repeat(32);
+            const end = () => document.documentElement.scrollHeight - innerHeight - scrollY;
+            for (const [id, question] of [[5,'Why?'],[6,'']]) {
+              const turn = (value, final = false) => showThread(id,[],question,value,final);
+              turn(body);
+              if (document.documentElement.scrollHeight <= innerHeight * 2) return false;
+              scrollTo(0,document.documentElement.scrollHeight);
+              turn(body + body);
+              if (Math.abs(end()) > 1) return false;
+              scrollBy(0,-18);
+              const place = scrollY;
+              turn(body + body + body);
+              if (Math.abs(scrollY-place) > 1) return false;
+              scrollTo(0,document.documentElement.scrollHeight);
+              turn(body.repeat(4),true);
+              if (Math.abs(end()) > 1) return false;
+            }
+            showThread(7, [], 'Keep reading', body, false);
+            scrollBy(0,-130);
+            const top = document.querySelector('article').getBoundingClientRect().top;
+            showThread(7, [], 'Keep reading', body + body, true);
+            return Math.abs(document.querySelector('article').getBoundingClientRect().top - top) <= 1;
+            """)
           clearChat()
           toggle()
           guard !panel.isVisible, checkCancellation() else { throw CocoaError(.coderInvalidValue) }

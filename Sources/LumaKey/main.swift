@@ -34,13 +34,17 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
   private var researchRevision: UUID?
   @Published private(set) var quickInFront = false
   @Published private(set) var draftImages = [Data]()
-  func removeDraftImages() { draftImages = [] }
+  func removeDraftImage(at index: Int) {
+    guard !busy, draftImages.indices.contains(index) else { return }
+    draftImages.remove(at: index)
+  }
   @Published private(set) var stoppedPrompt = ""
   var micAvailable: Bool {
     !recording && !dictating && audio == nil && window == nil && !confirmingVoice
   }
   var hasChat: Bool {
-    !stoppedPrompt.isEmpty || !history.isEmpty || !pendingText.isEmpty || !text.isEmpty
+    pendingQuestion?.images.isEmpty == false || !stoppedPrompt.isEmpty || !history.isEmpty
+      || !pendingText.isEmpty || !text.isEmpty
   }
   private func interruptedTurn() {
     if let pendingQuestion {
@@ -572,11 +576,20 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
     sourceRevision = UUID()
     if let pendingQuestion { draftImages = pendingQuestion.images }
     stoppedPrompt = pendingCapture ? "" : pendingText
+    if !draftImages.isEmpty && !stoppedPrompt.isEmpty {
+      draft = [stoppedPrompt, draft].filter { !$0.isEmpty }.joined(separator: " ")
+      stoppedPrompt = ""
+    }
     stopWork()
     pendingText = ""
     text = history.last?.answer ?? ""
     renderer.restore(history)
     problem = stoppedPrompt.isEmpty && draftImages.isEmpty ? "Stopped." : nil
+  }
+
+  func copyStopped() {
+    clipboard.clearContents()
+    clipboard.setString(stoppedPrompt, forType: .string)
   }
 
   func editStopped() {
@@ -705,6 +718,7 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
     quickInFront = true
     let prior = history.flatMap { $0.question.images }
     let old = pendingQuestion?.images ?? draftImages
+    let caption = !pendingCapture && pendingQuestion != nil && panel.isVisible ? pendingText : ""
     let continuing = panel.isVisible && (!prior.isEmpty || !old.isEmpty || !captures.isEmpty)
     guard !continuing || old.count + prior.count + captures.count < 8 else {
       problem = "Eight pages captured. Start a new chat for more."
@@ -727,7 +741,7 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
       busy = true
       problem = nil
       status = "Capturing…"
-      pendingText = ""
+      pendingText = caption
       text = ""
       renderer.restore(history)
       id = generation
@@ -750,17 +764,19 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
           try Question.validateImages(previous + draftImages + [data])
           draftImages.append(data)
         }
-        pendingCapture = true
+        pendingCapture = caption.isEmpty
         let pages = draftImages
         let n = previous.count + pages.count
         let question: Question
-        if n == 1 {
+        if !caption.isEmpty {
+          question = .pages(pages, caption)
+        } else if n == 1 {
           question = .png(pages[0])
         } else {
           pendingText = pages.count > 1 ? "Pages \(previous.count+1)–\(n)" : "Page \(n)"
           question = .pages(pages, pendingText)
-          renderer.begin(history, user: pendingText)
         }
+        renderer.begin(history, user: pendingText, images: pages)
         if !settings.api && codex == nil {
           codex = answerSession()
           let (input, caption) = codexInput(question, after: history)
@@ -768,7 +784,12 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
         } else {
           try await send(question, id)
         }
-      } catch { finish(id, error: error) }
+      } catch {
+        if generation == id, pendingQuestion == nil, !caption.isEmpty {
+          pendingQuestion = .combined(caption, images: draftImages)
+        }
+        finish(id, error: error)
+      }
     }
   }
   func approveVoice() {
@@ -978,7 +999,7 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
     busy = true
     status = "Thinking…"
     text = ""
-    renderer.begin(history, user: question)
+    renderer.begin(history, user: question, images: draftImages)
     menu()
     let id = generation
     var input = original
@@ -1017,6 +1038,10 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
 
   @discardableResult func act(_ action: String, at index: Int) -> Bool {
     guard history.indices.contains(index) else { return false }
+    if action == "copyPrompt" {
+      let message = history[index]
+      return clipboard.copyQuestion(message.userText, images: message.question.images)
+    }
     if action == "copy" {
       clipboard.clearContents()
       return clipboard.setString(history[index].answer, forType: .string)
@@ -1025,7 +1050,7 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
     switch action {
     case "edit":
       let value = history[index].userText
-      guard !value.isEmpty else { return false }
+      guard !value.isEmpty || !history[index].question.images.isEmpty else { return false }
       sourceRevision = UUID()
       draftImages = history[index].question.images
       stopWork()

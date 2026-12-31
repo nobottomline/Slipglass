@@ -66,13 +66,35 @@ window.showAnswer = function(source, final, root = document.querySelector('main'
 // Keep the earlier turns in place while the current answer streams.
 let revision = -1;
 let active;
-function turn(user) {
+function turn(user, previews = []) {
   const section = document.createElement('section');
-  if (user) {
-    const bubble = document.createElement('div');
-    bubble.className = 'question';
-    bubble.textContent = user;
-    section.append(bubble);
+  if (user || previews.length) {
+    const prompt = document.createElement('div');
+    prompt.className = 'prompt';
+    if (previews.length) {
+      const gallery = document.createElement('div');
+      gallery.className = 'previews';
+      previews.forEach((data, i) => {
+        const image = document.createElement('img');
+        image.alt = 'Screenshot ' + (i + 1);
+        image.draggable = false;
+        image.src = 'data:image/jpeg;base64,' + data;
+        gallery.append(image);
+      });
+      prompt.append(gallery);
+    }
+    if (user) {
+      const bubble = document.createElement('div');
+      bubble.className = 'question';
+      bubble.textContent = user;
+      prompt.append(bubble);
+    }
+    // Reserve the controls before the first chunk so finishing an answer
+    // cannot move the line under the reader's eyes.
+    const toolbar = document.createElement('div');
+    toolbar.className = 'prompt-actions';
+    prompt.append(toolbar);
+    section.append(prompt);
   }
   const answer = document.createElement('article');
   section.append(answer);
@@ -108,13 +130,14 @@ function actions(article, index, selected, count) {
       item.classList.toggle('copied', icon === 'copied');
       item.title = title;
       item.setAttribute('aria-label', title);
-      item.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true">' + icons[icon] + '</svg>';
+      item.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true">' + icons[icon === 'copyPrompt' ? 'copy' : icon] + '</svg>';
     }
+    const copy = action === 'copy' || action === 'copyPrompt';
     draw(action, label);
     let reset;
     item.onclick = async () => {
       if (item.disabled || id !== revision) return;
-      if (action !== 'copy' && action !== 'research') {
+      if (!copy && action !== 'research') {
         setBusy(true);
         if (action === 'retry') item.classList.add('working');
       }
@@ -122,26 +145,26 @@ function actions(article, index, selected, count) {
       try {
         accepted = await window.webkit.messageHandlers.messageAction.postMessage({revision:id,index,action});
       } finally {
-        if (id === revision && !accepted && action !== 'copy') {
+        if (id === revision && !accepted && !copy) {
           item.classList.remove('working');
           setBusy(false);
         }
       }
-      if (accepted && action === 'copy') {
+      if (accepted && copy) {
         clearTimeout(reset);
         draw('copied', 'Copied');
         reset = setTimeout(() => draw(action, label), 1400);
       }
     };
-    if (action === 'edit') {
-      const bubble = article.previousElementSibling;
-      const prompt = document.createElement('div');
-      prompt.className = 'prompt';
-      bubble.before(prompt);
-      prompt.append(item, bubble);
-    } else row.append(item);
+    target.append(item);
   }
-  if (article.previousElementSibling) button('edit', 'Edit message');
+  let target = row;
+  if (article.previousElementSibling) {
+    target = article.previousElementSibling.querySelector('.prompt-actions');
+    button('copyPrompt', 'Copy message');
+    button('edit', 'Edit message');
+    target = row;
+  }
   button('copy', 'Copy answer');
   button('retry', 'Regenerate answer');
   if (window.canResearch) button('research', 'Research this answer');
@@ -153,7 +176,7 @@ function actions(article, index, selected, count) {
   article.after(row);
 }
 
-window.showThread = function(id, previous, user, text, final, selection = 0, versions = 1, anchor = -1) {
+window.showThread = function(id, previous, user, text, final, selection = 0, versions = 1, anchor = -1, previews = []) {
   if (id < revision) return;
   const main = document.querySelector('main');
   const fresh = id !== revision;
@@ -163,22 +186,22 @@ window.showThread = function(id, previous, user, text, final, selection = 0, ver
     revision = id;
     main.replaceChildren();
     previous.forEach((entry, index) => {
-      const article = turn(entry.user);
+      const article = turn(entry.user, entry.previews);
       showAnswer(entry.answer, true, article);
       actions(article, index, Number(entry.selection || 0), Number(entry.versions || 1));
     });
-    active = turn(user);
+    active = turn(user, previews);
   }
-  const atEnd = document.documentElement.scrollHeight - innerHeight - scrollY < 38;
-  if (text || final || !user) showAnswer(text, final, active);
+  // Measure the old layout before replacing the streamed Markdown. A small
+  // upward scroll is intentional. Only allow for fractional WebKit pixels.
+  const offset = scrollY;
+  const follow = fresh || document.documentElement.scrollHeight - innerHeight - offset <= 1;
+  if (text || final || !active.previousElementSibling) showAnswer(text, final, active);
   else active.textContent = 'Thinking…';
   active.classList.toggle('thinking', !text && !final);
   if (final && !active.nextElementSibling) actions(active, main.children.length - 1, selection, versions);
   if (fresh || final) setBusy(!final);
   if (fresh && oldTop !== undefined && position() !== undefined) scrollBy(0, position() - oldTop);
-  else if (fresh && !previous.length) scrollTo(0, 0);
-  else if (fresh || (atEnd && user)) {
-    const top = active.parentNode.getBoundingClientRect().top + scrollY - 14;
-    scrollTo(0, Math.min(top, document.documentElement.scrollHeight));
-  }
+  else if (follow) scrollTo(0, document.documentElement.scrollHeight);
+  else if (scrollY !== offset) scrollTo(0, offset);
 };
