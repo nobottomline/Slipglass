@@ -13,10 +13,10 @@ export function AlertDialogContent({ title, description, children }: {
   children: ReactNode
 }) {
   return <Primitive.Portal>
-    <Primitive.Overlay data-pop="" className={'fixed inset-0 z-40 bg-black/25 data-[state=open]:animate-fade-in ' +
+    <Primitive.Overlay data-pop="" className={'fixed inset-0 z-40 bg-black/30 data-[state=open]:animate-fade-in ' +
       'data-[state=closed]:opacity-0'} />
     <Primitive.Content data-pop="" aria-describedby={description ? undefined : ''}
-      className={'fixed inset-0 z-50 m-auto h-fit w-[272px] max-w-[calc(100vw-32px)] rounded-[14px] bg-pop p-4 text-center ' +
+      className={'fixed inset-0 z-50 m-auto h-fit w-[272px] max-w-[calc(100vw-32px)] rounded-[20px] bg-float p-4 text-center ' +
         'shadow-pop outline-none data-[state=open]:animate-pop-in data-[state=closed]:animate-pop-out'}>
       <Primitive.Title className="text-lg font-semibold tracking-[-0.01em]">{title}</Primitive.Title>
       {description && <Primitive.Description className="mt-1.5 text-sm text-pretty text-soft">{description}</Primitive.Description>}

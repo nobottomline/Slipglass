@@ -146,7 +146,7 @@ extension Assistant {
                 streamingAnswer: '', isStreaming: true, regeneratingIndex: null, anchorIndex: -1,
                 draft: '', draftRevision: 10, draftImages: [], stoppedPrompt: '', busy: true, importing: false,
                 acceptsSteer: true, canSubmit: false, canResearch: true, status: 'Answering…', error: null,
-                confirmingVoice: false, callAppName: 'Discord', captureShortcut: '⌥A', callShortcut: '⌥S',
+                callAppName: 'Discord', captureDisplay: false, captureShortcut: '⌥A', callShortcut: '⌥S',
                 providerLabel: 'Codex', modelLabel: 'gpt-6.3-astra', effortLabel: 'Low', webSearchEnabled: false, audio: null
               }
             };

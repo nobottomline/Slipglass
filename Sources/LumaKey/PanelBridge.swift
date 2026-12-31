@@ -64,8 +64,8 @@ struct QuickStatePayload: Encodable {
   let canResearch: Bool
   let status: String
   @JSONNullable var error: String? = nil
-  let confirmingVoice: Bool
   let callAppName: String
+  let captureDisplay: Bool
   let captureShortcut: String
   let callShortcut: String
   let providerLabel: String

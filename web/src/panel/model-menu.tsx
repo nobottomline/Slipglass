@@ -26,7 +26,7 @@ export function ModelMenu({ quick }: { quick: QuickState }) {
   if (!quick.modelLabel) return null
   return <DropdownMenu>
     <DropdownMenuTrigger asChild>
-      <Button variant="ghost" size="sm" className="min-w-0 shrink gap-1 px-1.5 font-normal" aria-label={`Model: ${quick.modelLabel}`}>
+      <Button variant="ghost" size="sm" className="min-w-0 shrink gap-1 rounded-[9px] px-1.5 text-sm font-normal" aria-label={`Model: ${quick.modelLabel}`}>
         <span className="truncate">{quick.modelLabel}</span>
         <ChevronDown size={12} strokeWidth={1.75} className="text-faint" aria-hidden />
       </Button>

@@ -32,8 +32,6 @@ struct Settings: Codable, Equatable {
     case always, outsideZoom, never
   }
 
-  // Missing keys preserve the behavior of pre-0.3.4 installations.
-  var instantVoice: Bool?
   enum SharingMode: String, Codable { case manual, zoom, always }
   var automaticZoom: Bool?
   var alwaysCompatible: Bool?

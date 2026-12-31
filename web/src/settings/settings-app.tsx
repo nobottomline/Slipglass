@@ -2,13 +2,14 @@ import { BookOpen, Keyboard, LayoutGrid, MessageSquareText, MonitorUp, TriangleA
 import { useEffect, useState } from 'react'
 import type { SettingsState, SettingsTab } from '../bridge/types'
 import { IconButton } from '../components/icon-button'
-import { LumaAppIcon } from '../components/luma-mark'
+import { LumaMark } from '../components/luma-mark'
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent } from '../components/ui/alert-dialog'
 import { Button } from '../components/ui/button'
 import { Tabs, TabsContent, TabsPrimitiveList, TabsPrimitiveTrigger } from '../components/ui/tabs'
 import { TooltipProvider } from '../components/ui/tooltip'
 import { sendSettings, sendSettingsBool } from '../lib/bridge'
-import { composing, useWindowDrag } from '../lib/hooks'
+import { cn } from '../lib/cn'
+import { composing, useWidth, useWindowDrag } from '../lib/hooks'
 import { useStore } from '../lib/store'
 import { openTab, settingsStore } from './store'
 import { Answers, Overview, ResearchTab, Sharing, Shortcuts } from './tabs'
@@ -21,6 +22,9 @@ const TABS = [
   { id: 'sharing', label: 'Sharing', icon: MonitorUp },
 ] as const
 
+// Below this the sections move from the side to the top.
+const COMPACT = 520
+
 export function SettingsApp() {
   const state = useStore(settingsStore)
   return <TooltipProvider>{state && <Preferences state={state} />}</TooltipProvider>
@@ -28,6 +32,8 @@ export function SettingsApp() {
 
 function Preferences({ state }: { state: SettingsState }) {
   const drag = useWindowDrag(sendSettings)
+  const [root, width] = useWidth<HTMLDivElement>()
+  const compact = width < COMPACT
   // The key stays in this component. It leaves only inside the save command.
   const [apiKey, setApiKey] = useState('')
   const [asking, setAsking] = useState(false)
@@ -60,46 +66,52 @@ function Preferences({ state }: { state: SettingsState }) {
     return () => window.removeEventListener('keydown', onKey)
   })
 
-  return <Tabs value={state.activeTab} onValueChange={tab => openTab(tab as SettingsTab)} className="flex h-full flex-col bg-chrome">
-    <header data-drag-region onMouseDown={drag} className="shrink-0 border-b border-line select-none">
-      <div className="relative flex h-10 items-center justify-center gap-2">
-        <LumaAppIcon size={20} />
-        <h1 className="font-semibold tracking-[-0.01em]">LumaKey Settings</h1>
-        <div className="absolute right-2"><IconButton icon={X} label="Close Settings" keys="⌘W" onClick={() => sendSettings({ type: 'close' })} /></div>
-      </div>
-      <TabsPrimitiveList aria-label="Settings sections" className="flex justify-center gap-1 px-3 pb-2">
+  return <Tabs ref={root} value={state.activeTab} onValueChange={tab => openTab(tab as SettingsTab)}
+    orientation={compact ? 'horizontal' : 'vertical'} className={cn('flex h-full', compact && 'flex-col')}>
+    <aside data-drag-region onMouseDown={drag} className={cn('shrink-0 select-none', compact ? 'px-2 pt-2.5' : 'w-[158px] pt-3.5 pl-2.5')}>
+      {!compact && <div className="flex h-[30px] items-center gap-2 px-2 pb-2.5 font-[620] tracking-[-0.006em]">
+        <LumaMark className="text-accent" />LumaKey
+      </div>}
+      <TabsPrimitiveList aria-label="Settings sections" className={compact ? 'flex rounded-full bg-hover p-0.5' : 'grid gap-0.5'}>
         {TABS.map(({ id, label, icon: Icon }) => <TabsPrimitiveTrigger key={id} value={id} data-testid={`tab-${id}`}
-          className={'press flex h-[46px] w-[76px] flex-col items-center justify-center gap-[3px] rounded-[8px] text-xs font-medium text-soft ' +
-            'hover:bg-hover hover:text-ink active:bg-press data-[state=active]:bg-press data-[state=active]:text-accent'}>
-          <Icon size={19} strokeWidth={1.75} aria-hidden />{label}
+          className={cn('press flex items-center whitespace-nowrap text-soft hover:text-ink active:bg-press data-[state=active]:text-ink',
+            compact ? 'h-7 min-w-0 flex-auto justify-center rounded-full px-1.5 text-sm font-[540] data-[state=active]:bg-thumb data-[state=active]:shadow-thumb'
+              : 'group h-8 gap-2.5 rounded-[9px] px-2.5 font-[500] hover:bg-hover data-[state=active]:bg-float data-[state=active]:shadow-lift')}>
+          {!compact && <Icon size={16} strokeWidth={1.75} className="shrink-0 group-data-[state=active]:text-accent" aria-hidden />}{label}
         </TabsPrimitiveTrigger>)}
       </TabsPrimitiveList>
-    </header>
-    <main data-testid="settings-body" className="scroll-lane min-h-0 flex-1 pr-[11px] pl-5">
-      {TABS.map(({ id }) => <TabsContent key={id} value={id} tabIndex={-1} className="mx-auto h-full max-w-[560px] outline-none">
-        <div className="flex min-h-full flex-col justify-start py-4 [&>*]:shrink-0 [&>[role=none]]:flex-1">
-          {id === 'overview' && <Overview state={state} onAccess={access} />}
-          {id === 'answers' && <div role="none" className="flex flex-col [&>*]:flex-1">
-            <Answers state={state} apiKey={apiKey} onApiKey={setApiKey} />
-          </div>}
-          {id === 'research' && <ResearchTab state={state} />}
-          {id === 'shortcuts' && <Shortcuts state={state} />}
-          {id === 'sharing' && <Sharing state={state} />}
+    </aside>
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+      <header data-drag-region onMouseDown={drag} className={cn('flex h-[46px] shrink-0 items-center justify-between pt-1.5 pr-2 select-none', compact ? 'pl-4' : 'pl-[18px]')}>
+        <h1 className="text-[17px] leading-[22px] font-[640] tracking-[-0.014em]">{TABS.find(({ id }) => id === state.activeTab)!.label}</h1>
+        <IconButton icon={X} label="Close Settings" keys="⌘W" onClick={() => sendSettings({ type: 'close' })} />
+      </header>
+      <main data-testid="settings-body" className={cn('scroll-lane min-h-0 flex-1 pr-[3px]', compact ? 'pl-3' : 'pl-4')}>
+        {TABS.map(({ id }) => <TabsContent key={id} value={id} tabIndex={-1} className="mx-auto h-full max-w-[560px] outline-none">
+          <div className="flex min-h-full flex-col justify-start pt-1 pb-4 [&>*]:shrink-0 [&>[role=none]]:flex-1">
+            {id === 'overview' && <Overview state={state} onAccess={access} />}
+            {id === 'answers' && <div role="none" className="flex flex-col [&>*]:flex-1">
+              <Answers state={state} apiKey={apiKey} onApiKey={setApiKey} />
+            </div>}
+            {id === 'research' && <ResearchTab state={state} />}
+            {id === 'shortcuts' && <Shortcuts state={state} />}
+            {id === 'sharing' && <Sharing state={state} />}
+          </div>
+        </TabsContent>)}
+      </main>
+      <footer data-drag-region onMouseDown={drag} className={cn('flex h-14 shrink-0 items-center gap-3 border-t border-line pr-3', compact ? 'pl-4' : 'pl-[18px]')}>
+        <div className="flex min-w-0 flex-1 items-center gap-1.5 text-sm" role="status" data-testid="settings-status">
+          {state.statusMessage ? <span className={state.statusIsError ? 'line-clamp-2 text-live' : 'line-clamp-2 text-soft'}>{state.statusMessage}</span>
+            : state.hasUnavailableShortcuts && state.activeTab !== 'shortcuts'
+              ? <Button variant="link" size="bare" className="text-sm" onClick={() => openTab('shortcuts')}>Review unavailable shortcuts</Button>
+            : !state.screenAllowed ? <>
+              <TriangleAlert size={14} strokeWidth={1.75} className="shrink-0 text-warn" aria-hidden />
+              <span className="truncate text-soft">Screen access required for screenshots</span>
+            </> : null}
         </div>
-      </TabsContent>)}
-    </main>
-    <footer className="flex h-[50px] shrink-0 items-center gap-3 border-t border-line pr-4 pl-5">
-      <div className="flex min-w-0 flex-1 items-center gap-1.5 text-sm" role="status" data-testid="settings-status">
-        {state.statusMessage ? <span className={state.statusIsError ? 'line-clamp-2 text-live' : 'line-clamp-2 text-soft'}>{state.statusMessage}</span>
-          : state.hasUnavailableShortcuts && state.activeTab !== 'shortcuts'
-            ? <Button variant="link" size="bare" className="text-sm" onClick={() => openTab('shortcuts')}>Review unavailable shortcuts</Button>
-          : !state.screenAllowed ? <>
-            <TriangleAlert size={14} strokeWidth={1.75} className="shrink-0 text-warn" aria-hidden />
-            <span className="truncate text-soft">Screen access required for screenshots</span>
-          </> : null}
-      </div>
-      <Button variant="primary" size="lg" className="min-w-[72px]" data-testid="save" onClick={save}>Save</Button>
-    </footer>
+        <Button variant="primary" size="lg" className="min-w-[84px]" data-testid="save" onClick={save}>Save</Button>
+      </footer>
+    </div>
     <AlertDialog open={asking} onOpenChange={setAsking}>
       <AlertDialogContent title="Screen access required"
         description="Until you grant access, the capture shortcut will open LumaKey settings.">

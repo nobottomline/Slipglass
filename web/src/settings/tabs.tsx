@@ -1,5 +1,5 @@
 import {
-  AppWindow, AudioLines, CircleCheck, Folder, FolderPlus, Info, MonitorUp, PanelTop, PanelsTopLeft, Scan, Sparkles, X,
+  AppWindow, AudioLines, CircleCheck, Info, MonitorUp, PanelTop, PanelsTopLeft, Scan, Sparkles, X,
 } from 'lucide-react'
 import { useEffect } from 'react'
 import type {
@@ -30,10 +30,10 @@ export function Overview({ state, onAccess }: { state: SettingsState; onAccess: 
   const ask = slot(state, 'askScreen')
   const conflict = !ask?.label || ask.unavailable
   return <div className="space-y-3">
-    <Group className="flex items-center gap-4 py-4 pr-4 pl-4">
+    <Group className="flex items-center gap-4 py-3.5">
       <div className="min-w-0 flex-1">
-        <h2 className="text-xl font-semibold tracking-[-0.015em]">Ask about your screen</h2>
-        <p className={cn('mt-0.5 text-pretty', conflict ? 'text-warn' : 'text-soft')}>
+        <h2 className="text-lg font-[620] tracking-[-0.01em]">Ask about your screen</h2>
+        <p className={cn('mt-0.5 text-sm text-pretty', conflict ? 'text-warn' : 'text-soft')}>
           {conflict ? ask?.label ? 'Another app uses this shortcut. Choose a different one.' : 'Choose a shortcut to capture your screen.'
             : 'Press the shortcut to test it. Close Settings to take a screenshot.'}
         </p>
@@ -41,10 +41,10 @@ export function Overview({ state, onAccess }: { state: SettingsState; onAccess: 
       <Tooltip label="Change shortcut">
         <button type="button" data-testid="hero-shortcut" onClick={() => openTab('shortcuts')}
           aria-label={`Change shortcut${ask?.label ? `, now ${ask.label}` : ''}`}
-          className="press shrink-0 rounded-[9px] pb-0.5">
+          className="press shrink-0 rounded-[13px] p-1.5 hover:bg-hover active:bg-press">
           {ask?.label
-            ? <Kbd keys={ask.label} size="lg" className={conflict ? 'border-warn/60 text-warn' : undefined} />
-            : <span className="keycap h-10 rounded-[8px] px-3 text-warn">Set shortcut</span>}
+            ? <Kbd keys={ask.label} size="lg" className={conflict ? 'text-warn' : undefined} />
+            : <span className="keycap h-9 rounded-[10px] px-3 text-warn">Set shortcut</span>}
         </button>
       </Tooltip>
     </Group>
@@ -60,10 +60,10 @@ export function Overview({ state, onAccess }: { state: SettingsState; onAccess: 
           : codexInstalled ? `Codex · ${draft.codexModel}` : 'Codex CLI not found'}</span>}>
         <Button onClick={() => openTab('answers')} aria-label="Edit model">Edit</Button>
       </Row>
-      <Row icon={Scan} title="Capture" detail="Sent directly to the model">
+      <Row icon={Scan} title="Capture" detail={draft.display ? 'Everything on the display under the pointer' : 'Only the window in front'}>
         <Select label="Capture" testId="capture" value={draft.display ? 'display' : 'window'}
           onChange={value => choose({ display: value === 'display' })}
-          options={[{ value: 'window', label: 'Active window' }, { value: 'display', label: 'Display under pointer' }]} />
+          options={[{ value: 'window', label: 'Active window' }, { value: 'display', label: 'Full display' }]} />
       </Row>
     </Group>
   </div>
@@ -80,15 +80,15 @@ function CodexFields({ state }: { state: SettingsState }) {
   const known = availableEfforts.includes(draft.codexEffort)
   const efforts = [...(known ? [] : [draft.codexEffort]), ...availableEfforts]
   return <Group>
-    <Row title="Model" htmlFor="codex-model" detail={codexInstalled ? undefined : 'Codex CLI not found'} tone="warn">
-      <Input id="codex-model" className="w-[232px]" value={model} onChange={event => setModel(event.target.value)} />
-    </Row>
-    <Row title="Reasoning" tone={catalogError ? 'warn' : undefined} detail={catalogError ?? undefined}>
-      {effortsLoading && <Spinner className="text-faint" />}
-      <Select label="Reasoning" testId="effort" className="min-w-[112px]" value={draft.codexEffort}
+    <Field label="Model" htmlFor="codex-model" detail={codexInstalled ? undefined : 'Codex CLI not found'}>
+      <Input id="codex-model" value={model} onChange={event => setModel(event.target.value)} />
+    </Field>
+    <Field label="Reasoning" detail={catalogError ?? undefined}>
+      <Select label="Reasoning" testId="effort" className="min-w-[132px]" value={draft.codexEffort}
         disabled={effortsLoading || !availableEfforts.length} onChange={codexEffort => choose({ codexEffort })}
         options={efforts.map(value => ({ value, label: EFFORTS[value], disabled: !availableEfforts.includes(value) }))} />
-    </Row>
+      {effortsLoading && <Spinner className="text-faint" />}
+    </Field>
     <Row title="Web search" htmlFor="web-search" detail={draft.webSearch
       ? 'Quick and Research can search the web, even with a folder open.' : 'Off in Quick and Research'}>
       <Switch id="web-search" checked={draft.webSearch} onCheckedChange={webSearch => choose({ webSearch })} />
@@ -107,18 +107,12 @@ function ApiFields({ state, apiKey, onApiKey }: { state: SettingsState; apiKey: 
     <Group>
       <Field label="Base URL" htmlFor="api-base">
         <Input id="api-base" value={base} placeholder="https://api.openai.com/v1" onChange={event => setBase(event.target.value)} />
-        <Button onClick={() => sendSettings({ type: 'setPresetOpenRouter' })}>OpenRouter</Button>
       </Field>
       <Field label="API key" htmlFor="api-key">
-        <div className="relative min-w-0 flex-1">
-          <Input id="api-key" type="password" value={apiKey} onChange={event => onApiKey(event.target.value)}
-            placeholder={hasStoredApiKey ? 'Enter key or keep saved' : 'Enter key'} className={cn(hasStoredApiKey && !apiKey && 'pr-[108px]')} />
-          {hasStoredApiKey && !apiKey && <Badge tone="accent" className="pointer-events-none absolute top-[5px] right-[5px]">
-            Saved in Keychain
-          </Badge>}
-        </div>
+        <Input id="api-key" type="password" className="text-ellipsis" value={apiKey} onChange={event => onApiKey(event.target.value)}
+          placeholder={hasStoredApiKey ? 'Saved in Keychain' : 'Enter key'} />
         <AlertDialog>
-          <AlertDialogTrigger asChild><Button variant="danger" disabled={!hasStoredApiKey}>Delete Key</Button></AlertDialogTrigger>
+          <AlertDialogTrigger asChild><Button variant="danger" aria-label="Delete key" disabled={!hasStoredApiKey}>Delete</Button></AlertDialogTrigger>
           <AlertDialogContent title="Delete the saved key?" description="LumaKey removes it from Keychain. This endpoint stops working until you enter a new key.">
             <AlertDialogAction variant="dangerSolid" onClick={() => {
               onApiKey('')
@@ -129,12 +123,10 @@ function ApiFields({ state, apiKey, onApiKey }: { state: SettingsState; apiKey: 
         </AlertDialog>
       </Field>
       <Field label="Model" htmlFor="api-model">
-        <Input id="api-model" value={model} placeholder="provider/model" onChange={event => setModel(event.target.value)} />
+        <Input id="api-model" value={model} placeholder="Model ID" onChange={event => setModel(event.target.value)} />
       </Field>
     </Group>
-    <Note>{state.providerDisplay.toLowerCase() === 'openrouter.ai'
-      ? 'Research needs a model with tool calling. Voice uses Whisper Large v3 on OpenRouter.'
-      : 'Quick and Research share this model. Research needs tool calling.'}</Note>
+    <Note>Quick and Research share this model. Research needs tool calling.</Note>
   </>
 }
 
@@ -143,30 +135,43 @@ export function Answers({ state, apiKey, onApiKey }: { state: SettingsState; api
   const [instructions, setInstructions] = useSyncedText(draft.instructions, text => write({ instructions: text }))
   return <Tabs value={draft.api ? 'api' : 'codex'} onValueChange={value => choose({ api: value === 'api' })}
     className="flex min-h-full flex-col gap-3">
-    <TabsList aria-label="Provider" className="w-full shrink-0">
-      <TabsTrigger value="codex" className="basis-0">Codex subscription</TabsTrigger>
-      <TabsTrigger value="api" className="basis-0">OpenAI-compatible API</TabsTrigger>
+    <TabsList aria-label="Provider" className="grid h-[30px] w-full shrink-0" count={2} index={draft.api ? 1 : 0}>
+      <TabsTrigger value="codex" className="px-1">Codex subscription</TabsTrigger>
+      <TabsTrigger value="api" className="px-1">Your own API</TabsTrigger>
     </TabsList>
     <TabsContent value="codex"><CodexFields state={state} /></TabsContent>
     <TabsContent value="api" className="space-y-2"><ApiFields state={state} apiKey={apiKey} onApiKey={onApiKey} /></TabsContent>
-    <div className="flex min-h-[104px] flex-1 flex-col">
-      <label htmlFor="instructions" className="mb-1.5 px-1 font-medium">Instructions</label>
+    <Group className="flex min-h-[132px] flex-1 flex-col py-3">
+      <label htmlFor="instructions" className="mb-1.5 font-[540]">Instructions</label>
       <Textarea id="instructions" className="flex-1" value={instructions} onChange={event => setInstructions(event.target.value)} />
-    </div>
+    </Group>
   </Tabs>
+}
+
+function FolderArt({ empty }: { empty: boolean }) {
+  return <svg viewBox="0 0 64 52" width="52" height="42" className={cn('shrink-0', empty && 'opacity-40 grayscale')} aria-hidden>
+    {!empty && <>
+      <rect x="18" y="4" width="28" height="34" rx="3" fill="var(--color-float)" stroke="var(--color-edge)" />
+      <path d="M24 12h16M24 18h12" stroke="var(--color-faint)" strokeWidth="2" strokeLinecap="round" opacity="0.6" />
+    </>}
+    <path d="M5 17a4 4 0 0 1 4-4h12l5 5h29a4 4 0 0 1 4 4v3H5Z" fill="color-mix(in srgb, var(--color-solid) 62%, var(--color-sheet))" />
+    <path d="M5 24h54v20a5 5 0 0 1-5 5H10a5 5 0 0 1-5-5Z" fill="var(--color-solid)" />
+  </svg>
 }
 
 export function ResearchTab({ state }: { state: SettingsState }) {
   const name = state.draft.researchFolderName
   return <div className="space-y-3">
-    <h2 className="px-1 font-medium">Default course folder</h2>
-    <Group className="flex min-h-[60px] items-center gap-3 px-3">
-      {name ? <Folder size={20} strokeWidth={1.75} className="shrink-0 text-accent" aria-hidden />
-        : <FolderPlus size={20} strokeWidth={1.75} className="shrink-0 text-faint" aria-hidden />}
-      <span className={cn('min-w-0 flex-1 truncate', name ? 'font-medium' : 'text-soft')} data-testid="course-folder">
-        {name ?? 'No folder selected'}</span>
-      {name && <Button onClick={() => sendSettings({ type: 'removeCourseFolder' })}>Remove</Button>}
-      <Button onClick={() => sendSettings({ type: 'chooseCourseFolder' })}>{name ? 'Change…' : 'Choose Folder…'}</Button>
+    <Group className="flex min-h-[72px] flex-wrap items-center gap-x-3 gap-y-2 py-3">
+      <FolderArt empty={!name} />
+      <div className="min-w-[110px] flex-1">
+        <h2 className="text-sm text-soft">Default course folder</h2>
+        <span className="block truncate text-lg font-semibold" data-testid="course-folder">{name ?? 'No folder selected'}</span>
+      </div>
+      <div className="flex gap-1.5">
+        {name && <Button onClick={() => sendSettings({ type: 'removeCourseFolder' })}>Remove</Button>}
+        <Button variant={name ? 'soft' : 'primary'} onClick={() => sendSettings({ type: 'chooseCourseFolder' })}>{name ? 'Change…' : 'Choose Folder…'}</Button>
+      </div>
     </Group>
     <Note>Research indexes PDFs, Markdown and text files on this Mac for each new chat. Quick doesn’t use this folder.</Note>
     <Note className="flex gap-2">
@@ -192,20 +197,21 @@ function Recorder({ item, name }: { item: ShortcutSlot; name: string }) {
       window.removeEventListener('pointerdown', cancel)
     }
   }, [item.recording, item.name])
-  return <div data-recorder={item.name} className={cn('relative flex h-8 w-[126px] items-center rounded-[8px] border bg-raised shadow-control ' +
-    'transition-[border-color,box-shadow] duration-150',
-    item.recording ? 'border-accent shadow-[0_0_0_3px_var(--color-accent-fill)]' : item.unavailable ? 'border-warn/60' : 'border-edge')}>
+  return <div data-recorder={item.name} className={cn('press relative flex h-[38px] w-[122px] items-center rounded-[11px]',
+    item.recording ? 'bg-accent-fill shadow-[inset_0_0_0_1.5px_var(--color-accent)]'
+      : item.unavailable ? 'bg-well shadow-[inset_0_0_0_1px_var(--color-warn)]' : 'bg-well shadow-rim')}>
     <button type="button" aria-label={item.recording ? `Recording a shortcut for ${name}. Press Escape to cancel`
         : `${name}: ${item.label || 'no shortcut'}. Change`} aria-pressed={item.recording}
-      className="flex h-full min-w-0 flex-1 items-center justify-center rounded-[7px] px-1 hover:bg-hover"
+      className="press flex h-full min-w-0 flex-1 items-center justify-center rounded-[11px] px-1 hover:bg-hover active:bg-press"
       onClick={() => sendSettings(item.recording ? { type: 'cancelShortcutRecord' } : { type: 'beginShortcutRecord', name: item.name })}>
-      {item.recording ? <span className="whitespace-nowrap text-accent">Type shortcut</span>
-        : item.label ? <Kbd keys={item.label} className={item.unavailable ? 'text-warn' : undefined} />
+      {item.recording ? <span className="whitespace-nowrap text-accent-ink">Press keys</span>
+        : item.label ? <Kbd keys={item.label} size="md" className={cn('h-6 min-w-6 rounded-[7px] text-[13px]',
+          item.unavailable ? 'text-warn' : item.tested && 'bg-solid text-on-solid')} />
         : <span className="text-soft">Record</span>}
     </button>
     {(item.recording || item.label) && <button type="button"
       aria-label={item.recording ? 'Cancel recording' : `Clear shortcut for ${name}`}
-      className="press mr-1 grid size-6 shrink-0 place-items-center rounded-[6px] text-faint hover:bg-hover hover:text-ink"
+      className="press mr-1.5 grid size-6 shrink-0 place-items-center rounded-[8px] text-faint hover:bg-hover hover:text-ink active:bg-press"
       onClick={() => sendSettings(item.recording ? { type: 'cancelShortcutRecord' } : { type: 'clearShortcut', name: item.name })}>
       <X size={13} strokeWidth={1.75} aria-hidden />
     </button>}
@@ -228,60 +234,63 @@ function shortcutStatus(item: ShortcutSlot): { detail: string; tone?: 'warn' | '
 }
 
 export function Shortcuts({ state }: { state: SettingsState }) {
-  const { draft } = state
   return <div className="space-y-3">
     <Group>
       {SHORTCUTS.map(({ name, title, icon }) => {
         const item = slot(state, name)
         if (!item) return null
-        return <Row key={name} icon={icon} title={title} {...shortcutStatus(item)}>
-          {item.unavailable && item.alternateLabel && !item.recording && <Button className="h-8"
+        const { detail, tone } = shortcutStatus(item)
+        return <Row key={name} icon={icon} title={title} tone={tone} detail={<>
+          <span role="status">{detail}</span>
+          {item.unavailable && item.alternateLabel && !item.recording && <Button size="sm" className="mt-1.5 flex"
             aria-label={`Use ${item.alternateLabel} for ${title}`} onClick={() => sendSettings({ type: 'replaceShortcut', name })}>
             Use {item.alternateLabel}
           </Button>}
+        </>}>
           <Recorder item={item} name={title} />
         </Row>
       })}
     </Group>
-    {state.hasUnavailableShortcuts && <div className="flex items-center gap-2 px-1 text-sm text-warn">
+    {state.hasUnavailableShortcuts && <div className="flex items-center gap-2 px-3.5 text-sm text-warn">
       <span className="min-w-0 flex-1">Another app may be holding a shortcut. Quit it and try again.</span>
       <Button size="sm" onClick={() => sendSettings({ type: 'retryShortcuts' })}>Retry</Button>
     </div>}
-    <Group>
-      <Row title="Call audio">
-        <Select<CallSourceId> label="Call audio" testId="call-source" value={draft.source} onChange={source => choose({ source })}
-          options={[{ value: 'com.hnc.Discord', label: 'Discord' }, { value: 'us.zoom.xos', label: 'Zoom' }]} />
-      </Row>
-      <Row title="Start recording immediately" htmlFor="instant-voice" detail="Skips the confirmation. Get consent first.">
-        <Switch id="instant-voice" checked={draft.instantVoice} onCheckedChange={instantVoice => choose({ instantVoice })} />
-      </Row>
-    </Group>
-    <Note>Tap to start and stop, or hold to record. {state.providerDisplay} transcribes the audio.</Note>
+    <Note>For call audio, tap to start and stop, or hold to record. {state.providerDisplay} transcribes it.</Note>
   </div>
+}
+
+// What each mode does to the extra window mask, in the words the app's own prompt uses.
+const MODES: Record<SharingMode, string> = {
+  manual: 'The extra window mask stays on. Turn on Zoom Mode from the menu bar icon when you need it.',
+  zoom: 'The extra mask is off while Zoom is open. Other apps may then capture LumaKey.',
+  always: 'The extra mask stays off, also for sharing from a browser. Other apps may capture LumaKey.',
 }
 
 export function Sharing({ state }: { state: SettingsState }) {
   const { draft } = state
   return <div className="space-y-3">
     <Group>
-      <Row icon={MonitorUp} title="Sharing compatibility">
-        <Select<SharingMode> label="Sharing compatibility" testId="sharing" value={draft.sharingMode}
+      <Row icon={MonitorUp} title="Screen sharing">
+        <Select<SharingMode> label="Screen sharing" testId="sharing" value={draft.sharingMode}
           onChange={sharingMode => choose({ sharingMode })} options={[
             { value: 'manual', label: 'Manual' }, { value: 'zoom', label: 'While Zoom is open' }, { value: 'always', label: 'Always' },
           ]} />
       </Row>
+      <p className="-mt-1 pb-2.5 pl-[29px] text-sm text-pretty text-soft">{MODES[draft.sharingMode]}</p>
     </Group>
-    <Note>In Zoom, turn on “Use Mac System Picker for screen sharing”. For Discord in a browser, choose Always.
-      Some screen recorders can still capture the panel.</Note>
-    <Group className="!mt-4">
-      <Row icon={PanelTop} title="Menu bar icon">
+    <Note>In Zoom, turn on “Use Mac System Picker for screen sharing”. Some screen recorders can still capture the panel.</Note>
+    <Group>
+      <Row icon={PanelTop} title="Menu bar icon" detail={draft.menuIcon === 'always' ? undefined : 'Open Settings from the panel or Applications'}>
         <Select<MenuIconVisibility> label="Menu bar icon" testId="menu-icon" value={draft.menuIcon}
           onChange={menuIcon => choose({ menuIcon })} options={[
-            { value: 'always', label: 'Always' }, { value: 'outsideZoom', label: 'When Zoom is closed' }, { value: 'never', label: 'Never' },
+            { value: 'always', label: 'Always' }, { value: 'outsideZoom', label: 'Hide during Zoom' }, { value: 'never', label: 'Never' },
           ]} />
       </Row>
+      <Row icon={AudioLines} title="Call audio from">
+        <Select<CallSourceId> label="Call audio" testId="call-source" value={draft.source} onChange={source => choose({ source })}
+          options={[{ value: 'com.hnc.Discord', label: 'Discord' }, { value: 'us.zoom.xos', label: 'Zoom' }]} />
+      </Row>
     </Group>
-    <Note>With the icon hidden, open Settings from the panel or reopen LumaKey from Applications.</Note>
-    <Button variant="danger" className="!mt-4" onClick={() => sendSettings({ type: 'quitApp' })}>Quit LumaKey</Button>
+    <Button variant="danger" onClick={() => sendSettings({ type: 'quitApp' })}>Quit LumaKey</Button>
   </div>
 }

@@ -438,18 +438,6 @@ extension Assistant {
         capture = { _ in throw CocoaError(.userCancelled) }
         apply(Settings(api: true))
         draft = "Unsent"
-        try press(.askCall)
-        try check(
-          confirmingVoice && panel.isVisible && !recording && !busy && NSApp.modalWindow == nil,
-          "Option S asks inside the panel without recording or opening a modal")
-        await Task.yield()
-        try await export(panel, "voice")
-        try press(.askCall)
-        try check(confirmingVoice && !recording, "repeat shortcut cannot approve recording")
-        cancel()
-        try check(
-          !confirmingVoice && draft == "Unsent" && !panel.isVisible,
-          "cancel voice preserves draft without exposing a hidden chat")
         try press(.askScreen)
         try check(
           panel.isVisible && busy && prefs == nil, "screen shortcut immediately shows the panel")
@@ -516,15 +504,13 @@ extension Assistant {
         let recorder = RecorderFixture()
         makeRecorder = { _ in recorder }
         var quick = settings
-        quick.instantVoice = true
         quick.source = "us.zoom.xos"
         UserDefaults.standard.set(try JSONEncoder().encode(quick), forKey: "settings")
         apply(quick)
-        try check(Settings.load()?.instantVoice == true, "persist instant recording preference")
         try press(.askCall)
         await job?.value
         try check(
-          !confirmingVoice && recording && panel.isVisible && NSApp.modalWindow == nil
+          recording && panel.isVisible && NSApp.modalWindow == nil
             && recorder.starts == ["us.zoom.xos"] && self.status.hasPrefix("Recording"),
           "first Option S immediately starts Zoom audio with a timer")
         await Task.yield()
@@ -593,7 +579,6 @@ extension Assistant {
           "removing the last recording indicator cancels even with manual Zoom mode")
         testZoom = nil
         quick.menuIcon = .always
-        quick.instantVoice = false
         apply(quick)
         reply = 42
         capture = { _ in Data([1, 2]) }
@@ -792,20 +777,22 @@ extension Assistant {
         try press(.toggleAnswer)
         try check(panel.isVisible && !panel.ignoresMouseEvents, "hotkeys work without status item")
         try press(.askCall)
+        await job?.value
         try check(
-          confirmingVoice && NSApp.modalWindow == nil && panel.isVisible && item == nil,
-          "Zoom mode keeps voice permission in the original panel")
+          recording && NSApp.modalWindow == nil && panel.isVisible && item == nil,
+          "Zoom mode starts recording inside the original panel without a status item")
         cancel()
         try check(
-          panel.isVisible && draft == "Synthetic draft" && history.count == 1,
+          !recording && panel.isVisible && draft == "Synthetic draft" && history.count == 1,
           "cancel voice restores a previously visible chat")
         try press(.toggleAnswer)
         try press(.askCall)
-        try press(.askCall)
+        await job?.value
         cancel()
         try check(
-          !panel.isVisible && draft == "Synthetic draft" && history.count == 1,
-          "cancel after two voice presses keeps the conversation hidden")
+          !recording && draft == "Synthetic draft" && history.count == 1,
+          "cancel voice keeps the conversation intact")
+        panel.orderOut(nil)
         try press(.toggleAnswer)
         recording = true
         try press(.toggleAnswer)
@@ -988,20 +975,6 @@ extension Assistant {
     setStudyFixture("Which variant?", "Variant 2")
     draft = "Continue"
     voice()
-    try check(confirmingVoice, "call confirmation offered")
-    screen()
-    try check(!confirmingVoice && busy, "screenshot dismisses the call confirmation")
-    cancel()
-    setStudyFixture("Which variant?", "Variant 2")
-    draft = "Continue"
-    voice()
-    // Keep the session's one-time approval untouched for later consent checks.
-    cancel()
-    let originalVoiceSettings = settings
-    var immediate = settings
-    immediate.instantVoice = true
-    apply(immediate)
-    voice()
     await job?.value
     try check(
       problem == "Call unavailable" && history.count == 1 && draft == "Continue"
@@ -1031,7 +1004,6 @@ extension Assistant {
         && history.first?.userText == "spoken", "a successful call starts a fresh conversation")
     path = "hold"
     makeRecorder = makeCall
-    apply(originalVoiceSettings)
     clearChat()
     clipboard.clearContents()
     clipboard.setString("Text only", forType: .string)
@@ -1067,6 +1039,38 @@ extension Assistant {
     try check(
       draftImages.count == 3 && draftImages.last == draftImages.first,
       "Finder paste loads the selected image instead of its icon")
+    path = "quick"
+    try check(
+      await quickJS("document.querySelector('[data-testid=\"tile-window\"] button').click(); return true"),
+      "click capture tile with draft text and attached pages")
+    await job?.value
+    try check(
+      history.count == 1 && history.first?.userText == "Compare"
+        && history.first?.question.images.count == 4 && draft.isEmpty,
+      "capture tile combines typed draft and existing draft pages")
+    clearChat()
+    var fullDisplay = settings
+    fullDisplay.display = true
+    apply(fullDisplay)
+    panel.present()
+    try await wait("capture tile reflects full display setting") {
+      await quickJS("return document.querySelector('[data-testid=\"tile-window\"] button')?.getAttribute('aria-label') === 'Capture display'")
+    }
+    draft = "Solve this"
+    try check(
+      await quickJS("document.querySelector('[data-testid=\"tile-window\"] button').click(); return true"),
+      "click capture display tile with typed draft only")
+    await job?.value
+    try check(
+      history.count == 1 && history.first?.userText == "Solve this"
+        && history.first?.question.images == [sample] && draft.isEmpty,
+      "capture tile preserves typed draft when no pages were attached")
+    fullDisplay.display = false
+    apply(fullDisplay)
+    panel.present()
+    try await wait("capture tile reflects active window setting") {
+      await quickJS("return document.querySelector('[data-testid=\"tile-window\"] button')?.getAttribute('aria-label') === 'Capture window'")
+    }
     clearChat()
     screen()
     draft = "3"

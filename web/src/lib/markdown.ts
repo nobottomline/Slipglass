@@ -170,6 +170,57 @@ export function renderAnswer(source: string, final: boolean, root: Element, opti
   rendered.set(root, { prefix, blocks: [...blocks, ...fresh] })
 }
 
+// One line that stands in for a whole answer: text and formulas, no blocks. Formulas
+// come out as MathML, which sits in running text without the KaTeX layout around it.
+export function summarize(source: string): ({ text: string } | { math: string })[] {
+  const prefix = 'LumaSummary' + crypto.getRandomValues(new Uint32Array(1))[0] + 'N'
+  const { text, formulas } = tokenize(source, true, prefix)
+  const plain = text
+    .replace(/```[\s\S]*?(```|$)/g, ' ')
+    .replace(/^\s*\|?[\s:|-]*---[\s:|-]*$/gm, ' ')
+    .replace(/^\s*(#{1,6}|>|[-*+]|\d+[.)])\s+/gm, '')
+    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/\s*\[D\d+:\d+\]/g, '')
+    .replace(/(\*\*|__|~~|`)/g, '')
+    .replace(/(?<![\w*])[*_](\S(?:[^*_\n]*\S)?)[*_](?![\w*])/g, '$1')
+    .replace(/\s*\|\s*/g, ' ')
+    .replace(/\s+/g, ' ').trim()
+  const line: ReturnType<typeof summarize> = []
+  let room = 200
+  for (const [i, part] of plain.split(new RegExp(prefix + '(\\d+)Z')).entries()) {
+    if (room <= 0) break
+    if (i % 2 === 0) {
+      if (part) line.push({ text: part.slice(0, room) })
+      room -= part.length
+      continue
+    }
+    const formula = formulas[Number(part)]
+    if ('plot' in formula) continue
+    room -= 8
+    // A matrix or an aligned block does not fit on one line.
+    line.push(/\\(begin|\\)/.test(formula.tex) ? { text: '…' } : inlineMath(slashed(formula.tex)))
+  }
+  return line
+}
+
+// A stacked fraction is taller than the line. Write it as a/b, from the inside out.
+function slashed(tex: string): string {
+  const part = (value: string) => /^(\\?\w+|\\\w+\s?\w)$/.test(value.trim()) ? value : `(${value})`
+  const next = tex.replace(/\\[dtc]?frac\s*(?:\{([^{}]*)\}|(\d))\s*(?:\{([^{}]*)\}|(\d))/g,
+    (_, a, a1, b, b1) => ` ${part(a ?? a1)}/${part(b ?? b1)} `)
+  return next === tex ? tex : slashed(next)
+}
+
+function inlineMath(tex: string): { text: string } | { math: string } {
+  try {
+    const holder = document.createElement('template')
+    holder.innerHTML = katex.renderToString(tex, { output: 'mathml', trust: false, throwOnError: true, maxExpand: 500, maxSize: 10 })
+    const math = holder.content.querySelector('math')!
+    for (const note of math.querySelectorAll('annotation')) note.remove()
+    return { math: math.outerHTML }
+  } catch { return { text: tex } }
+}
+
 // Load all bundled math fonts before the first answer. Tall matrix delimiters
 // use a separate family that WebKit otherwise fetches on the first layout.
 export function loadMathFonts() {

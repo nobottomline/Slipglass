@@ -48,8 +48,8 @@ export interface QuickState {
   canResearch: boolean;
   status: string;
   error: string | null;
-  confirmingVoice: boolean;
   callAppName: string;
+  captureDisplay: boolean;
   captureShortcut: string;
   callShortcut: string;
   providerLabel: string;
@@ -151,9 +151,11 @@ export type PanelCommand =
   | { type: 'quick.stop' }
   | { type: 'quick.cancel' }
   | { type: 'quick.attachFiles' }
+  | { type: 'quick.capture' }
+  | { type: 'quick.paste' }
+  | { type: 'quick.recordCall' }
   | { type: 'quick.removeDraftImage'; index: number }
   | { type: 'quick.dictate' }
-  | { type: 'quick.approveVoice' }
   | { type: 'quick.stopRecording' }
   | { type: 'quick.copyStopped' }
   | { type: 'quick.editStopped' }
@@ -212,7 +214,6 @@ export interface SettingsDraft {
   source: CallSourceId;
   display: boolean; // false = active window, true = display under pointer
   instructions: string;
-  instantVoice: boolean;
   sharingMode: SharingMode;
   menuIcon: MenuIconVisibility;
   researchFolderName: string | null;
@@ -244,7 +245,6 @@ export type SettingsCommand =
   | { type: 'close' }
   | { type: 'setTab'; tab: SettingsTab }
   | { type: 'updateDraft'; patch: SettingsDraftPatch }
-  | { type: 'setPresetOpenRouter' }
   | { type: 'deleteApiKey' }
   | { type: 'chooseCourseFolder' }
   | { type: 'removeCourseFolder' }

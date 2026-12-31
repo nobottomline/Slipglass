@@ -116,8 +116,8 @@ export const researchMessage = (id: string, question: string, answer: string, mo
 const quick: QuickState = {
   revision: 1, messages: [], pendingUserText: '', pendingPreviews: [], streamingAnswer: '', isStreaming: false,
   regeneratingIndex: null, anchorIndex: -1, draft: '', draftRevision: 0, draftImages: [], stoppedPrompt: '', busy: false,
-  importing: false, acceptsSteer: false, canSubmit: false, canResearch: true, status: 'Ready', error: null, confirmingVoice: false,
-  callAppName: 'Zoom', captureShortcut: '⌥A', callShortcut: '⌥S', providerLabel: 'Codex', modelLabel: 'gpt-6.3-astra',
+  importing: false, acceptsSteer: false, canSubmit: false, canResearch: true, status: 'Ready', error: null,
+  callAppName: 'Zoom', captureDisplay: false, captureShortcut: '⌥A', callShortcut: '⌥S', providerLabel: 'Codex', modelLabel: 'gpt-6.3-astra',
   effortLabel: 'High', webSearchEnabled: true, audio: null,
 }
 
@@ -197,7 +197,6 @@ export const PANELS: Record<string, () => PanelState> = {
     },
     research: null,
   }),
-  consent: () => ({ layout, quick: { ...quick, confirmingVoice: true }, research: null }),
   recording: () => ({ layout, quick, research: null }),
   dictation: () => ({ layout, quick: { ...quick, messages: [message('q1', 'What current flows here?', CURRENT, { previews: [circuitPage()] })] }, research: null }),
   course: () => ({ layout: beside, quick: kestrelQuick, research: { ...course, phase: 'indexing', folderCount: '', webSearchEnabled: false } }),
@@ -214,7 +213,7 @@ export const settings: SettingsState = {
   version: 1, activeTab: 'overview',
   draft: {
     api: false, base: 'https://api.openai.com/v1', codexModel: 'gpt-6.3-astra', codexEffort: 'high', webSearch: true,
-    apiModel: 'gpt-6.3-astra', source: 'us.zoom.xos', display: false, instantVoice: false, sharingMode: 'zoom', menuIcon: 'always',
+    apiModel: 'gpt-6.3-astra', source: 'us.zoom.xos', display: false, sharingMode: 'zoom', menuIcon: 'always',
     researchFolderName: 'Statistics',
     instructions: 'Reply in the language of the question. Give a short answer first. Solve all tasks in order and show the necessary ' +
       'calculations for math problems.',

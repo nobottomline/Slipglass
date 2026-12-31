@@ -37,7 +37,6 @@ export const SCENARIOS: Scenario[] = [
     { id: 'stopped', label: 'Stopped' },
   ] },
   { id: 'voice', label: 'Quick: call audio', app: 'panel', width: 420, height: 500, steps: [
-    { id: 'consent', label: 'Consent', before: 'voice' },
     { id: 'recording', label: 'Recording', before: 'recording' },
     { id: 'dictation', label: 'Dictation', before: 'recording', beforeNote: 'Closest screen, a call recording' },
   ] },

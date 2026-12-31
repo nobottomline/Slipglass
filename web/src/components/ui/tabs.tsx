@@ -1,5 +1,5 @@
 import * as Primitive from '@radix-ui/react-tabs'
-import type { ComponentProps } from 'react'
+import type { ComponentProps, CSSProperties } from 'react'
 import { cn } from '../../lib/cn'
 
 export const Tabs = Primitive.Root
@@ -7,13 +7,14 @@ export const TabsContent = Primitive.Content
 export const TabsPrimitiveList = Primitive.List
 export const TabsPrimitiveTrigger = Primitive.Trigger
 
-// Segmented control.
-export function TabsList({ className, ...props }: ComponentProps<typeof Primitive.List>) {
-  return <Primitive.List className={cn('inline-flex h-7 items-stretch gap-0.5 rounded-[8px] bg-press p-0.5', className)} {...props} />
+// Segmented control. The thumb needs to know which of the equal columns to sit in.
+export function TabsList({ className, count, index, ...props }: ComponentProps<typeof Primitive.List> & { count: number; index: number }) {
+  return <Primitive.List className={cn('segments', className)}
+    style={{ '--count': count, '--index': Math.max(0, index) } as CSSProperties} {...props} />
 }
 
 export function TabsTrigger({ className, ...props }: ComponentProps<typeof Primitive.Trigger>) {
-  return <Primitive.Trigger className={cn('inline-flex shrink-0 grow items-center justify-center gap-1.5 rounded-[6px] px-2.5 text-sm ' +
-    'font-medium whitespace-nowrap text-soft transition-[background-color,color] duration-120 hover:text-ink ' +
-    'aria-disabled:opacity-45 aria-disabled:hover:text-soft data-[state=active]:bg-raised data-[state=active]:text-ink data-[state=active]:shadow-control', className)} {...props} />
+  return <Primitive.Trigger className={cn('press relative flex min-w-0 items-center justify-center gap-1.5 rounded-[12px] px-3 text-base ' +
+    'font-[540] whitespace-nowrap text-soft hover:text-ink active:bg-press aria-disabled:opacity-45 aria-disabled:hover:text-soft ' +
+    'aria-disabled:active:bg-transparent data-[state=active]:text-ink', className)} {...props} />
 }

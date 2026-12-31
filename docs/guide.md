@@ -9,7 +9,7 @@
 Use macOS 15 or later, the macOS SDK, Swift 6.2 or later, Node.js 22+ and npm.
 The pinned KeyboardShortcuts package requires Swift 6.2.
 Run `./script/build_and_run.sh` from the project root. The first build downloads
-pinned dependencies and launches `dist/LumaKey.app`. This is a debug build
+pinned dependencies and launches `dist/LumaKey.app`. This is a release build
 with an ad hoc signature by default. Set
 `LUMA_SIGN_IDENTITY` to a local signing identity for stable permission grants across rebuilds.
 
@@ -28,11 +28,10 @@ install the CLI and sign in with ChatGPT. LumaKey looks for `codex` in
 modalities before submitting anything. GPT-6.3 Astra accepts audio, text and
 images in the tested Codex CLI 0.179.0 catalog. GPT-6.2 Sol accepts only
 text and images. Select GPT-6.3 Astra in Answers for voice questions.
-For **OpenAI-compatible API**, enter the HTTPS base URL, key and model ID.
-The **OpenRouter** button fills in `https://openrouter.ai/api/v1`. Enter the
-model ID in `provider/model` form. Omit `/chat/completions` from the base URL.
-Choose a vision model for images and scanned pages. Native web search is
-available through Codex only. API requests may be billed separately.
+For **Your own API**, enter the HTTPS base URL, key and model ID. Omit
+`/chat/completions` from the base URL. Choose a vision model for images and
+scanned pages. Native web search is available through Codex only. API requests
+may be billed separately.
 
 ## Quick
 
@@ -184,15 +183,13 @@ next to the recorder. Use Reconnect Shortcuts in the menu to retry registration.
 
 ## Call audio and dictation
 
-In **Settings → Shortcuts → Call audio**, select **Zoom** or **Discord** and
-click **Save**. The first time you press **Option S**, click **Start Recording**
-in the panel. To skip this step, turn on **Start recording immediately**.
+In **Settings → Sharing → Call audio from**, select **Zoom** or **Discord** and
+click **Save**. Pressing **Option S** immediately starts recording call audio.
 
 Once the transcript is ready, Quick replaces the current chat and draft with
 a new conversation. If recording or transcription fails, or you cancel before
-the transcript arrives, Quick keeps both.
-Pressing Option A instead of confirming a recording dismisses the prompt and
-takes a screenshot. Finish or stop an active reply before starting a call question.
+the transcript arrives, Quick keeps both. Finish or stop an active reply before
+starting a call question.
 
 - **Tap Option S** to start. Wait for the red timer, then tap again to stop
   and start a new question. The selected provider transcribes the clip before
@@ -222,7 +219,7 @@ cancels recording.
 2. In **Settings → Sharing**, set **Sharing compatibility** to **While Zoom
    is open** for Zoom alone or **Always** to keep the panel available after
    Zoom quits, including when sharing in a browser.
-3. Set **Menu bar icon** independently. **When Zoom is closed** hides it while
+3. Set **Menu bar icon** independently. **Hide during Zoom** hides it while
    Zoom runs. **Never** removes it entirely. Save. Use Option Z and the
    sliders button or reopen LumaKey from Applications to reach Settings.
 4. To test what others see, share the desktop, open an empty panel with

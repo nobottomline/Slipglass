@@ -107,7 +107,6 @@ extension Assistant {
     // without an on-screen control, including during asynchronous startup.
     if audio != nil || recording { cancelRecording() }
     panel.orderOut(nil)
-    confirmingVoice = false
     zoomSession = app
     (panel.contentView as? CaptureShield)?.setZoomCompatibility(compatible)
     settingsController?.setZoomCompatibility(compatible)

@@ -1,46 +1,58 @@
 import { FileText, Pencil } from 'lucide-react'
-import { memo } from 'react'
+import { memo, useState } from 'react'
 import { cn } from '../lib/cn'
 import { CopyButton } from './copy-button'
 import { IconButton } from './icon-button'
 
+const jpeg = (data: string) => 'data:image/jpeg;base64,' + data
+
 function Gallery({ previews }: { previews: string[] }) {
-  const single = previews.length === 1
-  return <div className="previews flex max-w-[272px] flex-wrap justify-end gap-1.5">
-    {previews.map((data, i) => <img key={i} alt={`Screenshot ${i + 1}`} draggable={false} src={'data:image/jpeg;base64,' + data}
-      className={cn('rounded-[8px] border border-line bg-fill object-cover object-top',
-        single ? 'h-[116px] w-[176px]' : 'h-[58px] w-[86px]')} />)}
-  </div>
+  const [large, setLarge] = useState(false)
+  return <button type="button" aria-expanded={large} onClick={() => setLarge(!large)}
+    aria-label={(large ? 'Shrink ' : 'Enlarge ') + (previews.length > 1 ? 'screenshots' : 'screenshot')}
+    className="previews press flex max-w-full flex-wrap gap-1.5 rounded-[8px] active:opacity-75">
+    {previews.map((data, i) => <img key={i} alt={`Screenshot ${i + 1}`} draggable={false} src={jpeg(data)}
+      className={cn('rounded-[8px] bg-fill shadow-[0_0_0_0.5px_var(--color-edge),0_1px_3px_#0a101a24]',
+        large ? 'h-auto w-[300px] max-w-full' : 'h-9 w-[54px] object-cover object-top')} />)}
+  </button>
 }
 
 interface PromptProps {
   text: string
   previews?: string[]
   files?: string[]
+  // Stands in for the question when it is only an image.
+  label?: string
   // Left out while the turn is still being answered. The space stays reserved.
   onCopy?: () => Promise<boolean>
   onEdit?: () => void
   locked: boolean
+  size?: 'card' | 'report'
 }
 
-export const Prompt = memo(function Prompt({ text, previews = [], files = [], onCopy, onEdit, locked }: PromptProps) {
+export const Prompt = memo(function Prompt({ text, previews = [], files = [], label, onCopy, onEdit, locked, size = 'card' }: PromptProps) {
   if (!text && !previews.length && !files.length) return null
-  return <div className="prompt group flex items-end justify-end gap-1" data-testid="prompt">
-    <div className={cn('prompt-actions flex shrink-0 pb-0.5', !onCopy && 'invisible')}>
-      <CopyButton dense className="copyPrompt" label="Copy message" onCopy={onCopy ?? (async () => false)} />
-      <IconButton dense className="edit" icon={Pencil} label="Edit message" disabled={locked} onClick={onEdit} />
-    </div>
-    <div className="flex min-w-0 flex-col items-end gap-1.5">
-      {!!previews.length && <Gallery previews={previews} />}
-      {!!files.length && <div className="flex max-w-full flex-wrap justify-end gap-1">
+  return <div className="prompt flex items-start gap-1.5" data-testid="prompt">
+    <div className="flex min-w-0 flex-1 flex-col items-start gap-2 pt-1">
+      {!!previews.length && <div className="flex max-w-full items-center gap-2.5">
+        <Gallery previews={previews} />
+        {!text && label && <span className="shrink-0 text-soft">{label}</span>}
+      </div>}
+      {text && <div className={cn('question max-w-full whitespace-pre-wrap cursor-auto select-text',
+        size === 'report' ? 'text-xl font-[620] tracking-[-0.012em]' : 'text-lg font-semibold tracking-[-0.004em]',
+        // A pasted paragraph is easier to read at a normal weight.
+        text.length > 240 && 'text-lg font-normal tracking-normal')}>{text}</div>}
+      {!!files.length && <div className="flex max-w-full flex-wrap gap-1">
         {files.map((name, i) => <span key={i}
-          className="inline-flex h-6 max-w-[200px] items-center gap-1.5 rounded-[6px] border border-line px-2 text-sm text-soft">
+          className="inline-flex h-6 max-w-[220px] items-center gap-1.5 rounded-[8px] bg-hover px-2 text-sm text-soft">
           <FileText size={13} strokeWidth={1.75} className="shrink-0 text-faint" aria-hidden />
           <span className="truncate">{name}</span>
         </span>)}
       </div>}
-      {text && <div className={'question w-fit max-w-full rounded-[12px] rounded-br-[4px] bg-fill px-3 py-1.5 text-lg whitespace-pre-wrap ' +
-        'cursor-auto select-text'}>{text}</div>}
+    </div>
+    <div className={cn('prompt-actions -mr-2 flex shrink-0', !onCopy && 'invisible')}>
+      <CopyButton dense className="copyPrompt" label="Copy message" onCopy={onCopy ?? (async () => false)} />
+      <IconButton dense className="edit" icon={Pencil} label="Edit message" disabled={locked} onClick={onEdit} />
     </div>
   </div>
 })

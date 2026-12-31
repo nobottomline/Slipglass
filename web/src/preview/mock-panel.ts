@@ -177,7 +177,7 @@ export class MockPanel {
       active: true, mode, recording: false, ready: false, timer: mode === 'call' ? 'Connecting to Zoom…' : 'Connecting microphone…',
       sourceLabel: mode === 'call' ? 'Zoom' : 'Microphone', providerLabel: 'Codex', hasMenuIndicator: this.scenario !== 'recording',
     }
-    this.quick({ confirmingVoice: false, busy: true, audio: banner, status: banner.timer })
+    this.quick({ busy: true, audio: banner, status: banner.timer })
     this.push()
     let seconds = 0
     const tick = () => {
@@ -213,8 +213,7 @@ export class MockPanel {
     if (quick.audio) {
       clearTimeout(this.recordTimer)
       this.quick({ audio: null, busy: false, status: 'Ready' })
-    } else if (quick.confirmingVoice) this.quick({ confirmingVoice: false })
-    else if (quick.busy) return this.stopQuick()
+    } else if (quick.busy) return this.stopQuick()
     else if (layout.researchOpen) return this.closeResearch()
     else return this.notify('Panel hidden. Press ⌥Z to bring it back.')
     this.push()
@@ -395,6 +394,7 @@ export class MockPanel {
       case 'quick.stop': this.stopQuick(); return true
       case 'quick.cancel': this.cancelQuick(); return true
       case 'quick.attachFiles':
+      case 'quick.paste':
         this.quick({ importing: true, busy: true, status: 'Adding images…' })
         this.push()
         this.quickTimer = wait(700, () => {
@@ -406,12 +406,20 @@ export class MockPanel {
           this.push()
         })
         return true
+      case 'quick.capture': {
+        const n = quick.draftImages.length + 1
+        this.quick({ draftImages: [...quick.draftImages, { id: uid(), preview: problemPage(n, '2x² − 5x − 3 = 0') }] })
+        this.submitQuick(quick.draft.trim() || 'Solve 2x² − 5x − 3 = 0.')
+        return true
+      }
+      case 'quick.recordCall':
+        this.record('call')
+        return true
       case 'quick.removeDraftImage':
         this.quick({ draftImages: quick.draftImages.filter((_, i) => i !== command.index) })
         this.push()
         return true
       case 'quick.dictate': this.record('dictation'); return true
-      case 'quick.approveVoice': this.record('call'); return true
       case 'quick.stopRecording': this.finishRecording(); return true
       case 'quick.copyStopped': return true
       case 'quick.editStopped':

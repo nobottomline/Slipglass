@@ -8,7 +8,7 @@ export function StoppedPrompt({ text, onCopy, onEdit, locked }: {
   onEdit: () => void
   locked: boolean
 }) {
-  return <div data-testid="stopped" className="mx-3 mb-2 flex items-start gap-1 rounded-[9px] border border-line py-1.5 pr-1.5 pl-3">
+  return <div data-testid="stopped" className="flex items-start gap-1 rounded-[14px] bg-float py-2 pr-2 pl-3.5 shadow-lift">
     <div className="min-w-0 flex-1 py-0.5">
       <div className="text-sm text-faint">Stopped before an answer</div>
       <p className="line-clamp-2 whitespace-pre-wrap select-text">{text}</p>

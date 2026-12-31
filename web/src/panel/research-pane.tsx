@@ -6,9 +6,10 @@ import type { ResearchMessage, ResearchMessageAction, ResearchState } from '../b
 import { Answer } from '../components/answer'
 import { Composer, RemoveButton } from '../components/composer'
 import { CopyButton } from '../components/copy-button'
+import { Capsule, Dock } from '../components/dock'
 import { IconButton } from '../components/icon-button'
 import { ErrorNotice } from '../components/notice'
-import { PaneHeader } from '../components/pane-header'
+import { PaneBar } from '../components/pane-bar'
 import { Prompt } from '../components/prompt'
 import { RecordingBar } from '../components/recording-bar'
 import { Spinner } from '../components/spinner'
@@ -21,7 +22,7 @@ import { sourceKey } from '../lib/citations'
 import { cn } from '../lib/cn'
 import { useDraft } from '../lib/hooks'
 import { useThreadScroll } from '../lib/scroll'
-import { PageViewer, type Selection } from './page-viewer'
+import { PageViewer, selectPage, type Selection } from './page-viewer'
 import { streams } from './store'
 
 const act = (index: number, action: ResearchMessageAction) => sendPanelBool({ type: 'research.messageAction', index, action })
@@ -34,28 +35,29 @@ function Work({ steps, running }: { steps: string[]; running: boolean }) {
   const [open, setOpen] = useState(false)
   if (!steps.length && !running) return null
   const label = running ? steps.at(-1) || 'Thinking…' : `${steps.length} ${steps.length === 1 ? 'step' : 'steps'}`
-  return <Collapsible open={open} onOpenChange={setOpen} className="mb-2">
+  return <Collapsible open={open} onOpenChange={setOpen}>
     <CollapsibleTrigger asChild>
-      <Button variant="ghost" size="sm" disabled={!steps.length}
-        className="work -ml-1.5 max-w-full gap-1.5 px-1.5 font-normal disabled:opacity-100">
-        {running ? <Spinner className="text-accent" /> : <Check size={14} strokeWidth={1.75} className="text-accent" aria-hidden />}
+      <Button variant="ghost" disabled={!steps.length}
+        className="work -ml-2 h-[30px] max-w-[calc(100%+8px)] rounded-full px-2 disabled:opacity-100">
+        {running ? <Spinner size={16} className="mx-px text-accent" />
+          : <span className="grid size-[18px] shrink-0 place-items-center rounded-full bg-solid text-on-solid" aria-hidden>
+            <Check size={12} strokeWidth={3} /></span>}
         <span className="truncate" role={running ? 'status' : undefined}>{label}</span>
-        <ChevronRight size={13} strokeWidth={1.75} aria-hidden
-          className={cn('text-faint transition-[rotate] duration-150 ease-snap', open && 'rotate-90', !steps.length && 'invisible')} />
+        <ChevronRight size={14} strokeWidth={2} aria-hidden
+          className={cn('text-faint transition-[rotate] duration-200 ease-sheet', open && 'rotate-90', !steps.length && 'invisible')} />
       </Button>
     </CollapsibleTrigger>
-    <CollapsibleContent className="motion-safe:animate-fade-in">
-      <ol className="mt-1 mb-3 ml-[6px] border-l border-edge text-sm text-soft" data-testid="steps">
+    <CollapsibleContent forceMount inert={!open} className="fold"><div>
+      <ol className="grid gap-1.5 pt-1.5 pb-3 pl-[9px] text-sm text-soft" data-testid="steps">
         {steps.map((step, i) => {
           const current = running && i === steps.length - 1
-          return <li key={i} className={cn('relative py-[3px] pl-4', current && 'text-ink')}>
-            <span aria-hidden className={cn('absolute top-[8px] -left-[3.5px] size-1.5 rounded-full ring-2 ring-surface',
-              current ? 'bg-accent' : 'bg-faint')} />
+          return <li key={i} className={cn('relative pl-[17px]', current && 'text-ink')}>
+            <span aria-hidden className={cn('absolute top-[5.5px] -left-[2.5px] size-[5px] rounded-full', current ? 'bg-accent' : 'bg-faint')} />
             {step}
           </li>
         })}
       </ol>
-    </CollapsibleContent>
+    </div></CollapsibleContent>
   </Collapsible>
 }
 
@@ -71,13 +73,14 @@ interface TurnProps {
 const Turn = memo(function Turn({ message, index, running, locked, courseOnly, onOpen }: TurnProps) {
   const { question, attachmentNames, answer, steps, sources } = message
   const citations = useMemo(() => ({ sources, courseOnly }), [sources, courseOnly])
-  const open = (at: number) => { if (sources[at]) onOpen({ source: sources[at], index }) }
+  const open = (at: number, from: HTMLElement) => { if (sources[at]) onOpen(selectPage(sources[at], index, from)) }
   const asked = !!question || attachmentNames.length > 0
-  return <section data-turn={index} data-testid="turn" className="mt-4">
-    <Prompt text={question} files={attachmentNames} locked={locked}
+  return <section data-turn={index} data-testid="turn" className="mt-7 flex-none first:mt-0">
+    <Prompt size="report" text={question} files={attachmentNames} locked={locked}
       onCopy={running ? undefined : () => act(index, 'copyPrompt')} onEdit={() => act(index, 'edit')} />
-    <div className={cn(asked && 'mt-3')}>
+    <div className={cn(asked && 'mt-1')}>
       <Work steps={steps} running={running} />
+      <div className="h-1.5" />
       <Answer text={answer} live={running ? streams.research : undefined} citations={citations} onSource={open} />
     </div>
     {message.incomplete && <p className="notice mt-2.5 flex items-start gap-1.5 text-sm text-warn">
@@ -85,17 +88,17 @@ const Turn = memo(function Turn({ message, index, running, locked, courseOnly, o
       No course page was opened for this reply.
     </p>}
     {sources.length > 0 && <div className="sources mt-3 flex flex-wrap gap-1.5" data-testid="sources">
-      {sources.map((source, i) => <button key={sourceKey(source)} type="button" onClick={() => open(i)}
+      {sources.map((source, i) => <button key={sourceKey(source)} type="button" onClick={event => open(i, event.currentTarget)}
         aria-label={`Open source ${i + 1}: ${source.title}, page ${source.page}`}
-        className={'press flex h-7 max-w-full items-center gap-1.5 rounded-[7px] border border-line pr-2.5 pl-1.5 text-sm ' +
-          'text-ink hover:border-edge hover:bg-hover active:bg-press'}>
-        <span className={'grid h-4 min-w-4 place-items-center rounded-[5px] bg-accent-fill px-1 text-[10.5px] leading-none font-semibold ' +
-          'text-accent tabular-nums'}>{i + 1}</span>
+        className={'press flex h-7 max-w-full items-center gap-[7px] rounded-[9px] bg-hover pr-2.5 pl-1.5 text-sm ' +
+          'text-soft hover:bg-press hover:text-ink active:bg-edge'}>
+        <span className={'grid h-[17px] min-w-[17px] place-items-center rounded-[6px] bg-accent-fill px-1 text-[11px] leading-none ' +
+          'font-[620] text-accent-ink tabular-nums'}>{i + 1}</span>
         <span className="truncate">{source.title}</span>
-        <span className="shrink-0 text-faint tabular-nums">p. {source.page}</span>
+        <span className="shrink-0 tabular-nums">p. {source.page}</span>
       </button>)}
     </div>}
-    <div className={cn('actions mt-1 -ml-1.5 flex h-7 items-center', running && 'invisible')}>
+    <div className={cn('actions mt-1.5 -ml-2 flex h-[34px] items-center', running && 'invisible')}>
       <CopyButton className="copy" label="Copy answer" onCopy={() => act(index, 'copy')} />
       <IconButton className="retry" icon={RotateCw} iconClass="size-[15px]" label="Regenerate answer" disabled={locked}
         onClick={() => act(index, 'retry')} />
@@ -108,7 +111,7 @@ function FolderRow({ research, removable }: { research: ResearchState; removable
   const { phase, folderName, folderCount } = research
   const indexing = phase === 'indexing'
   const blocked = phase === 'blocked'
-  return <div className="folder flex h-9 items-center gap-2" data-testid="folder">
+  return <div className="folder flex h-[34px] items-center gap-2" data-testid="folder">
     {indexing ? <Spinner size={15} className="text-accent" />
       : <Folder size={15} strokeWidth={1.75} className={cn('shrink-0', blocked ? 'text-warn' : 'text-accent')} aria-hidden />}
     <span className="min-w-0 truncate font-medium">{folderName}</span>
@@ -127,12 +130,12 @@ function Setup({ research }: { research: ResearchState }) {
     : folderName ? `${providerLabel} can request file names, excerpts and pages, and run scripts on the text.`
     : 'Add a folder of PDFs, Markdown or text files.'
   const Web = web ? Globe : GlobeOff
-  return <div className="setup m-auto flex w-full max-w-[264px] flex-col items-center py-4 text-center">
-    <BookOpen size={26} strokeWidth={1.5} className={blocked ? 'text-warn' : 'text-accent'} aria-hidden />
-    <h1 className="mt-2.5 text-xl font-semibold tracking-[-0.015em]">{title}</h1>
-    <p className="mt-1 text-pretty text-soft">{text}</p>
-    {(!folderName || blocked) && <Button size="lg" className="choose mt-4" onClick={() => sendPanel({ type: 'research.chooseFolder' })}>
-      <FolderPlus size={15} strokeWidth={1.75} aria-hidden />Choose Folder…
+  return <div className="setup m-auto flex w-full max-w-[280px] flex-col items-center py-4 text-center">
+    <BookOpen size={28} strokeWidth={1.5} className={blocked ? 'text-warn' : 'text-accent'} aria-hidden />
+    <h1 className="mt-2.5 text-[20px] leading-[25px] font-[620] tracking-[-0.017em]">{title}</h1>
+    <p className="mt-1.5 text-pretty text-soft">{text}</p>
+    {(!folderName || blocked) && <Button variant="tint" size="lg" className="choose mt-4" onClick={() => sendPanel({ type: 'research.chooseFolder' })}>
+      <FolderPlus size={16} strokeWidth={1.75} aria-hidden />Choose Folder…
     </Button>}
     {!blocked && !indexing && <p className="web mt-4 flex items-center gap-1.5 text-sm text-faint">
       <Web size={13} strokeWidth={1.75} className="shrink-0" aria-hidden />
@@ -142,22 +145,25 @@ function Setup({ research }: { research: ResearchState }) {
 }
 
 export function ResearchHeader({ research }: { research: ResearchState }) {
-  return <PaneHeader>
-    <BookOpen size={17} strokeWidth={1.75} className="mr-1.5 shrink-0 text-accent" aria-hidden />
-    <h2 className="mr-2 shrink-0 text-base font-semibold tracking-[-0.01em]">Research</h2>
-    <span className="min-w-0 truncate text-sm text-soft">{research.effortLabel}</span>
+  return <PaneBar>
+    <h2 className="mr-2 shrink-0 font-[620] tracking-[-0.006em]">Research</h2>
+    <span className="min-w-0 truncate text-soft">{research.effortLabel}</span>
     <span className="min-w-1 flex-1" />
     <IconButton icon={X} label="Close Research" onClick={() => sendPanel({ type: 'closeResearch' })} />
-  </PaneHeader>
+  </PaneBar>
 }
 
 const bytes = (text: string) => new TextEncoder().encode(text).length
 
-export function ResearchPane({ research, split, viewer, onView }: {
+export function ResearchPane({ research, split, viewer, closing, onView, onBack, onClosed }: {
   research: ResearchState
   split: boolean
   viewer: Selection | null
-  onView: (selection: Selection | null) => void
+  // The page is on its way out and the report already takes input again.
+  closing: boolean
+  onView: (selection: Selection) => void
+  onBack: () => void
+  onClosed: () => void
 }) {
   const scroll = useThreadScroll('research')
   const field = useRef<HTMLTextAreaElement>(null) as RefObject<HTMLTextAreaElement | null>
@@ -194,48 +200,52 @@ export function ResearchPane({ research, split, viewer, onView }: {
   }
 
   return <>
-    <div className="flex min-h-0 flex-1 flex-col" inert={!!viewer}>
-      {split && <ResearchHeader research={research} />}
-      <main ref={scroll} data-testid="research-thread" className="scroll-lane flex min-h-0 flex-1 flex-col pr-[9px] pl-[18px]">
-        {(subject || folderName) && <div className="shrink-0 border-b border-line py-0.5">
-          {subject && <div className="context flex h-9 items-center gap-2 text-soft" data-testid="context">
-            <MessageSquareText size={15} strokeWidth={1.75} className="shrink-0 text-faint" aria-hidden />
-            <span className="truncate"><span className="sr-only">From Quick: </span>{subject}</span>
+    <div className="absolute inset-0" inert={!!viewer && !closing}>
+      <main ref={scroll} data-testid="research-thread" className="thread">
+        <div className="thread-inner pr-[9px] pl-[18px]">
+          {(subject || folderName) && <div className="mb-4 shrink-0 rounded-[12px] bg-hover py-0.5 pr-1.5 pl-3">
+            {subject && <div className="context flex h-[34px] items-center gap-2 text-soft" data-testid="context">
+              <MessageSquareText size={15} strokeWidth={1.75} className="shrink-0 text-faint" aria-hidden />
+              <span className="truncate"><span className="sr-only">From Quick: </span>{subject}</span>
+            </div>}
+            {folderName && <FolderRow research={research} removable={first && !busy} />}
           </div>}
-          {folderName && <FolderRow research={research} removable={first && !busy} />}
-        </div>}
-        {first && !research.stoppedPrompt && <Setup research={research} />}
-        {messages.map((message, index) => <Turn key={index} message={message} index={index} locked={locked}
-          running={phase === 'running' && index === messages.length - 1} courseOnly={!!folderName && !research.webSearchEnabled}
-          onOpen={onView} />)}
-        {!first && <div className="h-3 shrink-0" />}
+          {first && !research.stoppedPrompt && <Setup research={research} />}
+          {messages.map((message, index) => <Turn key={index} message={message} index={index} locked={locked}
+            running={phase === 'running' && index === messages.length - 1} courseOnly={!!folderName && !research.webSearchEnabled}
+            onOpen={onView} />)}
+        </div>
       </main>
-      <div className="flex shrink-0 flex-col pt-2">
+      {split && <ResearchHeader research={research} />}
+      <Dock>
         {research.stoppedPrompt && <StoppedPrompt text={research.stoppedPrompt} locked={locked}
           onCopy={() => sendPanelBool({ type: 'research.copyStopped' })} onEdit={() => sendPanel({ type: 'research.editStopped' })} />}
         {(research.error || tooLong) && <ErrorNotice>{tooLong ? 'Shorten your question.' : research.error}</ErrorNotice>}
-        {recording && <RecordingBar recording={mic!.ready} timer={mic!.label} source="Microphone" action="Transcribe" ready={mic!.ready}
-          caption={mic!.ready ? `Transcribe sends audio to ${research.providerLabel} and adds the text to your draft.` : undefined}
-          onCancel={() => sendPanel({ type: 'research.micCancel' })} onFinish={() => sendPanel({ type: 'research.micFinish' })} />}
-        <Composer field={field} label="Research question" value={draft.value} onChange={draft.change} onSubmit={submit} hidden={recording}
-          placeholder={steering ? 'Refine this answer…' : !first ? 'Ask a follow-up…' : subject ? 'Add instructions…' : 'Ask a question…'}
-          canSubmit={canSubmit} steering={steering} sendLabel={first ? 'Start research' : 'Send'} sendText={useSubject ? 'Start' : undefined}
-          busy={busy} importing={phase === 'importing'} onStop={() => sendPanel({ type: 'research.stop' })}
-          onDictate={() => sendPanel({ type: 'research.micStart' })}
-          attachLabel={first && !folderName ? 'Attach images or documents' : 'Attach images'} attachDisabled={busy}
-          onAttach={() => sendPanel({ type: 'research.attach' })}
-          attachments={attachments.length > 0 && <div data-testid="attachments"
-            className="attachments mb-1 flex gap-1.5 overflow-x-auto p-1 [scrollbar-width:none]">
-            {attachments.map((name, index) => <span key={index}
-              className="flex h-6 max-w-[200px] shrink-0 items-center gap-1.5 rounded-[6px] bg-fill pr-1 pl-2 text-sm text-ink">
-              <Image size={13} strokeWidth={1.75} className="shrink-0 text-faint" aria-hidden />
-              <span className="truncate">{name}</span>
-              <RemoveButton label={`Remove ${name}`} disabled={locked} className="text-faint hover:bg-press hover:text-ink"
-                onClick={() => sendPanel({ type: 'research.detach', index })} />
-            </span>)}
-          </div>} />
-      </div>
+        <Capsule>
+          {recording && <RecordingBar recording={mic!.ready} timer={mic!.label} source="Microphone" action="Transcribe" ready={mic!.ready}
+            caption={mic!.ready ? `Transcribe sends audio to ${research.providerLabel} and adds the text to your draft.` : undefined}
+            onCancel={() => sendPanel({ type: 'research.micCancel' })} onFinish={() => sendPanel({ type: 'research.micFinish' })} />}
+          <Composer field={field} label="Research question" value={draft.value} onChange={draft.change} onSubmit={submit} hidden={recording}
+            placeholder={steering ? 'Refine this answer…' : !first ? 'Ask a follow-up…' : subject ? 'Add instructions…' : 'Ask a question…'}
+            canSubmit={canSubmit} steering={steering} sendLabel={first ? 'Start research' : 'Send'} sendText={useSubject ? 'Start' : undefined}
+            busy={busy} importing={phase === 'importing'} onStop={() => sendPanel({ type: 'research.stop' })}
+            onDictate={() => sendPanel({ type: 'research.micStart' })}
+            attachLabel={first && !folderName ? 'Attach images or documents' : 'Attach images'} attachDisabled={busy}
+            onAttach={() => sendPanel({ type: 'research.attach' })}
+            attachments={attachments.length > 0 && <div data-testid="attachments"
+              className="attachments flex gap-1.5 overflow-x-auto px-1.5 pt-1.5 pb-1.5 [scrollbar-width:none]">
+              {attachments.map((name, index) => <span key={index}
+                className="flex h-[26px] max-w-[200px] shrink-0 items-center gap-1.5 rounded-[9px] bg-hover pr-1 pl-2 text-sm text-ink">
+                <Image size={13} strokeWidth={1.75} className="shrink-0 text-faint" aria-hidden />
+                <span className="truncate">{name}</span>
+                <RemoveButton label={`Remove ${name}`} disabled={locked} className="text-faint hover:bg-press hover:text-ink active:bg-edge"
+                  onClick={() => sendPanel({ type: 'research.detach', index })} />
+              </span>)}
+            </div>} />
+        </Capsule>
+      </Dock>
     </div>
-    {viewer && <PageViewer key={viewer.index + sourceKey(viewer.source)} selection={viewer} onBack={() => onView(null)} />}
+    {viewer && <PageViewer key={viewer.index + sourceKey(viewer.source)} selection={viewer} closing={closing} under={!split}
+      onBack={onBack} onClosed={onClosed} />}
   </>
 }

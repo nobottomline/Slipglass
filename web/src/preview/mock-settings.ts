@@ -6,7 +6,7 @@ const host = (base: string) => { try { return new URL(base).host } catch { retur
 // Plays the Swift side of Settings, including the key monitor that records shortcuts.
 export class MockSettings {
   private state: SettingsState = structuredClone(settings)
-  private keys = new Set(['openrouter.ai'])
+  private keys = new Set(['api.openai.com'])
   private catalog?: ReturnType<typeof setTimeout>
 
   constructor(private step: string, private notify: (event: string) => void) {}
@@ -15,7 +15,7 @@ export class MockSettings {
     const tabs = { overview: 'overview', answers: 'answers', api: 'answers', research: 'research', shortcuts: 'shortcuts', conflict: 'shortcuts',
       sharing: 'sharing', access: 'overview' } as const
     this.state.activeTab = tabs[this.step as keyof typeof tabs] ?? 'overview'
-    if (this.step === 'api') Object.assign(this.state.draft, { api: true, base: 'https://openrouter.ai/api/v1', apiModel: 'provider/model' })
+    if (this.step === 'api') Object.assign(this.state.draft, { api: true })
     if (this.step === 'access') this.state.screenAllowed = false
     if (this.step === 'conflict') this.slot('askScreen', { unavailable: true })
     if (this.step === 'shortcuts') this.slot('askScreen', { tested: true })
@@ -82,7 +82,6 @@ export class MockSettings {
         if (modelChanged) this.loadCatalog()
         break
       }
-      case 'setPresetOpenRouter': Object.assign(state.draft, { base: 'https://openrouter.ai/api/v1', apiModel: '' }); break
       case 'deleteApiKey':
         this.keys.delete(host(state.draft.base))
         Object.assign(state, { statusMessage: 'Key deleted.', statusIsError: false })

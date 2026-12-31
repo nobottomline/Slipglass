@@ -27,7 +27,6 @@ struct SettingsDraftPayload: Encodable {
   let source: String
   let display: Bool
   let instructions: String
-  let instantVoice: Bool
   let sharingMode: String
   let menuIcon: String
   @JSONNullable var researchFolderName: String? = nil
@@ -62,7 +61,6 @@ struct SettingsDraftPatch: Decodable {
   let source: String?
   let display: Bool?
   let instructions: String?
-  let instantVoice: Bool?
   let sharingMode: String?
   let menuIcon: String?
 }
@@ -368,7 +366,6 @@ struct SettingsCommandEnvelope: Decodable {
       source: draft.source,
       display: draft.display,
       instructions: draft.instructions,
-      instantVoice: draft.instantVoice == true,
       sharingMode: draft.sharingMode.rawValue,
       menuIcon: (draft.menuIcon ?? .always).rawValue,
       researchFolderName: draft.researchFolder?.name
@@ -426,15 +423,6 @@ struct SettingsCommandEnvelope: Decodable {
       return true
     case "updateDraft":
       if let patch = command.patch { applyPatch(patch) }
-      return true
-    case "setPresetOpenRouter":
-      if draft.base != "https://openrouter.ai/api/v1" {
-        draft.base = "https://openrouter.ai/api/v1"
-        draft.apiModel = ""
-      }
-      statusMessage = nil
-      statusIsError = false
-      publish()
       return true
     case "deleteApiKey":
       do {
@@ -524,7 +512,6 @@ struct SettingsCommandEnvelope: Decodable {
     if let source = patch.source { draft.source = source }
     if let display = patch.display { draft.display = display }
     if let instructions = patch.instructions { draft.instructions = instructions }
-    if let instantVoice = patch.instantVoice { draft.instantVoice = instantVoice }
     if let sharingRaw = patch.sharingMode, let mode = Settings.SharingMode(rawValue: sharingRaw) {
       draft.sharingMode = mode
     }

@@ -21,7 +21,7 @@ export function Tooltip({ label, keys, side = 'bottom', children }: TooltipProps
     {label && <Tip.Portal>
       <Tip.Content side={side} sideOffset={5} collisionPadding={6} data-pop=""
         className={'pointer-events-none z-50 flex origin-(--radix-tooltip-content-transform-origin) items-center gap-2 ' +
-          'rounded-[6px] bg-pop px-2 py-1 text-sm text-ink shadow-pop select-none ' +
+          'rounded-[8px] bg-float px-2.5 py-1 text-sm text-ink shadow-pop select-none ' +
           'data-[state=delayed-open]:animate-pop-in data-[state=closed]:animate-pop-out'}>
         {label}{keys && <Kbd keys={keys} size="sm" />}
       </Tip.Content>

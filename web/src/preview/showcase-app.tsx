@@ -55,7 +55,7 @@ function Window({ scenario, step, theme, width, height, scale, onNote }: {
   }, [onNote, scale])
   return <div ref={box} className="relative" style={{ width: width * scale, height: height * scale }}>
     <iframe ref={frame} src={src} title={`LumaKey, ${scenario.label}`} data-testid="window"
-      className="absolute top-0 left-0 origin-top-left rounded-[15px] border border-edge bg-surface shadow-[0_18px_50px_-12px_#0000004d]"
+      className="absolute top-0 left-0 origin-top-left rounded-[15px] bg-tray shadow-[0_0_0_0.5px_var(--color-edge),0_18px_50px_-12px_#0000004d]"
       style={{ width, height, scale: String(scale), colorScheme: theme }} />
   </div>
 }
@@ -71,7 +71,7 @@ function Before({ name, label, limit }: { name: string; label: string; limit: nu
 }
 
 export function ShowcaseApp() {
-  const [mode, setMode] = useStored<Mode>('mode', 'live', ['live', 'compare'])
+  const [mode, setMode] = useStored<Mode>('mode', 'compare', ['live', 'compare'])
   const [id, setId] = useStored<string>('screen', 'split', SCENARIOS.map(item => item.id))
   const [theme, setTheme] = useStored<Theme>('theme', matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light', ['light', 'dark'])
   const scenario = SCENARIOS.find(item => item.id === id)!
@@ -109,29 +109,26 @@ export function ShowcaseApp() {
   const scale = Math.min(1, slot / width)
   const caption = 'mb-2.5 text-sm font-medium text-soft'
 
-  return <div className="flex h-full flex-col bg-fill">
-    <header className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-b border-line bg-chrome px-3 py-2">
+  return <div className="flex h-full flex-col bg-[light-dark(#dfe3e8,#26292e)]">
+    <header className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-b border-line bg-sheet px-3 py-2">
       <div className="flex items-center gap-2 pr-1">
         <LumaMark className="text-accent" />
-        <h1 className="font-semibold tracking-[-0.01em]">LumaKey redesign</h1>
+        <h1 className="font-semibold tracking-[-0.01em]">LumaKey Focus</h1>
       </div>
       <Tabs value={mode} onValueChange={value => setMode(value as Mode)}>
-        <TabsList aria-label="View">
-          <TabsTrigger value="live">Live</TabsTrigger>
+        <TabsList aria-label="View" count={2} index={mode === 'compare' ? 0 : 1}>
           <TabsTrigger value="compare">Before and after</TabsTrigger>
+          <TabsTrigger value="live">After only</TabsTrigger>
         </TabsList>
       </Tabs>
       <Select label="Screen" testId="screen" className="w-[218px]" value={id} onChange={open}
         options={SCENARIOS.map(item => ({ value: item.id, label: item.label }))} />
       <Tabs value={String(width)} onValueChange={value => setPicked(Number(value))}>
-        <TabsList aria-label="Window width">
+        <TabsList aria-label="Window width" count={WIDTHS.length} index={WIDTHS.indexOf(width)}>
           {WIDTHS.map(value => <TabsTrigger key={value} value={String(value)} className="px-2 tabular-nums">{value}</TabsTrigger>)}
         </TabsList>
       </Tabs>
       <div className="ml-auto flex items-center gap-1.5">
-        <Button asChild variant="tint">
-          <a href={`/explore.html?theme=${theme}`}>3 New Concepts</a>
-        </Button>
         <Button onClick={() => setRun(run + 1)}><RotateCcw size={14} strokeWidth={1.75} aria-hidden />Restart</Button>
         <Button className="w-[76px]" aria-label={theme === 'dark' ? 'Switch to light' : 'Switch to dark'}
           onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}>
@@ -156,7 +153,7 @@ export function ShowcaseApp() {
               </p>}
           </figure>}
           <figure className="flex min-w-0 flex-col items-center">
-            {mode === 'compare' && <figcaption className={caption}>After, live</figcaption>}
+            {mode === 'compare' && <figcaption className={caption}>After: Focus<span className="font-normal"> · live, try it</span></figcaption>}
             <Window key={`${id}/${step.id}/${run}`} scenario={scenario} step={step} theme={theme} width={width}
               height={scenario.height} scale={scale} onNote={setNote} />
           </figure>
@@ -164,7 +161,7 @@ export function ShowcaseApp() {
       </div>
     </div>
     <div role="status" className="pointer-events-none fixed inset-x-0 bottom-5 flex justify-center px-4">
-      {note && <p className="rounded-[9px] bg-pop px-3 py-2 shadow-pop motion-safe:animate-fade-in">{note}</p>}
+      {note && <p className="rounded-full bg-float px-4 py-2 shadow-pop motion-safe:animate-fade-in">{note}</p>}
     </div>
   </div>
 }

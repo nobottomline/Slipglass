@@ -413,6 +413,15 @@ Preserve every trust boundary and desktop invariant:
 - Narrow-width windows lock tab switching to the recording pane, keep Swift's
   pane state aligned with the active recorder for ⌘V routing, and prioritize
   cancelling an active microphone or call recording first on `Escape`.
+- Call audio recording starts immediately on the call shortcut without an
+  in-panel consent step or a per-user `instantVoice` toggle; screen and audio
+  permissions are requested during setup instead of interrupting an active
+  session. Older `settings.json` files containing `instantVoice` decode cleanly
+  by ignoring the retired key.
 - Settings records global shortcuts natively via a local `keyDown` monitor
   instead of private library internals. Release builds (`-c release`) are now
   the default in `script/build_and_run.sh`.
+- The UI adopts the layered Focus spatial design: elevated reading sheets over
+  a recessed workspace tray, detached floating composer/recording capsule,
+  collapsed single-line prior turns, and sidebar-driven Settings with native
+  dropdown controls (no schematic illustrations or endpoint presets).

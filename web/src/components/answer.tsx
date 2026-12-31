@@ -11,7 +11,7 @@ interface AnswerProps {
   // The turn being written reads its text here, so a chunk re-renders one element.
   live?: Store<string>
   citations?: { sources: LectureSource[]; courseOnly: boolean }
-  onSource?: (index: number) => void
+  onSource?: (index: number, from: HTMLElement) => void
 }
 
 // Only these read differently once the answer is final.
@@ -31,7 +31,7 @@ export const Answer = memo(function Answer({ text, live, citations, onSource }: 
     })
   }, [source, running, citations])
   return <article ref={ref} className="answer" data-testid="answer" aria-busy={running} onClick={event => {
-    const index = (event.target as HTMLElement).closest<HTMLElement>('.cite')?.dataset.source
-    if (index !== undefined) onSource?.(Number(index))
+    const cite = (event.target as HTMLElement).closest<HTMLElement>('.cite')
+    if (cite) onSource?.(Number(cite.dataset.source), cite)
   }} />
 })

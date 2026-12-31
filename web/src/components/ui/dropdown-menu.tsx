@@ -10,14 +10,14 @@ export function DropdownMenuContent({ className, ...props }: ComponentProps<type
   return <Menu.Portal>
     <Menu.Content sideOffset={5} collisionPadding={8} data-pop=""
       className={cn('z-50 max-h-(--radix-dropdown-menu-content-available-height) min-w-44 max-w-[calc(100vw-16px)] ' +
-        'origin-(--radix-dropdown-menu-content-transform-origin) overflow-y-auto rounded-[9px] bg-pop p-1 text-base shadow-pop ' +
+        'origin-(--radix-dropdown-menu-content-transform-origin) overflow-y-auto rounded-[12px] bg-float p-1 text-base shadow-pop ' +
         'outline-none data-[state=open]:animate-pop-in data-[state=closed]:animate-pop-out', className)}
       {...props} />
   </Menu.Portal>
 }
 
 export function DropdownMenuItem({ className, ...props }: ComponentProps<typeof Menu.Item>) {
-  return <Menu.Item className={cn('flex h-7 items-center gap-2 rounded-[6px] px-2 text-ink outline-none ' +
+  return <Menu.Item className={cn('flex h-[30px] items-center gap-2 rounded-[8px] px-2 text-ink outline-none ' +
     'data-[highlighted]:bg-hover data-[disabled]:opacity-40 [&_svg]:text-faint', className)} {...props} />
 }
 

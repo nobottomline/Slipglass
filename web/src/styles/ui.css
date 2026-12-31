@@ -1,35 +1,42 @@
 @import "tailwindcss" source(none);
 @source "../**/*.{ts,tsx}";
 @source not "../preview";
-@source not "../explore";
 
-/* One token table for both themes. `light-dark()` follows `:root`'s color-scheme
+/* Sheets of paper on a quiet tray. The tray is the window, a sheet is whatever is
+   being read, and only the composer capsule floats above both.
+
+   One token table for both themes. `light-dark()` follows `:root`'s color-scheme
    (system appearance in the app, `.light` or `.dark` in the showcase). */
 @theme {
   --color-*: initial;
   --color-white: #fff;
   --color-black: #000;
-  --color-surface: light-dark(#ffffff, #1d1f1f);
-  --color-chrome: light-dark(#f5f6f5, #171919);
-  --color-raised: light-dark(#ffffff, #272a2a);
-  --color-pop: light-dark(#ffffff, #2b2e2e);
-  --color-fill: light-dark(#eff1f0, #2a2d2d);
-  --color-hover: light-dark(#141f1c0f, #ffffff12);
-  --color-press: light-dark(#141f1c1c, #ffffff1f);
-  --color-line: light-dark(#141f1c1c, #ffffff17);
-  --color-edge: light-dark(#141f1c2e, #ffffff29);
-  --color-ink: light-dark(#17201e, #eceeed);
-  --color-soft: light-dark(#4c5654, #b4bab8);
-  --color-faint: light-dark(#65706d, #929997);
-  --color-accent: light-dark(#0a6e62, #63cfb8);
-  --color-accent-fill: light-dark(#0a6e621a, #63cfb824);
-  --color-solid: light-dark(#0b7568, #63cfb8);
-  --color-solid-hover: light-dark(#08635a, #7adcc7);
-  --color-on-solid: light-dark(#ffffff, #07211c);
-  --color-live: light-dark(#c62f3b, #ff7d80);
-  --color-live-fill: light-dark(#c62f3b14, #ff7d801f);
-  --color-warn: light-dark(#8f4d0c, #f0b070);
-  --color-warn-fill: light-dark(#b8670f17, #f0b0701f);
+  --color-tray: light-dark(#f1f3f5, #101215);
+  --color-sheet: light-dark(#ffffff, #1a1d22);
+  --color-well: light-dark(#f1f3f5, #101215);
+  --color-float: light-dark(#ffffff, #23272e);
+  --color-thumb: light-dark(#ffffff, #353b45);
+  --color-key: light-dark(#ffffff, #2c313a);
+  --color-fill: light-dark(#1e2a3c0d, #ffffff12);
+  --color-hover: light-dark(#1e2a3c0f, #ffffff0f);
+  --color-press: light-dark(#1e2a3c21, #ffffff21);
+  --color-line: light-dark(#1e2a3c1f, #ffffff17);
+  --color-edge: light-dark(#1e2a3c33, #ffffff2e);
+  --color-ink: light-dark(#14181f, #eff2f6);
+  --color-soft: light-dark(#525c6a, #a6afbc);
+  --color-faint: light-dark(#626c7a, #8f99a8);
+  --color-accent: light-dark(#147a74, #5fd3c4);
+  --color-accent-ink: light-dark(#0f6b66, #5fd3c4);
+  --color-accent-fill: light-dark(#147a741a, #5fd3c421);
+  --color-accent-press: light-dark(#147a7433, #5fd3c43d);
+  --color-solid: light-dark(#147a74, #5fd3c4);
+  --color-solid-hover: light-dark(#106963, #7bdfd2);
+  --color-solid-press: light-dark(#0b5752, #48b8aa);
+  --color-on-solid: light-dark(#ffffff, #08211e);
+  --color-live: light-dark(#b82d43, #ff8290);
+  --color-live-fill: light-dark(#b82d4317, #ff829021);
+  --color-warn: light-dark(#8a4f10, #efb277);
+  --color-warn-fill: light-dark(#8a4f1014, #efb2771f);
 
   --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
   --font-mono: ui-monospace, "SF Mono", Menlo, monospace;
@@ -45,16 +52,21 @@
   --text-xl: 16px;
   --text-xl--line-height: 21px;
 
-  --shadow-pop: 0 0 0 0.5px light-dark(#141f1c2b, #00000080),
-    0 6px 20px -4px light-dark(#141f1c30, #000000a6),
-    0 2px 6px -1px light-dark(#141f1c1c, #00000066);
-  --shadow-control: 0 1px 1px light-dark(#141f1c0d, #0000003d);
+  /* The rim is a hairline outside in light and a lit inner edge in dark. */
+  --shadow-lift: 0 0 0 0.5px light-dark(#1e2a3c1f, #00000000), 0 1px 2px light-dark(#1e2a3c0d, #00000000),
+    0 8px 24px -10px light-dark(#1e2a3c33, #000000b3), inset 0 0 0 1px light-dark(#ffffff00, #ffffff12);
+  --shadow-lift-high: 0 0 0 0.5px light-dark(#1e2a3c29, #00000000), 0 2px 5px light-dark(#1e2a3c0f, #00000000),
+    0 14px 34px -10px light-dark(#1e2a3c47, #000000d9), inset 0 0 0 1px light-dark(#ffffff00, #ffffff17);
+  --shadow-pop: 0 0 0 0.5px light-dark(#1e2a3c2e, #ffffff24), 0 10px 28px -8px light-dark(#1e2a3c47, #000000d9),
+    0 2px 6px light-dark(#1e2a3c14, #00000066);
+  --shadow-rim: inset 0 0 0 0.5px var(--color-edge);
+  --shadow-thumb: 0 0 0 0.5px var(--color-line), 0 1px 3px #0a101a1f;
   --ease-snap: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-sheet: cubic-bezier(0.32, 0.72, 0, 1);
 
   --animate-pop-in: pop-in 150ms cubic-bezier(0.23, 1, 0.32, 1);
   --animate-pop-out: pop-out 100ms cubic-bezier(0.23, 1, 0.32, 1);
   --animate-fade-in: fade-in 140ms ease-out;
-  --animate-slide-in: slide-in 180ms cubic-bezier(0.23, 1, 0.32, 1);
   --animate-spin: spin 0.8s linear infinite;
   --animate-live: live 1.6s ease-in-out infinite;
 }
@@ -62,19 +74,19 @@
 @keyframes pop-in { from { opacity: 0; scale: 0.96 } }
 @keyframes pop-out { to { opacity: 0; scale: 0.98 } }
 @keyframes fade-in { from { opacity: 0 } }
-@keyframes slide-in { from { opacity: 0; translate: 10px 0 } }
 @keyframes live { 50% { opacity: 0.35 } }
 
 @layer base {
   :root {
     color-scheme: light dark;
-    --selection-bg: light-dark(#0b756833, #63cfb84d);
-    --thumb-bg: light-dark(#141f1c2e, #ffffff2e);
-    --thumb-hover: light-dark(#141f1c57, #ffffff57);
-    --plot-0: light-dark(#0a7c6e, #63cfb8);
-    --plot-1: light-dark(#5a58c4, #a9acff);
-    --plot-2: light-dark(#c0476c, #ff96b6);
-    --plot-3: light-dark(#94690a, #e8c468);
+    --surface: var(--color-tray);
+    --selection-bg: light-dark(#147a7433, #5fd3c43d);
+    --bar-bg: light-dark(#1e2a3c33, #ffffff2e);
+    --bar-hover: light-dark(#1e2a3c5c, #ffffff57);
+    --plot-0: var(--color-accent);
+    --plot-1: light-dark(#5b5fc0, #a9adff);
+    --plot-2: light-dark(#c3344a, #ff8290);
+    --plot-3: light-dark(#8a4f10, #efb277);
   }
   :root.light { color-scheme: light }
   :root.dark { color-scheme: dark }
@@ -83,7 +95,7 @@
   body {
     margin: 0;
     overflow: hidden;
-    background: var(--color-surface);
+    background: var(--color-tray);
     color: var(--color-ink);
     font: 13px/18px var(--font-sans);
     overflow-wrap: anywhere;
@@ -103,11 +115,11 @@
   ::-webkit-scrollbar { width: 9px; height: 9px }
   ::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent }
   ::-webkit-scrollbar-thumb {
-    border: 2px solid transparent;
+    border: 2.5px solid transparent;
     border-radius: 9px;
-    background: var(--thumb-bg) padding-box;
+    background: var(--bar-bg) padding-box;
   }
-  ::-webkit-scrollbar-thumb:hover { background-color: var(--thumb-hover) }
+  ::-webkit-scrollbar-thumb:hover { background-color: var(--bar-hover) }
 }
 
 /* Crisp desktop press feedback without scale bounce. */
@@ -124,17 +136,300 @@
   overscroll-behavior: contain;
 }
 
-[data-input="keyboard"] :is([data-pop], [data-slide]) { animation: none }
+[data-input="keyboard"] [data-pop] { animation: none }
 :is([data-hidden], [data-snap]) *,
 :is([data-hidden], [data-snap]) ::before,
-:is([data-hidden], [data-snap]) ::after { transition-duration: 0s !important }
+:is([data-hidden], [data-snap]) ::after { transition-duration: 0s !important; transition-delay: 0s !important }
+/* A hidden window draws no frames. An entrance would stay on its first one, at zero
+   opacity, until the window shows again. Zero length ends it without a replay later. */
+[data-hidden] *,
+[data-hidden] ::before,
+[data-hidden] ::after { animation-duration: 0s !important; animation-delay: 0s !important }
 
 @media (prefers-reduced-motion: reduce) {
-  *, ::before, ::after { transition-duration: 0.01ms !important }
-  [data-pop][data-state="open"], [data-pop][data-state="delayed-open"], [data-slide] { animation: fade-in 120ms linear }
+  *, ::before, ::after { transition-duration: 0.01ms !important; transition-delay: 0s !important }
+  [data-pop][data-state="open"], [data-pop][data-state="delayed-open"] { animation: fade-in 120ms linear }
   [data-pop][data-state="closed"] { animation: none }
   .animate-spin { animation-duration: 2.4s }
-  .animate-live { animation: none }
+  .animate-live, .wave i { animation: none }
+}
+
+@layer components {
+  /* What the current surface is, and what an inset on top of it should look like. */
+  .pane {
+    --surface: var(--color-tray);
+    --inset: var(--color-sheet);
+    --inset-shadow: var(--shadow-lift);
+    position: absolute;
+    inset: 0;
+    isolation: isolate;
+    container-type: inline-size;
+  }
+  [data-front="quick"] > [data-pane="quick"],
+  [data-front="research"] > [data-pane="research"],
+  .card[data-open] {
+    --surface: var(--color-sheet);
+    --inset: var(--color-well);
+    --inset-shadow: inset 0 0 0 0.5px var(--color-line);
+  }
+
+  /* The sheet under a pane. Side by side it belongs to the pane in front. */
+  .plane {
+    position: absolute;
+    inset: 0;
+    border-radius: 12px;
+    background: var(--color-sheet);
+    box-shadow: var(--shadow-lift-high);
+    opacity: 0;
+    transition: opacity 240ms ease-out;
+  }
+  [data-front="quick"] > [data-pane="quick"] > .plane,
+  [data-front="research"] > [data-pane="research"] > .plane { opacity: 1 }
+  [data-front="quick"] > [data-pane="quick"],
+  [data-front="research"] > [data-pane="research"] { z-index: 1 }
+
+  [data-split="side"] > .pane { inset: 8px }
+  [data-split="side"] > [data-pane="quick"] { right: calc(100% - var(--share) + 4px) }
+  [data-split="side"] > [data-pane="research"] { left: calc(var(--share) + 4px) }
+  [data-split="side"][data-flip] > [data-pane="quick"] { right: 8px; left: calc(100% - var(--share) + 4px) }
+  [data-split="side"][data-flip] > [data-pane="research"] { left: 8px; right: calc(var(--share) + 4px) }
+
+  /* The hidden pane keeps its layout, so its reading position survives a switch. */
+  [data-split="stack"] > .pane { transition: opacity 180ms ease-out, visibility 0s }
+  [data-split="stack"] > .pane[inert] { opacity: 0; visibility: hidden; transition: opacity 180ms ease-out, visibility 0s 180ms }
+
+  .splitter {
+    position: absolute;
+    z-index: 2;
+    top: 8px;
+    bottom: 8px;
+    left: var(--share);
+    width: 12px;
+    margin-left: -6px;
+    cursor: col-resize;
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  [data-flip] > .splitter { left: calc(100% - var(--share)) }
+  .splitter::after {
+    content: "";
+    position: absolute;
+    top: 50%;
+    left: 4.5px;
+    width: 3px;
+    height: 36px;
+    margin-top: -18px;
+    border-radius: 2px;
+    background: var(--color-faint);
+    opacity: 0;
+    transition: opacity 140ms ease-out;
+  }
+  .splitter:is(:hover, :active)::after { opacity: 0.7 }
+  .splitter:focus-visible { outline: none }
+  .splitter:focus-visible::after { background: var(--color-accent); opacity: 1 }
+
+  .thread {
+    position: absolute;
+    inset: 0;
+    overflow: hidden scroll;
+    overflow-anchor: none;
+    overscroll-behavior: contain;
+  }
+  [data-split="side"] .thread { border-radius: 12px }
+  .thread-inner {
+    display: flex;
+    min-height: 100%;
+    flex-direction: column;
+    padding: 54px 3px calc(var(--dock, 44px) + 34px) 12px;
+  }
+  [data-split="side"] .thread-inner { padding-left: 4px }
+
+  /* The bar has no edge of its own. Text dissolves as it passes underneath. */
+  .bar {
+    position: absolute;
+    z-index: 2;
+    isolation: isolate;
+    inset: 0 9px auto 0;
+    display: flex;
+    height: 46px;
+    align-items: center;
+    padding: 0 1px 0 16px;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  /* Dense enough to keep the title readable where the blur is not drawn. */
+  .bar::before {
+    content: "";
+    position: absolute;
+    z-index: -1;
+    inset: 0;
+    border-radius: 12px 0 0;
+    background: color-mix(in srgb, var(--surface) 90%, transparent);
+    -webkit-backdrop-filter: blur(14px);
+    backdrop-filter: blur(14px);
+    transition: background-color 240ms ease-out;
+  }
+  .bar::after {
+    content: "";
+    position: absolute;
+    z-index: -1;
+    inset: 100% 0 auto;
+    height: 10px;
+    pointer-events: none;
+    background: linear-gradient(color-mix(in srgb, var(--surface) 90%, transparent), transparent);
+  }
+
+  .dock {
+    position: absolute;
+    z-index: 1;
+    inset: auto 12px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    pointer-events: none;
+  }
+  .dock > * { pointer-events: auto }
+  /* Stops short of the scrollbar on the right. */
+  .dock::before {
+    content: "";
+    position: absolute;
+    z-index: -1;
+    inset: -22px -3px -12px -12px;
+    pointer-events: none;
+    border-radius: 0 0 0 12px;
+    background: linear-gradient(transparent, var(--surface) 34px);
+  }
+
+  /* 22 = the 6 around a control + its 16. */
+  .capsule {
+    position: relative;
+    overflow: hidden;
+    border-radius: 22px;
+    background: var(--color-float);
+    box-shadow: var(--shadow-lift-high);
+    transition: height 260ms var(--ease-sheet), box-shadow 120ms ease-out;
+  }
+  .capsule:has(textarea:focus) { box-shadow: var(--shadow-lift-high), 0 0 0 1px var(--color-accent) }
+  .capsule > div { position: absolute; inset: auto 0 0 }
+
+  /* Height follows content through a grid track, so closing needs no measurement. */
+  .fold {
+    display: grid;
+    grid-template-rows: 0fr;
+    opacity: 0;
+    transition: grid-template-rows 300ms var(--ease-sheet), opacity 160ms ease-out;
+  }
+  .fold[data-open], .fold[data-state="open"] { grid-template-rows: 1fr; opacity: 1 }
+  /* The margin leaves room for controls that hang into the card padding. */
+  .fold > div { min-width: 0; min-height: 0; margin: 0 -10px; padding: 0 10px; overflow: hidden }
+
+  /* An open question is a sheet. The others lie flat on the tray. */
+  .card {
+    position: relative;
+    flex: none;
+    margin-top: 4px;
+    padding: 0 14px;
+    border-radius: 14px;
+    outline: none;
+    transition: background-color 200ms ease-out, box-shadow 200ms ease-out, margin 300ms var(--ease-sheet);
+  }
+  .card[data-open] { margin: 8px 0 4px; background: var(--color-sheet); box-shadow: var(--shadow-lift) }
+  .card:first-child { margin-top: 0 }
+  .card:not([data-open]):hover { background: var(--color-hover) }
+  .card:not([data-open]):active { background: var(--color-press) }
+  /* The front sheet already carries it. */
+  [data-split="side"][data-front="quick"] > [data-pane="quick"] .card[data-open] { background: none; box-shadow: none }
+  .rest::after { content: ""; position: absolute; inset: 0; border-radius: 14px }
+  .rest:focus-visible { outline: none }
+  .rest:focus-visible::after { outline: 2px solid var(--color-accent) }
+
+  .keycap {
+    display: inline-grid;
+    place-items: center;
+    background: var(--color-key);
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+    font-weight: 540;
+    box-shadow: 0 0 0 0.5px var(--color-edge), 0 1px 0 0.5px var(--color-edge);
+  }
+
+  .segments { position: relative; display: inline-grid; grid-template-columns: repeat(var(--count), minmax(0, 1fr)); height: 28px; padding: 2px; border-radius: 14px; background: var(--color-hover) }
+  .segments::before {
+    content: "";
+    position: absolute;
+    top: 2px;
+    bottom: 2px;
+    left: 2px;
+    width: calc((100% - 4px) / var(--count));
+    border-radius: 12px;
+    background: var(--color-thumb);
+    box-shadow: var(--shadow-thumb);
+    transform: translateX(calc(var(--index) * 100%));
+    transition: transform 240ms var(--ease-sheet);
+  }
+
+  /* A viewfinder that previews each way to ask: it opens around a window, stacks a
+     second frame for an image and turns its light into sound. */
+  .viewfinder { overflow: visible; color: var(--color-accent); fill: none; stroke: currentColor; stroke-width: 3; stroke-linecap: round }
+  .viewfinder * { transition: transform 320ms var(--ease-sheet), opacity 180ms ease-out }
+  .vf-light { fill: currentColor; stroke: none; transform-origin: 60px 44px }
+  .vf-back { stroke-width: 1.5; opacity: 0; transform: translate(-9px, 5px) }
+  .vf-sound { opacity: 0; transform-origin: 60px 44px; transform: scaleY(0.4) }
+  .viewfinder[data-aim="window"] .tl { transform: translate(-12px, -6px) }
+  .viewfinder[data-aim="window"] .tr { transform: translate(12px, -6px) }
+  .viewfinder[data-aim="window"] .br { transform: translate(12px, 6px) }
+  .viewfinder[data-aim="window"] .bl { transform: translate(-12px, 6px) }
+  .viewfinder[data-aim="image"] :is(.vf-frame, .vf-light) { transform: translate(-6px, 5px) }
+  .viewfinder[data-aim="image"] .vf-back { opacity: 0.55; transform: translate(4px, -7px) }
+  .viewfinder[data-aim="audio"] .vf-light { opacity: 0; transform: scale(0.4) }
+  .viewfinder[data-aim="audio"] .vf-sound { opacity: 1; transform: none }
+
+  .tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; width: 100% }
+  .tile { position: relative; display: grid; justify-items: center; gap: 10px; padding: 18px 6px 14px; border-radius: 14px; background: var(--inset); box-shadow: var(--inset-shadow); font-weight: 540 }
+  .tile:hover { background: color-mix(in srgb, var(--color-accent) 5%, var(--inset)); box-shadow: var(--inset-shadow), 0 0 0 1px color-mix(in srgb, var(--color-accent) 42%, transparent) }
+  .tile:has(.tile-hit:active) { background: color-mix(in srgb, var(--color-accent) 12%, var(--inset)) }
+  .tile:has(.tile-hit:focus-visible) { outline: 2px solid var(--color-accent); outline-offset: 2px }
+  .tile-hit { position: absolute; inset: 0; border-radius: inherit }
+  .tile-hit:focus-visible { outline: none }
+  .tile-art { fill: none; stroke: var(--color-faint); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round }
+  .tile-art .soft { fill: var(--color-hover) }
+  .tile-art .over { fill: var(--color-float) }
+  .tile-art .strong { stroke: var(--color-accent); stroke-width: 2 }
+  .tile-art .dot { fill: var(--color-accent); stroke: none }
+  @container (max-width: 379px) {
+    .tiles { grid-template-columns: 1fr; gap: 6px }
+    .tile { grid-template-columns: 56px 1fr auto; justify-items: start; align-items: center; gap: 14px; padding: 10px 14px }
+  }
+
+  /* Decoration, not a level meter: the page never receives the audio. */
+  .wave { display: flex; flex: 1; min-width: 0; height: 26px; align-items: center; justify-content: flex-end; gap: 2.5px; overflow: hidden; mask-image: linear-gradient(90deg, transparent, #000 45%) }
+  .wave i { flex: none; width: 2.5px; height: 24px; border-radius: 1.5px; background: var(--tone); transform: scaleY(0.12) }
+  .wave[data-on] i { animation: wave 1.9s ease-in-out infinite }
+
+  /* A source page opens out of the mark that was clicked and folds back into it. */
+  .page-sheet { animation: page-open 340ms var(--ease-sheet) }
+  .page-veil { animation: fade-in 240ms ease-out }
+  [data-closing] > .page-sheet { animation: page-open 200ms var(--ease-sheet) reverse forwards }
+  [data-closing] > .page-veil { animation: fade-in 200ms ease-out reverse forwards }
+}
+@keyframes wave { 0%, 100% { transform: scaleY(0.14) } 30% { transform: scaleY(var(--peak)) } 55% { transform: scaleY(0.3) } 75% { transform: scaleY(calc(var(--peak) * 0.7)) } }
+@keyframes page-open {
+  from { clip-path: inset(var(--from) round 6px); opacity: 0 }
+  30% { opacity: 1 }
+  /* Past the edges, so the shadow is not cut off. */
+  to { clip-path: inset(-40px round 52px); opacity: 1 }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .page-sheet { animation: fade-in 140ms linear }
+  [data-closing] > .page-sheet { animation: fade-in 140ms linear reverse forwards }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .bar::before { background: var(--surface); -webkit-backdrop-filter: none; backdrop-filter: none }
+}
+@media (prefers-contrast: more) {
+  :root { --color-soft: var(--color-ink); --color-faint: var(--color-ink); --color-line: var(--color-edge) }
 }
 
 /* Rendered answers. */
@@ -170,7 +465,7 @@
 .answer hr { margin: 14px 0; border: 0; border-top: 1px solid var(--color-line) }
 .answer :is(pre, code) { font: 12.5px/1.5 var(--font-mono) }
 .answer code { padding: 1px 4px; border-radius: 4px; background: var(--color-fill) }
-.answer pre { margin: 0 0 10px; padding: 10px 12px; overflow-x: auto; border-radius: 8px; background: var(--color-fill); white-space: pre; overflow-wrap: normal }
+.answer pre { margin: 0 0 10px; padding: 10px 12px; overflow-x: auto; border-radius: 10px; background: var(--color-fill); white-space: pre; overflow-wrap: normal }
 .answer pre code { padding: 0; background: none }
 .answer table { display: block; max-width: 100%; margin: 0 0 10px; overflow-x: auto; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums }
 .answer :is(th, td) { padding: 5px 14px 5px 0; border-bottom: 1px solid var(--color-line); text-align: left; overflow-wrap: normal }
@@ -182,29 +477,32 @@
 .answer .cite {
   display: inline-grid;
   place-items: center;
-  min-width: 16px;
-  height: 16px;
+  position: relative;
+  min-width: 17px;
+  height: 17px;
   margin: 0 1px;
-  padding: 0 4px;
-  border-radius: 5px;
+  padding: 0 5px;
+  border-radius: 6px;
   background: var(--color-accent-fill);
-  color: var(--color-accent);
-  font: 600 10.5px/16px var(--font-sans);
+  color: var(--color-accent-ink);
+  font: 620 11px/17px var(--font-sans);
   font-variant-numeric: tabular-nums;
   vertical-align: 1.5px;
   transition: background-color 120ms, color 120ms;
 }
+.answer .cite::after { content: ""; position: absolute; inset: -5px }
 .answer .cite:hover { background: var(--color-solid); color: var(--color-on-solid) }
+.answer .cite:active { background: var(--color-solid-press); color: var(--color-on-solid) }
 
-/* Graphs. Series colors keep 3:1 or better on the surface in both themes. */
+/* Graphs, drawn on whichever surface is free. Series colors keep 3:1 or better there. */
 .plot-card {
   display: block;
   max-width: 560px;
   margin: 12px 0;
   overflow: hidden;
-  border: 1px solid var(--color-line);
-  border-radius: 10px;
-  background: var(--color-surface);
+  border-radius: 12px;
+  background: var(--inset, var(--color-sheet));
+  box-shadow: var(--inset-shadow, var(--shadow-lift));
 }
 .function-plot {
   display: block;
@@ -224,21 +522,20 @@
 .function-plot .axis { stroke: var(--color-soft); stroke-width: 1.25 }
 .function-plot .guide { stroke: var(--color-warn); stroke-width: 1.5; stroke-dasharray: 5 5; opacity: 0.85 }
 .function-plot .curve { stroke: var(--series, var(--plot-0)); stroke-width: 2.5; stroke-linecap: round }
-.function-plot circle { fill: var(--plot-0); stroke: var(--color-surface); stroke-width: 2 }
-.function-plot .open { fill: var(--color-surface); stroke: var(--plot-0) }
+.function-plot circle { fill: var(--plot-0); stroke: var(--inset, var(--color-sheet)); stroke-width: 2 }
+.function-plot .open { fill: var(--inset, var(--color-sheet)); stroke: var(--plot-0) }
 .function-plot .cross { stroke: var(--color-faint); stroke-width: 1; stroke-dasharray: 3 4; opacity: 0.7 }
-.function-plot .probe { fill: var(--color-surface); stroke: var(--series, var(--plot-0)); stroke-width: 2.5 }
+.function-plot .probe { fill: var(--inset, var(--color-sheet)); stroke: var(--series, var(--plot-0)); stroke-width: 2.5 }
 .plot-card .series-0 { --series: var(--plot-0) }
 .plot-card .series-1 { --series: var(--plot-1) }
 .plot-card .series-2 { --series: var(--plot-2) }
 .plot-card .series-3 { --series: var(--plot-3) }
 .plot-bar {
   display: flex;
-  height: 34px;
+  height: 38px;
   align-items: center;
   gap: 1px;
-  padding: 0 4px 0 11px;
-  border-top: 1px solid var(--color-line);
+  padding: 0 6px 0 14px;
   color: var(--color-soft);
   -webkit-user-select: none;
   user-select: none;
@@ -267,26 +564,15 @@
   display: grid;
   flex: none;
   place-items: center;
-  min-width: 26px;
-  height: 26px;
-  border-radius: 6px;
-  font: 500 12px/1 var(--font-sans);
+  min-width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  font: 540 12px/1 var(--font-sans);
   transition: background-color 110ms, color 110ms, opacity 110ms;
 }
-.plot-bar button[title="Reset view"] { padding: 0 8px }
+.plot-bar button[data-action="reset"] { padding: 0 8px }
 .plot-bar button:disabled { opacity: 0.4 }
 .plot-bar button:enabled:hover { background: var(--color-hover); color: var(--color-ink) }
 .plot-bar button:enabled:active { background: var(--color-press); color: var(--color-ink) }
 .plot-icon { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round }
 .plot-error { color: var(--color-warn); font-size: 13px }
-
-/* A physical key. The lower edge is the side of the cap. */
-.keycap {
-  display: inline-grid;
-  place-items: center;
-  border: 1px solid var(--color-edge);
-  background: var(--color-raised);
-  color: var(--color-ink);
-  font-family: var(--font-sans);
-  box-shadow: 0 1px 0 var(--color-edge);
-}

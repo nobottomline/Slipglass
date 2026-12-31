@@ -306,11 +306,11 @@ function interactive(spec: PlotSpec) {
     item.textContent = text
     readout.replaceChildren(item)
   }
-  function button(path: string, text: string, title: string, action: () => void) {
+  function button(path: string, text: string, label: string, action: () => void, kind?: string) {
     const el = document.createElement('button')
     el.type = 'button'
-    el.title = title
-    el.setAttribute('aria-label', title)
+    el.setAttribute('aria-label', label)
+    if (kind) el.dataset.action = kind
     if (path) {
       const icon = document.createElementNS(SVG, 'svg')
       icon.setAttribute('viewBox', '0 0 24 24')
@@ -326,7 +326,7 @@ function interactive(spec: PlotSpec) {
     return el
   }
   const out = button('M5 12h14', '', 'Zoom out', () => adjust(2))
-  const reset = button('', 'Reset', 'Reset view', () => replace(spec))
+  const reset = button('', 'Reset', 'Reset view', () => replace(spec), 'reset')
   const inside = button('M5 12h14M12 5v14', '', 'Zoom in', () => adjust(0.5))
   root.append(svg, bar)
 

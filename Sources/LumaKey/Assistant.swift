@@ -74,9 +74,6 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
   private var regenerating: Int?
   var clipboard = NSPasteboard.general
   var generation = UUID()
-  var confirmingVoice = false
-  private var voiceApproved = false
-  private var panelWasVisible = false
   var window: RecordingWindow?
   private let expired = AssistantError("Recording discarded after one minute.")
   private var configured = Settings.load() != nil
@@ -84,7 +81,7 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
   var canResearch = true
 
   var micAvailable: Bool {
-    !recording && !dictating && audio == nil && window == nil && !confirmingVoice
+    !recording && !dictating && audio == nil && window == nil
   }
   var hasChat: Bool {
     pendingQuestion?.images.isEmpty == false || !stoppedPrompt.isEmpty || !history.isEmpty
@@ -100,7 +97,7 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
   }
   var canSubmit: Bool {
     if acceptsSteer { return !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
-    return !busy && !confirmingVoice
+    return !busy
       && (!draftImages.isEmpty || !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
   }
 
@@ -167,8 +164,8 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
       canResearch: canResearch,
       status: status,
       error: problem,
-      confirmingVoice: confirmingVoice,
       callAppName: settings.call,
+      captureDisplay: settings.display,
       captureShortcut: setup.labels[.askScreen] ?? "",
       callShortcut: setup.labels[.askCall] ?? "",
       providerLabel: settings.provider,
@@ -371,14 +368,20 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
     case "quick.attachFiles":
       chooseQuickImages()
       return true
+    case "quick.capture":
+      captureScreen(usingDraft: true)
+      return true
+    case "quick.paste":
+      if !pasteImages(into: nil) { chooseQuickImages() }
+      return true
+    case "quick.recordCall":
+      voice()
+      return true
     case "quick.removeDraftImage":
       if let index = command.index { removeDraftImage(at: index) }
       return true
     case "quick.dictate":
       dictate()
-      return true
-    case "quick.approveVoice":
-      approveVoice()
       return true
     case "quick.stopRecording":
       stopRecording()
@@ -500,14 +503,11 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
     prior.automaticZoom = newValue.automaticZoom
     prior.alwaysCompatible = newValue.alwaysCompatible
     prior.menuIcon = newValue.menuIcon
-    prior.instantVoice = newValue.instantVoice
     prior.codexEffort = newValue.codexEffort
     prior.webSearch = newValue.webSearch
     prior.researchFolder = newValue.researchFolder
-    if settings.instantVoice != newValue.instantVoice { voiceApproved = false }
     if prior != newValue {
       clearChat()
-      voiceApproved = false
     }
     if settings.searchEnabled != newValue.searchEnabled || settings.effort != newValue.effort {
       endResearch()
@@ -531,8 +531,6 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
   }
 
   @objc func preferences() {
-    confirmingVoice = false
-    publishPanel()
     guard !audioActive && research?.dictating != true else {
       panel.present()
       return
@@ -559,8 +557,6 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
   @objc func toggle() {
     if panel.isVisible {
       panel.orderOut(nil)
-      confirmingVoice = false
-      publishPanel()
     } else {
       panel.present()
     }
@@ -579,7 +575,7 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
   }
 
   func pasteImages(into target: Research?) -> Bool {
-    guard target?.canAttach ?? (!busy && !confirmingVoice) else { return false }
+    guard target?.canAttach ?? !busy else { return false }
     do {
       guard let payload = try clipboard.imagePayload() else { return false }
       if let target {
@@ -597,7 +593,7 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
   }
 
   private func chooseQuickImages() {
-    guard quickChooser == nil, !busy, !confirmingVoice else { return }
+    guard quickChooser == nil, !busy else { return }
     let openPanel = NSOpenPanel()
     openPanel.level = NSWindow.Level(rawValue: panel.level.rawValue + 1)
     openPanel.allowsMultipleSelection = true
@@ -737,7 +733,6 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
   func clearChat(keepResearch: Bool = false) {
     if !keepResearch { endResearch() }
     stoppedPrompt = ""
-    confirmingVoice = false
     stopWork()
     history = []
     sourceRevision = UUID()
@@ -813,14 +808,8 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
       return
     }
     if importing { cancelImport(); return }
-    if !busy, !confirmingVoice, let research, !quickInFront || panel.frame.width >= 674 {
+    if !busy, let research, !quickInFront || panel.frame.width >= 674 {
       if research.running { research.stop() } else { endResearch() }
-      return
-    }
-    if confirmingVoice {
-      if !panelWasVisible { panel.orderOut(nil) }
-      confirmingVoice = false
-      publishPanel()
       return
     }
     if let index = regenerating {
@@ -920,6 +909,10 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
   }
 
   @objc func screen() {
+    captureScreen(usingDraft: false)
+  }
+
+  func captureScreen(usingDraft: Bool) {
     guard configured, prefs?.isVisible != true else {
       preferences()
       return
@@ -933,15 +926,16 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
       preferences()
       return
     }
-    let chatVisible = panel.isVisible && (!confirmingVoice || panelWasVisible)
-    confirmingVoice = false
+    let chatVisible = panel.isVisible
     let display = settings.display
     if panel.frame.width < 674 { research?.cancelMic() }
     quickInFront = true
     activePane = "quick"
     let prior = history.flatMap { $0.question.images }
     let old = pendingQuestion?.images ?? draftImages
-    let caption = !pendingCapture && pendingQuestion != nil && chatVisible ? pendingText : ""
+    let typed = usingDraft ? draft.trimmingCharacters(in: .whitespacesAndNewlines) : ""
+    let activeCaption = !pendingCapture && pendingQuestion != nil && chatVisible ? pendingText : ""
+    let caption = activeCaption.isEmpty ? typed : activeCaption
     let continuing = chatVisible && (!prior.isEmpty || !old.isEmpty || !captures.isEmpty)
     guard !continuing || old.count + prior.count + captures.count < 8 else {
       problem = "Eight pages captured. Start a new chat for more."
@@ -962,11 +956,13 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
       stopWork()
       sourceRevision = UUID()
       draftImages = old
+      if usingDraft && !typed.isEmpty { draft = "" }
       stoppedPrompt = ""
       busy = true
       problem = nil
       status = "Capturing…"
       pendingText = caption
+      pendingCapture = caption.isEmpty
       text = ""
       isStreamingQuick = false
       publishPanel(bumpQuickRevision: true)
@@ -978,6 +974,10 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return
       }
       id = begin("Capturing…")
+      if !typed.isEmpty {
+        pendingText = typed
+        pendingCapture = false
+      }
     }
     panel.present()
     captures.append(Task { try await capture(display) })
@@ -1024,14 +1024,6 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
   }
 
-  func approveVoice() {
-    guard confirmingVoice else { return }
-    confirmingVoice = false
-    voiceApproved = true
-    publishPanel()
-    voice()
-  }
-
   @objc func voice() {
     guard !dictating, research?.dictating != true else { return }
     guard configured, prefs?.isVisible != true else {
@@ -1062,18 +1054,11 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
       panel.present()
       return
     }
-    guard settings.instantVoice == true || voiceApproved else {
-      if !confirmingVoice { panelWasVisible = panel.isVisible }
-      confirmingVoice = true
-      publishPanel()
-      panel.present()
-      return
-    }
     startRecording(microphone: false)
   }
 
   func dictate() {
-    guard !busy && !confirmingVoice && research?.dictating != true else { return }
+    guard !busy && research?.dictating != true else { return }
     guard configured, prefs?.isVisible != true else {
       preferences()
       return

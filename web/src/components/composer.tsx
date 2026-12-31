@@ -31,7 +31,7 @@ interface ComposerProps {
   hidden: boolean
 }
 
-const LIMIT = 96
+const LIMIT = 116
 
 export function Composer(props: ComposerProps) {
   const { field, value, steering, busy, hidden } = props
@@ -53,21 +53,20 @@ export function Composer(props: ComposerProps) {
     return () => observer.disconnect()
   }, [field, value, hidden])
 
-  return <footer hidden={hidden} data-testid="composer" className="shrink-0 px-3 pb-3">
+  return <footer hidden={hidden} data-testid="composer">
     <div onMouseDown={event => {
       // The whole box is the text field, including its padding.
       if (event.target === event.currentTarget) {
         event.preventDefault()
         field.current?.focus()
       }
-    }} className={'rounded-[13px] border border-edge bg-raised p-[5px] transition-[border-color] duration-120 ' +
-      'focus-within:border-accent/65'}>
+    }} className="p-1.5">
       {props.attachments}
-      <div className="flex items-end gap-0.5">
+      <div className="flex items-end">
         {props.importing
-          ? <span className="grid size-[30px] shrink-0 place-items-center text-soft" role="status" aria-label="Adding files"><Spinner /></span>
+          ? <span className="grid size-8 shrink-0 place-items-center text-soft" role="status" aria-label="Adding files"><Spinner /></span>
           : <IconButton icon={Paperclip} label={props.attachLabel} tip="top" disabled={props.attachDisabled}
-              className="size-[30px] rounded-[8px]" onClick={props.onAttach} />}
+              className="size-8 rounded-full" onClick={props.onAttach} />}
         <textarea ref={field} rows={1} aria-label={props.label} placeholder={props.placeholder} value={value}
           onChange={event => props.onChange(event.target.value)}
           onKeyDown={event => {
@@ -75,19 +74,19 @@ export function Composer(props: ComposerProps) {
             event.preventDefault()
             props.onSubmit()
           }}
-          className={'block min-w-0 flex-1 resize-none bg-transparent px-1 py-[5px] text-lg text-ink outline-none select-text ' +
+          className={'block min-w-0 flex-1 resize-none bg-transparent px-1.5 py-1.5 text-lg text-ink outline-none select-text ' +
             'placeholder:whitespace-nowrap'} />
         {busy
-          ? <IconButton icon={Square} iconClass="size-3 fill-current" label="Stop" tip="top" className="size-[30px] rounded-[8px] text-ink"
+          ? <IconButton icon={Square} iconClass="size-3 fill-current" label="Stop" tip="top" className="size-8 rounded-full text-ink"
               onClick={props.onStop} />
-          : <IconButton icon={Mic} label="Dictate a message" tip="top" className="size-[30px] rounded-[8px]"
+          : <IconButton icon={Mic} label="Dictate a message" tip="top" className="size-8 rounded-full"
               disabled={props.dictateDisabled} onClick={props.onDictate} />}
         <Tooltip label={steering ? 'Steer this answer' : props.sendLabel} keys="↩" side="top">
           <Button variant={steering ? 'tint' : 'primary'} size="bare" aria-label={steering ? 'Steer' : props.sendLabel}
             data-testid="send" disabled={!props.canSubmit} onClick={props.onSubmit}
-            className={cn('ml-0.5 h-[30px] min-w-[30px] rounded-[8px]', props.sendText && 'pr-2 pl-3')}>
+            className={cn('ml-0.5 h-8 min-w-8 rounded-full', props.sendText && 'pr-2.5 pl-3.5')}>
             {props.sendText}
-            <ArrowUp size={16} strokeWidth={2} aria-hidden />
+            <ArrowUp size={17} strokeWidth={2.25} aria-hidden />
           </Button>
         </Tooltip>
       </div>
