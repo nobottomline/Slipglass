@@ -1,0 +1,9 @@
+@import "../styles/ui.css";
+@source "./**/*.{ts,tsx}";
+
+[data-hidden] *,
+[data-hidden] ::before,
+[data-hidden] ::after {
+  animation-duration: 0s !important;
+  animation-delay: 0s !important;
+}

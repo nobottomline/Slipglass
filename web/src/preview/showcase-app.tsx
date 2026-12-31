@@ -129,6 +129,9 @@ export function ShowcaseApp() {
         </TabsList>
       </Tabs>
       <div className="ml-auto flex items-center gap-1.5">
+        <Button asChild variant="tint">
+          <a href={`/explore.html?theme=${theme}`}>3 New Concepts</a>
+        </Button>
         <Button onClick={() => setRun(run + 1)}><RotateCcw size={14} strokeWidth={1.75} aria-hidden />Restart</Button>
         <Button className="w-[76px]" aria-label={theme === 'dark' ? 'Switch to light' : 'Switch to dark'}
           onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}>
