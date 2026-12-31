@@ -1,49 +1,66 @@
+<div align="center">
+
 # LumaKey
 
-LumaKey lives in the macOS menu bar. Send it a screenshot or a question from a call, and the answer opens in a floating panel.
+**An invisible macOS overlay and fast AI agent for live calls.**<br>
+Hidden from screenshots, screen recordings, and screen sharing in Zoom, Discord, and other apps. Answers from your screen or call audio without stealing focus.
 
-[Run from source](#run-from-source) · [User guide](docs/guide.md) · [Privacy](docs/guide.md#privacy) · [Testing](docs/testing.md) · [Design decisions](docs/decisions.md)
+[Run from source](#run-from-source) · [User guide](docs/guide.md) · [Screen sharing](docs/guide.md#sharing-a-monitor) · [Privacy](docs/guide.md#privacy) · [Testing](docs/testing.md) · [Design decisions](docs/decisions.md)
 
-![Quick solves sin x = cos x while Research plots both curves and marks their intersections](docs/images/lumakey.png)
+![LumaKey floating overlay on macOS with Quick on the left and Research on the right](docs/images/lumakey.png)
+
+</div>
 
 | Shortcut | What it does |
 | --- | --- |
-| <kbd>⌥ A</kbd> | Send the active window to your model |
-| <kbd>⌥ S</kbd> | Record audio from Zoom or Discord |
-| <kbd>⌥ Z</kbd> | Hide the panel or bring it back |
+| <kbd>⌥ A</kbd> | Send the active window (or display under the pointer) for an instant answer |
+| <kbd>⌥ S</kbd> | Record live call audio from Zoom or Discord (tap to start/stop, or hold and release) |
+| <kbd>⌥ Z</kbd> | Hide the overlay or bring the conversation back, even mid-answer |
 
-## Research
+## Invisible on screen shares and recordings
 
-In the example above, **Quick** finds where sin x and cos x intersect. Click the book below the answer to open **Research** with the same question.
+LumaKey floats over your work as a non-activating panel, so your active window keeps keyboard focus. Both the overlay and Settings are capture-protected at the macOS window level:
 
-> Plot both curves and mark the crossings.
+- **Hidden from capture:** stays out of macOS screenshots, screen recordings, and screen shares in Zoom, Discord, and other apps.
+- **Zoom and browser sharing:** turn on **Sharing compatibility** in **Settings → Sharing** (**While Zoom is open** with Zoom’s **Use Mac System Picker for screen sharing**, or **Always** for browser screen sharing).
+- **Hidden menu bar icon:** remove the menu bar icon while Zoom is open or hide it permanently. Open the overlay anytime with <kbd>⌥ Z</kbd>.
 
-Move the pointer along either curve to read its coordinates. Research can also check calculations with Python.
+## On a Zoom call
 
-To look up a formula in your lecture notes, choose a folder and ask where it appears. Click a citation to open the original page.
+Your camera is on, you’re sharing your screen, and a question is open in front of you. LumaKey stays invisible to everyone on the call while streaming answers right over your window.
 
-## Zoom
+- **Written question on screen:** press <kbd>⌥ A</kbd> to capture the active window and get an immediate answer in **Quick**.
+- **Spoken question on the call:** press <kbd>⌥ S</kbd> to record audio directly from the Zoom desktop app (excluding your microphone), then press <kbd>⌥ S</kbd> again to send, or hold and release. LumaKey transcribes up to a minute of audio and answers right away. Turn on **Start recording immediately** in Settings to skip the first-time confirmation. <kbd>Esc</kbd> discards the clip.
 
-To capture a spoken question, press **⌥ S** and click **Start Recording** if prompted. When the question ends, press **⌥ S** again. LumaKey sends the clip to your provider for transcription, then answers in **Quick**.
+For whole-display Zoom setup, see [Screen sharing](docs/guide.md#sharing-a-monitor).
 
-**Esc** discards the recording. Unsent clips expire after one minute.
+## On a Discord call
 
-## Discord
+You’re on a Discord call or streaming your screen when a multi-part worksheet arrives as photos, or someone asks a question over voice.
 
-A worksheet arrives as two photos. Open the first and press **⌥ A**. Leave the panel open, switch to the second photo and press **⌥ A** again. Quick reads both pages together.
+- **Steer mid-answer:** open a photo with four variants and press <kbd>⌥ A</kbd>. Only need the first one? Type `1` and press <kbd>Return</kbd> while the answer is still streaming. Quick redirects on the fly without waiting for the first reply to finish.
+- **Multi-page problems:** if the task continues on a second photo, leave the overlay open, switch to the next photo, and press <kbd>⌥ A</kbd> again (or paste images with <kbd>⌘ V</kbd>). Quick reads all pages together.
+- **Call audio and instant toggle:** press <kbd>⌥ S</kbd> for spoken questions from Discord, and <kbd>⌥ Z</kbd> anytime to hide or recall the overlay without losing your conversation.
 
-Only need the first of four variants? Type `1` and press **Return**, even while Quick is answering.
+## Go deeper with Research
+
+When a quick answer needs verification, click the book icon below it to open **Research** beside **Quick** with the same question and screenshots.
+
+- Run sandboxed **Python** or **Bash** to check calculations.
+- Plot interactive function graphs with hover coordinates and zoom.
+- Point Research at a folder of local PDFs, Markdown, or text notes and click any citation to open the original page.
 
 ## Run from source
 
-You’ll need macOS 15 or later, Swift 6.2 or later with the macOS SDK, Node.js 22+ and npm.
+You’ll need macOS 15 or later, Swift 6.2 or later with the macOS SDK, Node.js 22+, and npm.
 
 ```sh
 ./script/build_and_run.sh
 ```
 
-1. In **Settings → Answers**, choose **Codex subscription** if you’ve signed in to Codex CLI with ChatGPT. For an **OpenAI-compatible API**, enter the base URL, key and model.
-2. In **Overview**, allow **Screen & System Audio Recording**.
-3. In **Shortcuts**, select the Zoom or Discord desktop app for call audio. Click **Save**.
+1. In **Settings → Answers**, choose **Codex subscription** (signed in to Codex CLI with ChatGPT) or an **OpenAI-compatible API** with your base URL, key, and model (including OpenRouter and DeepSeek).
+2. In **Settings → Overview**, allow **Screen & System Audio Recording**.
+3. In **Settings → Shortcuts**, select **Zoom** or **Discord** for call audio.
+4. In **Settings → Sharing**, set your **Sharing compatibility** and **Menu bar icon** preferences, then click **Save**.
 
-[Setup guide](docs/guide.md#build-and-launch) · [Call audio and dictation](docs/guide.md#call-audio-and-dictation) · [Screen sharing](docs/guide.md#sharing-a-monitor)
+[Setup guide](docs/guide.md#build-and-launch) · [Call audio and dictation](docs/guide.md#call-audio-and-dictation) · [Screen sharing](docs/guide.md#sharing-a-monitor) · [Testing](docs/testing.md)
