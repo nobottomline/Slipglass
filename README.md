@@ -12,12 +12,39 @@ your draft. Use the pencil to clear the conversation. A new screenshot or
 call recording starts a separate conversation. Changing providers or credentials
 also clears the current task.
 
-The two icons below each completed answer apply to that answer only.
+The controls below an answer apply to that answer only.
 Copy puts the selected answer on the clipboard, including its original Markdown
 and LaTeX. The circular arrows request another answer to the same question.
 When there are multiple versions, use the arrows next to the counter to switch.
 Each version keeps its own follow-ups. Cancelling a retry keeps the current
 answer and draft.
+
+## Research a question
+
+With Codex selected, click the book below an answer to check it in a separate
+conversation. The book in the title bar starts from the latest answer, or
+opens a blank question if the chat is empty. Nothing is sent until you press
+**Start** or submit a question. Research uses High reasoning or your chosen
+Extra High or Max. It uses additional Codex quota.
+
+Choose **Choose folder** to work with one course. The macOS folder picker
+can appear on a shared screen. Pick a folder containing only material you
+want Codex to use. LumaKey reads its PDF, Markdown and plain text files,
+including subfolders, into a temporary index on this Mac. Once you submit,
+Codex can request file names, excerpts, text sections, page previews and
+full page images. Web search stays off for this conversation. Without a
+folder, Research follows your web search setting.
+
+Click the step count to see what the agent did. Click a numbered reference
+or a file under the answer to check the page in place. A page button confirms
+the page was opened. Check the original for accuracy. For text files, page
+numbers refer to sections of up to 4,500 characters.
+
+Research receives the selected chat up to that answer and any available
+original screenshot. It never replays audio. Stop cancels the current turn
+and restores the prompt. Option Z hides both panes together. Closing Research,
+starting a new capture or changing the source answer discards the research
+conversation and folder. Choose the folder again to pick up file changes.
 
 ## Try it
 
@@ -144,6 +171,11 @@ system dialogs and other macOS controls can still appear.
 also sends synthetic speech using the local ChatGPT account and consumes quota.
 `LUMA_CHECK_SEARCH=1 swift test --filter liveSearchAndEffort` uses the same
 account to check a real web search and a follow-up at a different effort.
+`LUMA_CHECK_COURSE=1 swift test --filter liveCourse` sends a synthetic scanned
+lecture to Codex and checks the revised rule, page and follow-up.
+`./script/verify_research.sh` uses the same account and a generated PDF to
+exercise the app, including visible page content, cancellation and resizing.
+Both checks consume Codex quota.
 `./script/build_and_run.sh --verify` opens a temporary app instance, checks math rendering,
 sanitization and panel hiding, then exits. `--demo` opens an example without sending a question.
 

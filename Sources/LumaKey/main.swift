@@ -45,6 +45,33 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
   @Published var recording = false
   @Published var status = "Ready"
   let renderer = Renderer()
+  @Published private(set) var research: Research?
+
+  @discardableResult func showResearch(at index: Int? = nil) -> Bool {
+    guard !busy, !settings.api, prefs?.isVisible != true else { return false }
+    let target = index ?? history.count - 1
+    if let research, research.anchor == target { return true }
+    guard target == -1 || history.indices.contains(target) else { return false }
+    let turns = history.prefix(target + 1)
+    let transcript = turns.map { "User: " + $0.userText + "\nUnverified answer: " + $0.answer }
+      .joined(separator: "\n")
+    var input: (Question, String?) = (.text(transcript), nil)
+    if !lostAttachment, case .png(let data) = turns.first?.question { input = (.png(data), transcript) }
+    let subject = turns.last.map { $0.userText.isEmpty ? (input.1 == nil ? "Earlier answer · text only" : "Captured question") : $0.userText } ?? ""
+    let next = Research(settings: settings, anchor: target, snapshot: input, subject: subject)
+    next.close = { [weak self] in self?.endResearch() }
+    research?.shutdown()
+    panel.expand()
+    research = next
+    return true
+  }
+
+  func endResearch() {
+    guard let research else { return }
+    research.shutdown()
+    self.research = nil
+    panel.collapse()
+  }
   lazy var panel = AnswerPanel(view: AnswerView(app: self))
   let setup = SetupStatus()
   var apiProvider: (Settings) throws -> HTTPProvider = { settings in
@@ -87,8 +114,10 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
       guard let self, revision == self.renderer.revision else { return false }
       return self.act(action, at: index)
     }
+    renderer.canResearch = !settings.api || verify || CommandLine.arguments.contains("--demo")
     panel.escape = { [weak self] in self?.cancel() }
     panel.didHide = { [weak self] in
+      self?.research?.dismissChooser()
       guard let self, self.item == nil, self.audio != nil || self.recording else { return }
       self.cancelRecording()
     }
@@ -188,6 +217,7 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
     return false
   }
   func applicationWillTerminate(_ notification: Notification) {
+    endResearch()
     setup.shortcuts.stop()
     stopWork()
   }
@@ -265,6 +295,12 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
   }
   #if SETUP_CHECK
     var testZoom: NSRunningApplication?
+
+    func setStudyFixture(_ question: String, _ answer: String) {
+      text = answer
+      history = [Exchange(question: .text(question), answer: answer)]
+      renderer.restore(history)
+    }
   #endif
   private var runningZoom: NSRunningApplication? {
     #if SETUP_CHECK
@@ -307,7 +343,7 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
   }
 
   private var hasZoomContent: Bool {
-    hasChat || !draft.isEmpty || problem != nil || busy || recording || audio != nil
+    research != nil || hasChat || !draft.isEmpty || problem != nil || busy || recording || audio != nil
   }
 
   func confirmZoomSession(
@@ -399,6 +435,10 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
       clearChat()
       voiceApproved = false
     }
+    if settings.searchEnabled != newValue.searchEnabled || settings.effort != newValue.effort {
+      endResearch()
+    }
+    renderer.canResearch = !newValue.api
     settings = newValue
     configured = true
     prefs?.makeFirstResponder(nil)
@@ -453,6 +493,7 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
     }
   }
   func clearChat() {
+    endResearch()
     confirmingVoice = false
     stopWork()
     history = []
@@ -470,6 +511,10 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
   }
 
   @objc func cancel() {
+    if !busy, !confirmingVoice, let research {
+      if research.running { research.stop() } else { endResearch() }
+      return
+    }
     if dictating {
       endDictation(generation)
       return
@@ -822,10 +867,12 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
     }
     guard !busy else { return false }
     switch action {
+    case "research": return showResearch(at: index)
     case "previous", "next":
       guard Exchange.select(in: &history, at: index, offset: action == "next" ? 1 : -1) else {
         return false
       }
+      if let research, index <= research.anchor { endResearch() }
       codex?.cancel()
       codex = nil
       problem = nil
@@ -888,6 +935,7 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
         else {
           throw AssistantError("Could not generate another answer.")
         }
+        if let research, index <= research.anchor { endResearch() }
         codex?.cancel()
         codex = replacement
         if !settings.api && hasAttachment {

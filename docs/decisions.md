@@ -45,8 +45,8 @@ The one-minute deadline discards the buffer. Cancellation cannot retract data al
 The Codex path starts an ephemeral, read-only thread at capture time so setup can overlap
 recording. It uses the installed CLI over standard I/O and does not read login tokens.
 The CLI previously requested Documents access. Give each process its own empty
-temporary working directory. Start the thread there with no environments or
-dynamic tools and with explicit instructions. Disable memories and external
+temporary working directory. Quick answers start there with explicit instructions,
+no environments and no dynamic tools. Disable memories and external
 memory import. These experimental options were tested with CLI 0.179.0.
 This is not an OS isolation boundary. Use a trusted CLI configuration. A retry uses a separate process until the new answer succeeds. Low and Medium turns without search have a 90-second deadline. Allow five minutes for High or web search and fifteen for Extra High or Max. No API fallback occurs on quota or login failure.
 
@@ -216,3 +216,42 @@ switch. Ignore commentary deltas and show search progress only on a real
 webSearch item. Treat all Markdown as untrusted. Keep web content outside
 the answer view. Only a clicked HTTPS link without credentials can open
 in the system browser.
+
+
+### Course research in 0.4.0
+
+Keep the system integration and existing conversation native. A second
+WKWebView hosts a bundled React interface inside the same panel. The
+research conversation can stream and open a page while preserving the
+first answer and draft. The panes share one visibility policy and collapse
+to the research view when the available width is below 674 points.
+Changing an earlier version or resetting the task cancels dependent work.
+The content process receives display state and can request an opened page
+by message index and source ID. It cannot choose a filesystem path.
+
+A separate ephemeral Codex App Server thread owns the investigation.
+With a folder selected, require isolated dynamic tools, a read-only sandbox
+and no approvals before submitting the question. The five host functions
+list documents, search, preview, read a page and calculate. This keeps the
+app independent of an installed coding UI, general-purpose shell commands
+and user MCP servers. Fail closed on a missing index. There is no automatic
+switch from a failed course lookup to web search. Never insert the course
+answer into the quick conversation. A folder snapshot remains in memory
+until the user closes Research or replaces the task.
+
+Read regular files through no-follow descriptors. Skip hidden files, links,
+packages and locked documents. Limit each snapshot to 12,000 entries,
+160 documents, 4,000 pages and 192 MiB of input. A single file is limited
+to 64 MiB and UTF-8 text to 4 MB. PDFKit supplies up to 16,000 characters
+per page. Vision indexes up to 32 sparse pages in English, Ukrainian and
+Russian when those recognition languages are available. SQLite FTS5 indexes
+terms and prefixes in memory. Search can miss diagrams and formulas.
+The agent can inspect page images directly, including pages beyond the OCR
+limit. Budget 16 calls and 12 images per turn. Calculation uses bounded
+floating-point arithmetic, with no scripts or external processes.
+
+Tool results and model output are untrusted. Bind citations only to pages
+read from this snapshot, including earlier turns that checked the same page.
+Keep previews and search hits separate from opened pages. Disable outbound
+links for course replies. Closing the source viewer returns to the same scroll
+position. Opening a source never makes another model request.

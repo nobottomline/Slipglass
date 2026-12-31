@@ -38,9 +38,9 @@ public final class CodexSession: Sendable {
   }
 
   public convenience init(
-    prompt: String, model: String, webSearch: Bool = false, executable: URL? = installed
+    prompt: String, model: String, webSearch: Bool = false, study: StudyTools? = nil, executable: URL? = installed
   ) {
-    self.init(prompt: prompt, model: model, webSearch: webSearch, executable: executable, catalog: false)
+    self.init(prompt: prompt, model: model, webSearch: webSearch && study == nil, executable: executable, catalog: false, study: study)
   }
 
   public static func supportedEfforts(for model: String) async throws -> [ReasoningEffort] {
@@ -59,7 +59,7 @@ public final class CodexSession: Sendable {
     } onCancel: { session.cancel() }
   }
 
-  private init(prompt: String, model: String, webSearch: Bool, executable: URL?, catalog: Bool) {
+  private init(prompt: String, model: String, webSearch: Bool, executable: URL?, catalog: Bool, study: StudyTools? = nil) {
     self.webSearch = webSearch
     let sink = output.continuation
     let stream = input.stream
@@ -70,7 +70,7 @@ public final class CodexSession: Sendable {
         guard let executable else {
           throw AssistantError("Install Codex CLI and sign in with ChatGPT.")
         }
-        try await Self.run(stream, sink, prompt, model, executable, p, webSearch: webSearch, catalog: catalog)
+        try await Self.run(stream, sink, prompt, model, executable, p, webSearch: webSearch, catalog: catalog, study: study)
         sink.finish()
       } catch {
         sink.finish(
@@ -136,7 +136,7 @@ public final class CodexSession: Sendable {
   private static func run(
     _ stream: AsyncStream<Turn>, _ sink: AsyncThrowingStream<Event, Error>.Continuation,
     _ prompt: String, _ model: String, _ url: URL, _ p: Process,
-    webSearch: Bool, catalog: Bool
+    webSearch: Bool, catalog: Bool, study: StudyTools?
   ) async throws {
     let input = Pipe()
     let output = Pipe()
@@ -241,6 +241,10 @@ public final class CodexSession: Sendable {
         "baseInstructions": "Answer only from this conversation. Never invoke tools.",
         "developerInstructions": prompt,
       ]
+      if study != nil {
+        options["dynamicTools"] = StudyTools.definitions
+        options["baseInstructions"] = StudyTools.instructions
+      }
       if webSearch {
         // Native search is unavailable in dynamic-tools-only threads. Disable
         // each inherited MCP registration and verify the live thread before input.
@@ -269,6 +273,19 @@ public final class CodexSession: Sendable {
         let line = bytes[..<nl]
         bytes.removeSubrange(...nl)
         guard let obj = try JSONSerialization.jsonObject(with: line) as? JSON else { throw failed }
+        // Server request IDs are independent of the client's request counter.
+        if obj["method"] as? String == "item/tool/call" {
+          guard let study, let turnID, let id = obj["id"], id is Int || id is String,
+            let params = obj["params"] as? JSON else { throw failed }
+          let reply = try await study.execute(
+            JSONSerialization.data(withJSONObject: params), thread: thread, turn: turnID)
+          let result = try JSONSerialization.jsonObject(with: JSONEncoder().encode(reply))
+          var encoded = try JSONSerialization.data(withJSONObject: ["id": id, "result": result])
+          encoded.append(10)
+          try Task.checkCancellation()
+          try writer.write(contentsOf: encoded)
+          continue
+        }
         if let id = obj["id"] as? Int {
           guard let result = obj["result"] as? JSON else {
             if id == 4 {
@@ -312,6 +329,13 @@ public final class CodexSession: Sendable {
             try startThread(disabledServers: servers.mapValues { _ in ["enabled": false] })
           case 4:
             guard let id = (result["thread"] as? JSON)?["id"] as? String else { throw failed }
+            if study != nil {
+              guard result["isolatedDynamicTools"] as? Bool == true,
+                (result["sandbox"] as? JSON)?["type"] as? String == "readOnly",
+                result["approvalPolicy"] as? String == "never" else {
+                throw AssistantError("This CLI cannot isolate course tools. Update Codex and try again.")
+              }
+            }
             thread = id
             if webSearch {
               guard (result["sandbox"] as? JSON)?["type"] as? String == "readOnly",
@@ -333,6 +357,7 @@ public final class CodexSession: Sendable {
             try submit(question)
           case turnRequest:
             guard let id = (result["turn"] as? JSON)?["id"] as? String else { throw failed }
+            await study?.beginTurn()
             turnID = id
           default: break
           }

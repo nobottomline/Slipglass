@@ -32,6 +32,7 @@ import WebKit
   private var user = ""
   private(set) var revision = 0
   let actions = MessageActions()
+  var canResearch = false
   private var selection = 0
   private var versions = 1
   private var anchor = -1
@@ -123,9 +124,9 @@ import WebKit
     let prior = revision == sentRevision ? [] : previous
     sentRevision = revision
     web.callAsyncJavaScript(
-      "await window.mathReady; window.showThread(revision, previous, user, text, final, selection, versions, anchor)",
+      "await window.mathReady; window.canResearch = research; window.showThread(revision, previous, user, text, final, selection, versions, anchor)",
       arguments: [
-        "revision": revision, "previous": prior, "selection": selection, "versions": versions,
+        "research": canResearch, "revision": revision, "previous": prior, "selection": selection, "versions": versions,
         "anchor": anchor, "user": user, "text": text, "final": finished,
       ], in: nil, in: .page, completionHandler: nil)
   }
@@ -153,8 +154,50 @@ struct WebAnswer: NSViewRepresentable {
       }
       return true
     }
+    if event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
+      let editor = firstResponder as? NSView {
+      var view: NSView? = editor
+      while let candidate = view {
+        if candidate is WKWebView {
+          if event.charactersIgnoringModifiers == "z", let undo = editor.undoManager {
+            undo.undo()
+            return true
+          }
+          let actions = ["a": "selectAll:", "x": "cut:", "c": "copy:", "v": "paste:"]
+          if let key = event.charactersIgnoringModifiers, let action = actions[key],
+            editor.tryToPerform(NSSelectorFromString(action), with: nil) { return true }
+          break
+        }
+        view = candidate.superview
+      }
+    }
     return super.performKeyEquivalent(with: event)
   }
+  private var compactSize: NSSize?
+  private(set) var researchOnLeft = false
+
+  func expand() {
+    guard compactSize == nil, let area = screen?.visibleFrame else { return }
+    compactSize = frame.size
+    researchOnLeft = frame.minX - area.minX > area.maxX - frame.maxX
+    resize(to: NSSize(width: max(840, frame.width * 2), height: max(530, frame.height)), in: area)
+  }
+
+  func collapse() {
+    guard let size = compactSize else { return }
+    compactSize = nil
+    if let area = screen?.visibleFrame { resize(to: size, in: area) }
+  }
+
+  private func resize(to size: NSSize, in area: NSRect) {
+    let w = min(size.width, area.width)
+    let h = min(size.height, area.height)
+    let x = researchOnLeft ? frame.maxX - w : frame.minX
+    let rect = NSRect(x: max(area.minX, min(x, area.maxX - w)),
+                      y: max(area.minY, min(frame.maxY - h, area.maxY - h)), width: w, height: h)
+    setFrame(rect, display: true)
+  }
+
   override func cancelOperation(_ sender: Any?) { escape?() }
   var escape: (() -> Void)?
   var didHide: (() -> Void)?
@@ -206,7 +249,23 @@ struct AnswerView: View {
       if app.confirmingVoice {
         voiceConsent
       } else {
-        conversation
+        GeometryReader { geo in
+          let split = geo.size.width >= 674
+          let single = app.research != nil && !split
+          HStack(spacing: 0) {
+            if let research = app.research, app.panel.researchOnLeft {
+              ResearchView(study: research).id(ObjectIdentifier(research))
+              if split { Divider() }
+            }
+            if !single {
+              conversation.frame(width: app.research == nil ? geo.size.width : floor(geo.size.width / 2))
+            }
+            if let research = app.research, !app.panel.researchOnLeft {
+              if split { Divider() }
+              ResearchView(study: research).id(ObjectIdentifier(research))
+            }
+          }.frame(width: geo.size.width, height: geo.size.height)
+        }
       }
     }.frame(maxWidth: .infinity, maxHeight: .infinity)
       .background(Color(nsColor: .windowBackgroundColor))
@@ -270,6 +329,14 @@ struct AnswerView: View {
           } label: {
             Image(systemName: "stop.circle")
           }.accessibilityLabel("Cancel")
+        }
+        if !app.settings.api {
+          Button {
+            if app.research == nil { app.showResearch() } else { app.endResearch() }
+          } label: {
+            Image(systemName: app.research == nil ? "book" : "book.fill")
+              .frame(width: 18).foregroundStyle(app.research == nil ? Color.primary : .teal)
+          }.disabled(app.busy).help(app.research == nil ? "Research" : "Close research")
         }
         Button {
           app.clearChat()

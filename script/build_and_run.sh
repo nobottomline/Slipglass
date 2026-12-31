@@ -19,7 +19,10 @@ cp Assets/Info.plist "$contents"
 cp -R "$bin/KeyboardShortcuts_KeyboardShortcuts.bundle" "$contents/Resources/"
 cp Assets/answer.* node_modules/marked/lib/marked.umd.js node_modules/dompurify/dist/purify.min.js node_modules/katex/dist/katex.min.{js,css} "$contents/Resources/"
 cp -R node_modules/katex/dist/fonts "$contents/Resources/"
-for dep in katex marked dompurify; do cp "node_modules/$dep/LICENSE" "$contents/Resources/$dep-LICENSE"; done
+cp Assets/research.{html,css} "$contents/Resources/"
+node_modules/.bin/esbuild Assets/research.jsx --bundle --jsx=automatic --minify --target=safari18 \
+  --outfile="$contents/Resources/research.js"
+for dep in katex marked dompurify react react-dom scheduler lucide-react; do cp "node_modules/$dep/LICENSE" "$contents/Resources/$dep-LICENSE"; done
 cp .build/checkouts/KeyboardShortcuts/license "$contents/Resources/KeyboardShortcuts-LICENSE"
 codesign --force --sign "${LUMA_SIGN_IDENTITY:--}" "$app"
 codesign --verify --strict "$app"

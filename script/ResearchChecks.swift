@@ -1,0 +1,238 @@
+import AppKit
+import LumaCore
+import PDFKit
+import WebKit
+
+@MainActor func probeShortcuts() -> Never { exit(2) }
+
+// This QA target never registers hotkeys, captures the display or reads user files.
+extension Assistant {
+  func runSetupChecks() {
+    let directory = Bundle.main.bundleURL.deletingLastPathComponent()
+    let course = directory.appendingPathComponent("Field notes", isDirectory: true)
+    let report = directory.appendingPathComponent("report")
+    Task { @MainActor in
+      var stage = "fixture"
+      defer {
+        try? Data(stage.utf8).write(to: report)
+        NSApp.terminate(nil)
+      }
+      do {
+        let failure = CocoaError(.coderInvalidValue)
+        @MainActor func wait(_ label: String, until: @MainActor () async -> Bool) async throws {
+          stage = label
+          let deadline = ContinuousClock.now + .seconds(label == "finish" ? 150 : 30)
+          try? Data(label.utf8).write(to: report)
+          while !(await until()) {
+            if ContinuousClock.now > deadline { throw failure }
+            try await Task.sleep(for: .milliseconds(60))
+          }
+        }
+        @MainActor func js(_ web: WKWebView, _ code: String) async -> Bool {
+          await withCheckedContinuation { completion in
+            web.callAsyncJavaScript(code, arguments: [:], in: nil, in: .page) { result in
+              completion.resume(returning: (try? result.get() as? Bool) == true)
+            }
+          }
+        }
+        try FileManager.default.createDirectory(at: course, withIntermediateDirectories: false)
+        let pdf = PDFDocument()
+        for (label, rule) in [
+          ("Original rule", "K = 4x + y"), ("Revised rule", "K = 7x - 2y + 13"),
+        ] {
+          let image = NSImage(size: NSSize(width: 780, height: 460), flipped: false) { rect in
+            NSColor.white.setFill()
+            rect.fill()
+            for (str, y, size) in [("Kestrel score", 320, 54), (label, 239, 38), (rule, 112, 46)] {
+              (str as NSString).draw(
+                at: NSPoint(x: 60, y: y),
+                withAttributes: [
+                  .font: NSFont.systemFont(ofSize: CGFloat(size)), .foregroundColor: NSColor.black,
+                ])
+            }
+            return true
+          }
+          guard let page = PDFPage(image: image) else { throw failure }
+          pdf.insert(page, at: pdf.pageCount)
+        }
+        guard pdf.write(to: course.appendingPathComponent("Scoring rules.pdf")) else {
+          throw failure
+        }
+
+        var opts = Settings()
+        opts.instructions = "In English, give a short answer. Use display math for the calculation."
+        opts.webSearch = true
+        settings = opts
+        renderer.canResearch = true
+        panel.appearance = NSAppearance(named: .aqua)
+        panel.present()
+        let size = panel.frame.size
+        let query = "Find the Kestrel score for x = 5 and y = 4 using the revised rule."
+        let baseline =
+          "I need the revised scoring rule to calculate the result. Can you share the formula?"
+        setStudyFixture(query, baseline)
+        draft = "Check the units"
+        try await wait("quick action") {
+          await js(self.renderer.web, "return !!document.querySelector('.research:enabled')")
+        }
+        guard
+          await js(
+            renderer.web, "await document.querySelector('.research').onclick(); return true"),
+          let side = research, side.anchor == 0
+        else { throw failure }
+        let web = side.web
+        try await wait("research UI") {
+          await js(
+            web,
+            "return !!document.querySelector('.choose') && innerWidth >= 330 && !!document.querySelector('.context')"
+          )
+        }
+        try await snapshot(directory.appendingPathComponent("research-start.png"))
+        let empty = directory.appendingPathComponent("Empty")
+        try FileManager.default.createDirectory(at: empty, withIntermediateDirectories: false)
+        side.load(empty)
+        try await wait("index failure") { !side.running }
+        guard side.state.phase == "blocked", !side.state.web,
+          await js(
+            web,
+            "return !await window.webkit.messageHandlers.study.postMessage({command:'send',text:'test'})"
+          )
+        else { throw failure }
+        side.load(course)
+        side.stop()
+        guard side.state.phase == "blocked", !side.state.web else { throw failure }
+        side.load(course)
+        try await wait("course index") { !side.running }
+        guard !side.state.folder.isEmpty, !side.state.web else { throw failure }
+        try await wait("course controls") {
+          await js(
+            web,
+            "return !!document.querySelector('.folder') && !!document.querySelector('footer button:enabled[title=\"Start research\"]')"
+          )
+        }
+        stage = "send"
+        guard await js(web, "document.querySelector('footer button').click(); return true") else {
+          throw failure
+        }
+        try await wait("run") { !side.state.messages.isEmpty || !side.state.error.isEmpty }
+        try await wait("finish") { !side.running }
+        guard let first = side.state.messages.first, first.answer.contains("40"),
+          first.sources.contains(where: { $0.page == 2 }), !first.incomplete, history.count == 1,
+          history.first?.answer == baseline, draft == "Check the units"
+        else { throw failure }
+        try await wait("evidence") {
+          await js(
+            web,
+            """
+            await document.fonts.ready;
+            return !!document.querySelector('.sources button') && !!document.querySelector('.cite')
+              && !!document.querySelector('.katex') && !document.querySelector('.unrendered')
+              && document.documentElement.scrollWidth <= innerWidth && !document.querySelector('.spin')
+            """)
+        }
+        try await snapshot(directory.appendingPathComponent("research.png"))
+        guard
+          await js(
+            web,
+            """
+            document.querySelector('.work').click();
+            [...document.querySelectorAll('.sources button')].find(b=>b.textContent.includes('p. 2')).click();
+            return true
+            """)
+        else { throw failure }
+        try await wait("open scanned image") {
+          await js(
+            web,
+            """
+            const image = document.querySelector('.paper canvas')
+            if (!image || image.width < 1000) return false
+            const canvas = document.createElement('canvas')
+            const ctx = canvas.getContext('2d')
+            ctx.drawImage(image, 0, 0, 300, 150)
+            return ctx.getImageData(0,0,300,150).data.filter((n,i)=>i%4===0 && n<140).length > 80
+            """)
+        }
+        try await wait("visible page") {
+          guard let image = try? await web.takeSnapshot(configuration: nil),
+            let bytes = image.tiffRepresentation, let bitmap = NSBitmapImageRep(data: bytes)
+          else { return false }
+          var ink = 0
+          for y in stride(from: 75, to: min(285, bitmap.pixelsHigh), by: 3) {
+            for x in stride(from: 25, to: min(335, bitmap.pixelsWide), by: 3) {
+              if let pixel = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.sRGB),
+                pixel.redComponent < 0.5
+              {
+                ink += 1
+              }
+            }
+          }
+          return ink > 50
+        }
+        try await snapshot(directory.appendingPathComponent("research-page.png"))
+        guard await js(web, "document.querySelector('.viewer button').click();return true") else {
+          throw failure
+        }
+        try await wait("return") {
+          await js(
+            web,
+            "return !document.querySelector('.viewer') && !!document.querySelector('section > ol')")
+        }
+        stage = "refuse unknown page"
+        guard
+          await js(
+            web,
+            "return !await window.webkit.messageHandlers.study.postMessage({command:'page',index:0,text:'D99:8'})"
+          )
+        else { throw failure }
+        panel.appearance = NSAppearance(named: .darkAqua)
+        try await wait("dark") {
+          await js(web, "return matchMedia('(prefers-color-scheme: dark)').matches")
+        }
+        try await snapshot(directory.appendingPathComponent("research-dark.png"))
+        panel.setContentSize(NSSize(width: 333, height: 440))
+        try await wait("compact") {
+          await js(
+            web,
+            "return innerWidth===333 && document.documentElement.scrollWidth<=333 && !!document.querySelector('.sources')"
+          )
+        }
+        guard
+          await js(
+            web,
+            """
+            const field = document.querySelector('textarea')
+            Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(field, 'Check again')
+            field.dispatchEvent(new Event('input', {bubbles:true}))
+            return true
+            """)
+        else { throw failure }
+        try await wait("submit follow-up") {
+          await js(web, "return !!document.querySelector('footer button:enabled')")
+        }
+        guard await js(web, "document.querySelector('footer button').click();return true") else {
+          throw failure
+        }
+        try await wait("running follow-up") { side.running }
+        cancel()
+        try await wait("restored research draft") {
+          await js(web, "return document.querySelector('textarea').value==='Check again'")
+        }
+        guard side.state.messages.count == 1, side.state.messages[0].answer == first.answer else {
+          throw failure
+        }
+        toggle()
+        guard !panel.isVisible, research === side else { throw failure }
+        toggle()
+        guard panel.isVisible,
+          await js(web, "document.querySelector('[title=\"Close research\"]').click();return true")
+        else { throw failure }
+        try await wait("dismiss") { self.research == nil && self.panel.frame.size == size }
+        guard draft == "Check the units" else { throw failure }
+        stage =
+          "PASS research, course tools, scanned PDF pixels, citations, formula, dark, narrow, blocked index, cancel, hide, restore\n"
+      } catch {
+        stage = "FAIL " + stage + "\n"
+      }
+    }
+  }
+}

@@ -23,7 +23,7 @@ extension Assistant {
             const main=document.querySelector('main');
             if(!await window.mathReady) return false;
             const saved=main.innerHTML;
-            if(main.querySelectorAll('.actions button').length !== 2) return false;
+            if(main.querySelectorAll('.actions button').length !== 3 || !main.querySelector('.research')) return false;
             if(main.querySelectorAll('.katex').length!==5) return false;
             showAnswer(String.raw`\[\begin{pmatrix}1&0\\0&1\end{pmatrix}\]`,true);
             const sides=main.querySelectorAll('.delimsizing');
@@ -92,7 +92,7 @@ extension Assistant {
       }
     }
   }
-  private func snapshot(_ file: URL) async throws {
+  func snapshot(_ file: URL) async throws {
     let webImage = try await renderer.web.takeSnapshot(configuration: nil)
     guard let panelView = panel.contentView?.subviews.first else {
       throw CocoaError(.coderInvalidValue)
@@ -110,6 +110,10 @@ extension Assistant {
     var frame = renderer.web.convert(renderer.web.bounds, to: panelView)
     if panelView.isFlipped { frame.origin.y = panelView.bounds.height - frame.maxY }
     let webRect = frame
+    let studyImage = try await research?.web.takeSnapshot(configuration: nil)
+    var bounds = research.map { $0.web.convert($0.web.bounds, to: panelView) } ?? .zero
+    if panelView.isFlipped { bounds.origin.y = panelView.bounds.height - bounds.maxY }
+    let studyRect = bounds
     let snapshot = NSImage(size: panelView.bounds.size, flipped: false) { rect in
       background.setFill()
       rect.fill()
@@ -117,6 +121,10 @@ extension Assistant {
       background.setFill()
       webRect.fill()
       webImage.draw(in: webRect, from: .zero, operation: .sourceOver, fraction: 1)
+      if let studyImage {
+        NSBezierPath(roundedRect: rect.insetBy(dx: 1, dy: 1), xRadius: 14, yRadius: 14).addClip()
+        studyImage.draw(in: studyRect, from: .zero, operation: .sourceOver, fraction: 1)
+      }
       return true
     }
 

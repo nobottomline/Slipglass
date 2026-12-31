@@ -84,6 +84,7 @@ const icons = {
   copy: '<rect x="8" y="8" width="13" height="13" rx="3"/><path d="M16 8V6a3 3 0 0 0-3-3H6a3 3 0 0 0-3 3v7a3 3 0 0 0 3 3h2"/>',
   copied: '<path d="m4 12 5 5L20 6"/>',
   retry: '<path d="M20.5 10a8.5 8.5 0 0 0-14.7-4L3.5 8.5m0-5v5h5M3.5 14a8.5 8.5 0 0 0 14.7 4l2.3-2.5m0 5v-5h-5"/>',
+  research: '<path d="M12 6c-3-2-6-2-10-1v14c4-1 7-1 10 1 3-2 6-2 10-1V5c-4-1-7-1-10 1v14"/>',
   previous: '<path d="m15 6-6 6 6 6"/>',
   next: '<path d="m9 6 6 6-6 6"/>'
 };
@@ -112,7 +113,7 @@ function actions(article, index, selected, count) {
     let reset;
     item.onclick = async () => {
       if (item.disabled || id !== revision) return;
-      if (action !== 'copy') {
+      if (action !== 'copy' && action !== 'research') {
         setBusy(true);
         if (action === 'retry') item.classList.add('working');
       }
@@ -135,6 +136,7 @@ function actions(article, index, selected, count) {
   }
   button('copy', 'Copy answer');
   button('retry', 'Regenerate answer');
+  if (window.canResearch) button('research', 'Research this answer');
   if (count > 1) {
     button('previous', 'Previous version', selected === 0);
     row.append((selected + 1) + ' / ' + count);
