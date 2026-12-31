@@ -16,7 +16,7 @@ export function Select<T extends string>({ value, onChange, options, label, disa
   return <Primitive.Root value={value} onValueChange={next => onChange(next as T)} disabled={disabled}>
     <Primitive.Trigger aria-label={label} data-testid={testId}
       className={cn('press inline-flex h-7 max-w-full shrink-0 items-center justify-between gap-2 rounded-[7px] border border-edge ' +
-        'bg-raised pr-1.5 pl-2.5 text-base text-ink shadow-control hover:bg-fill disabled:opacity-45', className)}>
+        'bg-raised pr-1.5 pl-2.5 text-base text-ink shadow-control hover:bg-fill active:bg-press active:shadow-none disabled:opacity-45', className)}>
       <span className="truncate"><Primitive.Value /></span>
       <Primitive.Icon asChild><ChevronsUpDown size={13} strokeWidth={1.75} className="shrink-0 text-faint" /></Primitive.Icon>
     </Primitive.Trigger>

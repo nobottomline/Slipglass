@@ -88,7 +88,7 @@ const Turn = memo(function Turn({ message, index, running, locked, courseOnly, o
       {sources.map((source, i) => <button key={sourceKey(source)} type="button" onClick={() => open(i)}
         aria-label={`Open source ${i + 1}: ${source.title}, page ${source.page}`}
         className={'press flex h-7 max-w-full items-center gap-1.5 rounded-[7px] border border-line pr-2.5 pl-1.5 text-sm ' +
-          'text-ink hover:border-edge hover:bg-hover'}>
+          'text-ink hover:border-edge hover:bg-hover active:bg-press'}>
         <span className={'grid h-4 min-w-4 place-items-center rounded-[5px] bg-accent-fill px-1 text-[10.5px] leading-none font-semibold ' +
           'text-accent tabular-nums'}>{i + 1}</span>
         <span className="truncate">{source.title}</span>

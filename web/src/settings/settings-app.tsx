@@ -70,7 +70,7 @@ function Preferences({ state }: { state: SettingsState }) {
       <TabsPrimitiveList aria-label="Settings sections" className="flex justify-center gap-1 px-3 pb-2">
         {TABS.map(({ id, label, icon: Icon }) => <TabsPrimitiveTrigger key={id} value={id} data-testid={`tab-${id}`}
           className={'press flex h-[46px] w-[76px] flex-col items-center justify-center gap-[3px] rounded-[8px] text-xs font-medium text-soft ' +
-            'hover:bg-hover hover:text-ink data-[state=active]:bg-press data-[state=active]:text-accent'}>
+            'hover:bg-hover hover:text-ink active:bg-press data-[state=active]:bg-press data-[state=active]:text-accent'}>
           <Icon size={19} strokeWidth={1.75} aria-hidden />{label}
         </TabsPrimitiveTrigger>)}
       </TabsPrimitiveList>
