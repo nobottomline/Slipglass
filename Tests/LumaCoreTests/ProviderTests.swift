@@ -12,7 +12,7 @@ private final class FixtureTransport: URLProtocol, @unchecked Sendable {
     let response: String
     let code: Int
     switch url.path {
-    case "/api/v1/audio/transcriptions", "/api/v1/chat/completions":
+    case "/api/v1/audio/transcriptions", "/api/v1/chat/completions", "/steer/chat/completions":
       var body = request.httpBody ?? Data()
       if let stream = request.httpBodyStream {
         stream.open()
@@ -25,7 +25,29 @@ private final class FixtureTransport: URLProtocol, @unchecked Sendable {
         }
       }
       let payload = String(decoding: body, as: UTF8.self)
-      if url.lastPathComponent == "transcriptions" && payload.contains("input_audio")
+      if url.path == "/steer/chat/completions" {
+        code = 200
+        if payload.contains("tool_call_id") {
+          let json = try? JSONSerialization.jsonObject(with: body) as? [String: Any]
+          let messages = json?["messages"] as? [[String: Any]] ?? []
+          let results = messages.filter { $0["role"] as? String == "tool" }
+          let valid =
+            results.compactMap { $0["tool_call_id"] as? String } == ["a", "b"]
+            && (results.first?["content"] as? String)?.contains("42") == true
+            && (results.last?["content"] as? String)?.contains("Skipped") == true
+            && messages.suffix(2).compactMap { $0["content"] as? String } == ["Use a", "Only a"]
+          response =
+            valid
+            ? #"{"choices":[{"message":{"content":"steered"},"finish_reason":"stop"}]}"# : "{}"
+        } else {
+          response = #"""
+            {"choices":[{"message":{"role":"assistant","tool_calls":[
+              {"type":"function","id":"a","function":{"name":"run_bash","arguments":"{\"command\":\"echo 42\"}"}},
+              {"type":"function","id":"b","function":{"name":"run_bash","arguments":"{\"command\":\"echo 97\"}"}}
+            ]},"finish_reason":"tool_calls"}]}
+            """#
+        }
+      } else if url.lastPathComponent == "transcriptions" && payload.contains("input_audio")
         && payload.contains("whisper-large-v3")
       {
         code = 200
@@ -180,4 +202,29 @@ private final class FixtureTransport: URLProtocol, @unchecked Sendable {
   #expect(answer == "verified")
   #expect(activity.first?.hasPrefix("Ran Bash") == true)
   await tools.close()
+}
+
+@MainActor @Test func steerBetweenResearchTools() async throws {
+  let config = URLSessionConfiguration.ephemeral
+  config.protocolClasses = [FixtureTransport.self]
+  let session = URLSession(configuration: config)
+  defer { session.invalidateAndCancel() }
+  let provider = try HTTPProvider(
+    base: "https://example.org/steer", model: "fixture", key: "fixture", session: session)
+  let input = HTTPProvider.ResearchInput()
+  var activity = [String]()
+  let tools = StudyTools {
+    if case .action(let label) = $0 {
+      activity.append(label)
+      input.steer("Use a")
+      input.steer("Only a")
+    }
+  }
+  var answer = ""
+  try await provider.research(.text("Check both"), prompt: "Verify", tools: tools, input: input) {
+    answer += $0
+  }
+  await tools.close()
+  #expect(answer == "steered")
+  #expect(activity.count == 1)
 }

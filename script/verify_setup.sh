@@ -12,7 +12,7 @@ swiftc -swift-version 6 -target "$(uname -m)-apple-macos15.0" -D SETUP_CHECK -I 
   Sources/LumaKey/*.swift script/SetupChecks.swift script/CheckCapture.swift "$bin"/{KeyboardShortcuts,LumaCore}.o \
   -o "$app/Contents/MacOS/LumaKey"
 codesign --force --sign - "$app"
-open -W -n "$app"
+if [[ $# -gt 0 ]]; then open -W -n "$app" --args "$@"; else open -W -n "$app"; fi
 cat "$out/report"
 grep -q '^PASS complete' "$out/report"
 cp "$out"/*.png dist/

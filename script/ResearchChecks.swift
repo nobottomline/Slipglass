@@ -21,7 +21,9 @@ extension Assistant {
         let failure = CocoaError(.coderInvalidValue)
         @MainActor func wait(_ label: String, until: @MainActor () async -> Bool) async throws {
           stage = label
-          let deadline = ContinuousClock.now + .seconds(label == "finish" ? 150 : 30)
+          let deadline =
+            ContinuousClock.now
+            + .seconds(["finish", "read course before steering"].contains(label) ? 150 : 30)
           try? Data(label.utf8).write(to: report)
           while !(await until()) {
             if ContinuousClock.now > deadline { throw failure }
@@ -126,8 +128,40 @@ extension Assistant {
           throw failure
         }
         try await wait("run") { !side.state.messages.isEmpty || !side.state.error.isEmpty }
+        try await wait("read course before steering") {
+          side.state.messages.first?.sources.contains(where: { $0.page == 2 }) == true
+        }
+        let turnToken = side.turnToken
+        let clarification =
+          "Keep all requirements and include the exact label CHECK-007 in the answer."
+        guard side.running, let active = side.state.messages.first,
+          await js(
+            web,
+            """
+            const field = document.querySelector('textarea')
+            Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(field,'\(clarification)')
+            field.dispatchEvent(new Event('input',{bubbles:true}))
+            return true
+            """)
+        else { throw failure }
+        try await wait("live steer control") {
+          await js(
+            web,
+            "return !!document.querySelector('footer [title=Steer]:enabled') && !!document.querySelector('footer [title=Stop]:enabled')"
+          )
+        }
+        guard await js(web, "document.querySelector('footer [title=Steer]').click();return true")
+        else { throw failure }
+        try await wait("clarified question with prior evidence") {
+          guard let message = side.state.messages.first else { return false }
+          return message.id == active.id && message.question == clarification
+            && message.steps.starts(with: active.steps)
+            && message.sources.contains(where: { $0.page == 2 })
+        }
         try await wait("finish") { !side.running }
-        guard let first = side.state.messages.first, first.answer.contains("40"),
+        guard side.turnToken == turnToken, let first = side.state.messages.first,
+          first.answer.contains("40"),
+          first.answer.contains("CHECK-007"), side.state.messages.count == 1,
           first.steps.contains(where: { $0.hasPrefix("Ran Bash · Python 3") }),
           first.steps.contains("Searched the web"),
           first.sources.contains(where: { $0.page == 2 }), !first.incomplete, history.count == 1,
@@ -252,7 +286,7 @@ extension Assistant {
         try await wait("dismiss") { self.research == nil && self.panel.frame.size == size }
         guard draft == "Check the units" else { throw failure }
         stage =
-          "PASS research, Bash, Python, web, course tools, scanned PDF pixels, citations, formula, dark, narrow, blocked index, cancel, hide, restore\n"
+          "PASS research, live steering after reading a page, Bash, Python, web, course tools, scanned PDF pixels, citations, formula, dark, narrow, blocked index, cancel, hide, restore\n"
       } catch {
         stage = "FAIL " + stage + "\n"
       }

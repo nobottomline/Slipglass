@@ -52,6 +52,16 @@ task independently, or add instructions and press Return. With an empty chat,
 you can ask Research directly. Codex uses High or your chosen Extra High or
 Max. The custom API uses the same model as Quick and requires tool calling.
 
+While Research is answering, type a clarification and press Return or click
+the arrow. Shift-Return adds a line. The square stops the answer. Corrections
+stay with the question when you edit, copy or regenerate it.
+
+Codex steers the active turn, including work with course tools. If the CLI
+cannot accept the clarification, Research restarts from the visible conversation
+and attachments. For Chat Completions, a clarification replaces the outstanding
+request and keeps completed tool results. A running command can finish first.
+Replacement requests may incur additional charges.
+
 Use the paperclip to select several images, or add individual PDFs, Markdown
 and text documents before the first question instead of choosing a folder.
 The image picker accepts PNG, JPEG and HEIC. Images are sent with the question.
@@ -238,10 +248,14 @@ account to check a real web search and a follow-up at a different effort.
 lecture to Codex and checks the revised rule, page, Python verification,
 public search and follow-up.
 `./script/verify_research.sh` uses the same account and a generated PDF to
-exercise the app, including visible page content, cancellation and resizing.
+exercise the app, including live steering after opening a page, cancellation
+and resizing.
 Both checks consume Codex quota.
 `./script/build_and_run.sh --verify` opens a temporary app instance, checks math rendering,
 sanitization and panel hiding, then exits. `--demo` opens an example without sending a question.
+
+Run `./script/verify_setup.sh --chat` for the chat controls with synthetic
+images, audio and API responses. This check does not capture the desktop.
 
 With Codex CLI installed, LumaKey closed and the default shortcuts free,
 run `./script/verify_setup.sh` to check registration, conflict recovery,

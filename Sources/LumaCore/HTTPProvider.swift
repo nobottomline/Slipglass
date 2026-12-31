@@ -220,8 +220,22 @@ private final class NoRedirect: NSObject, URLSessionTaskDelegate {
 // The Chat Completions adapter sends the same model and credentials as Quick.
 // Tool calls must go through the same bounded dispatcher used by Codex.
 extension HTTPProvider {
+  // A single Research turn owns one input channel. Chat Completions cannot
+  // steer a live response, so replace only the outstanding HTTP request.
+  @MainActor public final class ResearchInput {
+    fileprivate var pending: [String] = []
+    fileprivate var request: Task<(Data, URLResponse), Error>?
+
+    public init() {}
+
+    public func steer(_ text: String) {
+      pending.append(text)
+      request?.cancel()
+    }
+  }
+
   @MainActor public func research(
-    _ question: Question, prompt: String, tools: StudyTools,
+    _ question: Question, prompt: String, tools: StudyTools, input: ResearchInput = ResearchInput(),
     onText: @MainActor @Sendable (String) -> Void
   ) async throws {
     let thread = UUID().uuidString
@@ -240,16 +254,32 @@ extension HTTPProvider {
         ],
       ]
     }
-    for _ in 0...16 {
+    var rounds = 0
+    while rounds <= 16 {
       try Task.checkCancellation()
+      for text in input.pending {
+        messages.append(["role": "user", "content": text])
+      }
+      input.pending.removeAll()
       var req = request("chat/completions")
       req.timeoutInterval = 180
       req.httpBody = try JSONSerialization.data(
         withJSONObject: [
           "model": model, "stream": false, "messages": messages, "tools": functions,
         ] as [String: Any])
-      let (data, response) = try await session.data(for: req)
+      let request = Task { try await session.data(for: req) }
+      input.request = request
+      let result = await withTaskCancellationHandler {
+        await request.result
+      } onCancel: {
+        request.cancel()
+      }
+      input.request = nil
       try Task.checkCancellation()
+      // Do not execute stale tool calls even if the network beat cancellation.
+      if !input.pending.isEmpty { continue }
+      let (data, response) = try result.get()
+      rounds += 1
       try check(response)
       guard let json = try JSONSerialization.jsonObject(with: data) as? [String: Any],
         let choice = (json["choices"] as? [[String: Any]])?.first,
@@ -274,18 +304,29 @@ extension HTTPProvider {
       messages.append(message)
       var images = [[String: Any]]()
       for call in calls {
-        guard let id = call["id"] as? String, call["type"] as? String == "function",
+        try Task.checkCancellation()
+        guard let id = call["id"] as? String else { throw AssistantError("Missing tool call ID.") }
+        // A completion can request several tools. Finish the one already in flight
+        // and account for every remaining ID without executing the obsolete plan.
+        if !input.pending.isEmpty {
+          messages.append([
+            "role": "tool", "tool_call_id": id,
+            "content": "Skipped after user clarification.",
+          ])
+          continue
+        }
+        guard call["type"] as? String == "function",
           let function = call["function"] as? [String: Any], let name = function["name"] as? String,
           let raw = function["arguments"] as? String, raw.utf8.count < 16384,
           let args = try JSONSerialization.jsonObject(with: Data(raw.utf8)) as? [String: Any]
         else {
           throw AssistantError("Invalid tool arguments.")
         }
-        let input = try JSONSerialization.data(
+        let toolInput = try JSONSerialization.data(
           withJSONObject: [
             "threadId": thread, "turnId": turn, "callId": id, "tool": name, "arguments": args,
           ] as [String: Any])
-        let result = try await tools.execute(input, thread: thread, turn: turn)
+        let result = try await tools.execute(toolInput, thread: thread, turn: turn)
         let text = result.contentItems.compactMap { $0["text"] }.joined(separator: "\n")
         messages.append(["role": "tool", "tool_call_id": id, "content": text])
         for item in result.contentItems {

@@ -85,7 +85,26 @@ private final class ReplyFixture: URLProtocol, @unchecked Sendable {
     client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
     let value = request.url!.pathComponents[1]
     if value == "hold" { return }
-    if value == "study" {
+    if value == "steering" {
+      var body = request.httpBody ?? Data()
+      if let stream = request.httpBodyStream {
+        stream.open()
+        defer { stream.close() }
+        var buf = [UInt8](repeating: 0, count: 4096)
+        while true {
+          let n = stream.read(&buf, maxLength: buf.count)
+          if n <= 0 { break }
+          body.append(contentsOf: buf.prefix(n))
+        }
+      }
+      let payload = String(decoding: body, as: UTF8.self)
+      guard payload.contains("Focus on 2") else { return }
+      guard payload.contains("spoken"), payload.contains("base64,") else {
+        client?.urlProtocol(self, didFailWithError: CocoaError(.coderInvalidValue))
+        return
+      }
+    }
+    if value == "study" || value == "steering" {
       let answer = #"{"choices":[{"message":{"content":"Verified."},"finish_reason":"stop"}]}"#
       client?.urlProtocol(self, didLoad: Data(answer.utf8))
       client?.urlProtocolDidFinishLoading(self)
@@ -195,6 +214,29 @@ extension Assistant {
         func check(_ condition: Bool, _ title: String) throws {
           report += (condition ? "PASS " : "FAIL ") + title + "\n"
           if !condition { throw CocoaError(.coderInvalidValue) }
+        }
+        if CommandLine.arguments.contains("--chat") {
+          setup.checkAccess = { true }
+          registerShortcuts()
+          var options = Settings()
+          options.api = true
+          apply(options)
+          clipboard = NSPasteboard.withUniqueName()
+          defer { clipboard.releaseGlobally() }
+          preferences()
+          guard let editor = prefs else { throw CocoaError(.coderInvalidValue) }
+          await Task.yield()
+          try export(editor, "setup")
+          editor.close()
+          panel.present()
+          let config = URLSessionConfiguration.ephemeral
+          config.protocolClasses = [ReplyFixture.self]
+          let session = URLSession(configuration: config)
+          defer { session.invalidateAndCancel() }
+          defer { clearChat() }
+          try await checkResearchFeatures(session: session, check: check)
+          try check(true, "complete")
+          return
         }
         var ref: EventHotKeyRef?
         let status = RegisterEventHotKey(
@@ -1072,19 +1114,95 @@ extension Assistant {
     try await wait("restore suffix and image") {
       side.state.messages.count == 2 && side.state.messages[0].images.count == 1
     }
+    path = "steering"
+    try check(
+      await js(
+        "return await webkit.messageHandlers.study.postMessage({command:'send',text:'Variants'})"),
+      "start pending Research reply")
+    try await wait("running Research controls") {
+      await js("return !!document.querySelector('footer [title=Stop]')")
+    }
+    try check(
+      await js("return !!document.querySelector('footer [title=Steer]:disabled')"),
+      "empty Research clarification cannot be submitted")
+    let enterClarification = """
+      const field = document.querySelector('textarea')
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(field,'Focus on 2')
+      field.dispatchEvent(new Event('input',{bubbles:true}))
+      return true
+      """
+    try check(await js(enterClarification), "type Research clarification")
+    try await wait("Research Steer and Stop enabled together") {
+      await js(
+        "return !!document.querySelector('footer [title=Steer]:enabled') && !!document.querySelector('footer [title=Stop]:enabled')"
+      )
+    }
+    try await snapshot(root.appendingPathComponent("research-steer.png"))
+    try check(
+      await js(
+        """
+        document.querySelector('textarea').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}))
+        return true
+        """), "Return steers Research")
+    try await wait("Research steer retains original transcript and attachments") {
+      side.state.messages.count == 3 && side.state.messages.last?.question == "Variants\nFocus on 2"
+        && side.state.messages.last?.answer == "Verified." && !side.running
+    }
+    let staleID = side.state.messages.last!.id.uuidString
     path = "hold"
+    try check(
+      await js("return await webkit.messageHandlers.study.postMessage({command:'retry',index:0})"),
+      "retry with pending history")
+    try await wait("regeneration pending") { side.running && side.state.messages.count == 1 }
+    let retryID = side.state.messages[0].id.uuidString
+    try check(
+      await js(
+        """
+        return await webkit.messageHandlers.study.postMessage({command:'steer',text:'Keep the units',messageID:'\(retryID)'})
+        """), "clarify a regeneration")
+    side.stop(keepPrompt: true)
+    try await wait("cancelled regeneration recovers its clarification and original branch") {
+      guard side.state.messages.count == 3, side.state.messages.last?.id.uuidString == staleID
+      else {
+        return false
+      }
+      return await js("return document.querySelector('textarea').value==='Keep the units'")
+    }
+    try check(
+      await js(
+        """
+        const field = document.querySelector('textarea')
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(field,'')
+        field.dispatchEvent(new Event('input',{bubbles:true}))
+        return true
+        """), "clear recovered clarification")
     try check(
       await js(
         "return await webkit.messageHandlers.study.postMessage({command:'send',text:'Stop me'})"),
-      "start pending Research reply")
-    try await wait("stop replaces send") {
-      await js("return !!document.querySelector('footer [title=Stop]')")
+      "start second pending Research reply")
+    try await wait("second Research reply ready to steer") {
+      await js("return !!document.querySelector('footer [title=Steer]:disabled')")
+    }
+    try check(
+      await js(
+        """
+        return !await webkit.messageHandlers.study.postMessage({command:'steer',text:'Stale',messageID:'\(staleID)'})
+        """) && side.state.messages.last?.question == "Stop me", "stale steer rejected")
+    try check(await js(enterClarification), "enter second clarification")
+    try await wait("second steer enabled") {
+      await js("return !!document.querySelector('footer [title=Steer]:enabled')")
+    }
+    try check(
+      await js("document.querySelector('footer [title=Steer]').click();return true"),
+      "click Research Steer")
+    try await wait("second clarification added") {
+      side.state.messages.last?.question == "Stop me\nFocus on 2" && side.running
     }
     try check(
       await js("document.querySelector('footer [title=Stop]').click();return true"), "stop Research"
     )
     try await wait("stopped Research prompt retained") {
-      side.state.stopped == "Stop me" && !side.running
+      side.state.stopped == "Stop me\nFocus on 2" && !side.running
     }
     try await wait("edit controls unlocked after stop") {
       await js(
@@ -1095,7 +1213,7 @@ extension Assistant {
       await js("document.querySelector('[title=\"Edit stopped message\"]').click();return true"),
       "edit stopped prompt")
     try await wait("stopped message moved to composer") {
-      await js("return document.querySelector('textarea').value==='Stop me'")
+      await js("return document.querySelector('textarea').value==='Stop me\\nFocus on 2'")
     }
     try check(
       await js("document.querySelector('[title=\"Edit message\"]').click();return true"),

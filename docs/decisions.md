@@ -343,3 +343,18 @@ render answers in local WebViews, so they share one plotting implementation
 alongside Markdown and KaTeX. A bounded arithmetic grammar and numeric
 plot data generate SVG locally. Model HTML, scripts and SVG never cross
 that boundary. The plot is a sampled sketch, not a symbolic domain check.
+
+### Steering Research in 0.5.3
+
+The composer addresses the active message by UUID. The host accepts text
+only while that message is running. A late submit leaves the draft intact.
+Successful input amends the question in the current branch. Cancelling a
+regeneration restores the original branch and returns its clarifications
+to the draft.
+
+Codex uses the same turn-scoped input as Quick. A rejected steer rebuilds
+from the visible conversation and clears evidence from the abandoned run.
+Chat Completions has no live input. Research keeps the current tool transcript
+and replaces only the pending network request. Finish an active tool, mark
+unstarted call IDs as skipped, then append the clarification. This avoids
+replaying commands and preserves the tool result ordering providers require.

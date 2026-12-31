@@ -51,7 +51,7 @@ footer button:not(.icon) { min-width:28px; height:28px; padding:0 6px; font-size
 footer button:not(.icon):enabled:hover { background:#075f54; color:white }
 footer button:not(.icon):disabled { background:var(--hover); color:var(--muted) }
 footer button:not(.icon).start { padding:0 10px 0 13px }
-footer button:not(.icon)[aria-label=Stop] svg { width:12px }
+footer button[title=Stop] svg { width:12px }
 section { margin-top:15px; min-width:0 }
 header em { flex:0 1 auto; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
 .actions,.prompt,.attachments,.record { display:flex; align-items:center }

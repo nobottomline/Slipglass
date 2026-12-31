@@ -3,8 +3,8 @@ import { createRoot } from 'react-dom/client'
 import { ArrowLeft, ArrowUp, BookOpen, Check, ChevronDown, ChevronRight, Copy, Mic, Pencil, ChevronLeft, Paperclip, RotateCw,
   FileText, Folder, FolderPlus, Globe, LoaderCircle, Minus, Plus, Square, X } from 'lucide-react'
 
-const send = (command, text = '', index = -1) =>
-  window.webkit.messageHandlers.study.postMessage({command, text, index})
+const send = (command, text = '', index = -1, messageID = '') =>
+  window.webkit.messageHandlers.study.postMessage({command, text, index, messageID})
 const keyOf = page => page.document + ':' + page.page
 
 function Icon({title, children, ...props}) {
@@ -186,9 +186,14 @@ function Study({state}) {
   const mic = !!state.mic
   const locked = busy || mic
   const useSubject = first && !!subject && !draft.trim()
-  const tooLong = new TextEncoder().encode(draft).length >= 32000
+  const steering = phase === 'running' && !first
+  const current = messages.at(-1)
+  const amended = steering ? [current.question, draft.trim()].filter(Boolean).join('\n') : draft
+  const tooLong = new TextEncoder().encode(amended).length >= 32000 || new TextEncoder().encode(draft).length >= 32000
   const blocked = phase === 'blocked'
-  const enabled = !blocked && (useSubject || !!draft.trim() || state.attachments.length > 0) && !tooLong && !locked
+  const enabled = !blocked && !tooLong && !mic && (steering
+    ? !!draft.trim()
+    : !busy && (useSubject || !!draft.trim() || state.attachments.length > 0))
   useLayoutEffect(() => {
     if (follow.current) scroll.current.scrollTop = scroll.current.scrollHeight
   }, [state.version])
@@ -208,7 +213,8 @@ function Study({state}) {
     submitting.current = true
     follow.current = true
     try {
-      if (await send('send', draft)) setDraft(text => text === draft ? '' : text)
+      const accepted = steering ? await send('steer', draft, -1, current.id) : await send('send', draft)
+      if (accepted) setDraft(text => text === draft ? '' : text)
     } finally { submitting.current = false }
   }
   return <>
@@ -257,12 +263,14 @@ function Study({state}) {
               e.preventDefault()
               submit()
             }
-          }} placeholder={first ? subject ? 'Add instructions…' : 'Ask a question…' : 'Ask a follow-up…'}/>
-        {!mic && <Icon title="Dictate a message" disabled={busy} onClick={() => send('mic')}><Mic/></Icon>}
-        {!mic && (busy ? <button aria-label="Stop" title="Stop" onClick={() => send('stop')}><Square fill="currentColor"/></button>
-          : <button className={useSubject ? "start" : ""} aria-label="Start research" title="Start research" disabled={!enabled} onClick={submit}>
-            {useSubject && 'Start'}<ArrowUp/>
-          </button>)}
+          }} placeholder={steering ? 'Refine this answer…' : first ? subject ? 'Add instructions…' : 'Ask a question…' : 'Ask a follow-up…'}/>
+        {!mic && (busy
+          ? <Icon title="Stop" onClick={() => send('stop')}><Square fill="currentColor"/></Icon>
+          : <Icon title="Dictate a message" onClick={() => send('mic')}><Mic/></Icon>)}
+        {!mic && <button className={useSubject ? "start" : ""} aria-label={steering ? "Steer" : "Start research"}
+          title={steering ? "Steer" : "Start research"} disabled={!enabled} onClick={submit}>
+          {useSubject && 'Start'}<ArrowUp/>
+        </button>}
       </footer>
     </div>
     {selection && <Page selection={selection} back={() => setSelection(null)}/>}
