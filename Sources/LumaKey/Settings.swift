@@ -176,8 +176,8 @@ struct Preferences: View {
     setup.unavailable.contains(.askScreen) || setup.labels[.askScreen] == nil
   }
   private var hint: String {
-    if conflict { return "Shortcut unavailable. Choose another one on the right." }
-    return "Press the shortcut here to test it.\nClose Settings to capture a window."
+    if conflict { return "Choose a different shortcut." }
+    return "Press the shortcut to test it.\nClose Settings to take a screenshot."
   }
 
   var body: some View {
@@ -223,11 +223,8 @@ struct Preferences: View {
           Text(message).foregroundStyle(.secondary).lineLimit(2)
         } else if !setup.unavailable.isEmpty {
           Button("Review unavailable shortcuts") { page = 2 }.buttonStyle(.link)
-        } else {
-          Text(
-            setup.screenAllowed
-              ? "Open Settings from the answer panel" : "Screen access required for screenshots"
-          ).foregroundStyle(.secondary)
+        } else if !setup.screenAllowed {
+          Text("Screen access required for screenshots").foregroundStyle(.secondary)
         }
         Spacer()
         Button("Save") {
@@ -280,10 +277,10 @@ struct Preferences: View {
         }
       }.padding(14).background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 12))
       Text(
-        "New Research chats index PDFs, Markdown and text files here on this Mac. Quick never opens this folder."
+        "Research indexes PDFs, Markdown and text files on this Mac for each new chat. Quick doesn’t use this folder."
       )
       Label(
-        "When you start research, your provider can read file names, excerpts and pages. Web searches may reveal course details.",
+        "Your provider can request file names, excerpts and full pages. Web searches can include details from these files.",
         systemImage: "info.circle"
       )
       .foregroundStyle(.secondary).font(.callout)
@@ -378,8 +375,8 @@ struct Preferences: View {
         Text("While Zoom is open").tag(Settings.SharingMode.zoom)
         Text("Always").tag(Settings.SharingMode.always)
       }
-      Text("For Discord in a browser, choose Always. In Zoom, turn on Use Mac System Picker for screen sharing.")
-      Text("Other recorders may show the panel. Check from another device.")
+      Text("In Zoom, turn on “Use Mac System Picker for screen sharing”. For Discord in a browser, choose Always.")
+      Text("Some screen recorders can still capture the panel.")
         .foregroundStyle(.secondary)
       Divider()
       Picker("Menu bar icon", selection: Binding(
@@ -389,7 +386,7 @@ struct Preferences: View {
         Text("When Zoom is closed").tag(Settings.IconVisibility.outsideZoom)
         Text("Never").tag(Settings.IconVisibility.never)
       }
-      Text("If the icon is hidden, open Settings from the panel or reopen LumaKey from Applications.")
+      Text("With the icon hidden, open Settings from the panel or reopen LumaKey from Applications.")
         .foregroundStyle(.secondary)
       Spacer(minLength: 0)
       Button("Quit LumaKey") { NSApp.terminate(nil) }
@@ -476,8 +473,8 @@ struct Preferences: View {
           Text(catalogError).font(.callout).foregroundStyle(.red)
         } else {
           Text(draft.searchEnabled
-            ? "Web search is available in chat and Research, including with a folder."
-            : "Web search is off for both chat and Research.")
+            ? "Quick and Research can search the web, even with a folder open."
+            : "Web search is off in Quick and Research.")
             .font(.callout).foregroundStyle(.secondary)
         }
       }
@@ -506,13 +503,13 @@ struct Preferences: View {
       Toggle("Start recording immediately", isOn: Binding(
         get: { draft.instantVoice == true }, set: { draft.instantVoice = $0 }
       )).toggleStyle(.switch).controlSize(.small)
-      Text("Get consent. Tap again or release a hold to send audio to \(draft.provider).")
+      Text("Tap to start and stop, or hold to record. \(draft.provider) transcribes the audio.")
         .font(.callout).lineLimit(2).fixedSize(horizontal: false, vertical: true)
         .foregroundStyle(.secondary)
       if !setup.unavailable.isEmpty {
         Button("Retry") { setup.retry() }
       } else {
-        Text("Close Settings to ask a question.").font(.callout).foregroundStyle(
+        Text("Close Settings to take screenshots or record audio.").font(.callout).foregroundStyle(
           .secondary)
       }
     }

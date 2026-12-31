@@ -234,9 +234,9 @@ function Study({state}) {
         </div>}
         {first && <div className="setup">
           <BookOpen/>
-          <h1>{blocked ? 'Choose another folder' : folder ? 'Ask your course' : subject ? 'Check this answer' : 'Explore a question'}</h1>
-          <p>{blocked ? 'Remove this folder to continue without course materials.' : folder ? state.provider + ' can read file names, excerpts and pages, and run scripts on extracted text.' :
-            'Add a folder to search PDFs and notes on this Mac.'}</p>
+          <h1>{blocked ? 'Choose another folder' : folder ? 'Ask about your files' : subject ? 'Check this answer' : 'Search your notes'}</h1>
+          <p>{blocked ? 'You can also remove the folder to continue.' : folder ? state.provider + ' can request file names, excerpts and pages, and run scripts on the text.' :
+            'Add a folder of PDFs, Markdown or text files.'}</p>
           {(!folder || blocked) && <button className="choose" onClick={() => send('folder')}><FolderPlus/>Choose folder</button>}
         </div>}
         {messages.map((message,index) => <Message key={message.id} message={message} locked={locked}
@@ -247,7 +247,7 @@ function Study({state}) {
         </div>}
       </main>
       {first && !blocked && phase !== 'indexing' && <div className="web">
-        <Globe/>{web ? (folder ? 'Web on · Queries may reveal course details' : 'Web on · Bash available') : 'Web off · Bash available'}
+        <Globe/>{web ? (folder ? 'Web on · Searches can include file details' : 'Web on · Bash available') : 'Web off · Bash available'}
       </div>}
       {(error || tooLong) && <div className="error" role="alert">{tooLong ? 'Shorten your question.' : error}</div>}
       {!!state.attachments.length && <div className="attachments">{state.attachments.map((name,i) =>

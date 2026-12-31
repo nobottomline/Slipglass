@@ -44,7 +44,7 @@ Changing the provider, credentials or instructions clears both panes.
 
 To add pictures without sending them yet, click the input field in Quick
 or Research and press **Command V**. Paste a screenshot or copy image files
-in Finder. Add a caption, check the attachments and press Return. Plain
+in Finder. Add a caption and press Return. Plain
 text still pastes into the field.
 
 For a question split across photos, keep the panel open, switch to the next
@@ -66,7 +66,6 @@ dots mark excluded points. Move the pointer along a curve to read approximate
 coordinates. Use **+** and **−** to zoom, drag to move the view and choose
 **Reset** to return to the original range. The graph uses local samples
 of the model's expressions.
-Check the formula, domain and marked points against the question.
 
 During a reply, scroll up to keep your place. Return to the bottom to
 follow new text. Stop returns unfinished screenshots to the composer.
@@ -115,14 +114,12 @@ If the saved folder is unavailable, choose another one or remove it to
 continue. Changing the default leaves existing conversations intact.
 
 Click **Choose folder** in Research for a one-time selection. The macOS file picker
-can appear on a shared screen. Pick a folder containing only material you
-want the selected provider to use. LumaKey reads its PDF, Markdown and plain text files,
-including subfolders, into a temporary index on this Mac. Once you submit,
+can appear on a shared screen. LumaKey builds a temporary index on this Mac
+from PDFs, Markdown and text files in the folder and its subfolders. Once you submit,
 the model can request file names, excerpts, text sections, page previews and
 full page images. **Settings → Answers → Web search** also applies when a
 folder is open. With search on, Codex can compare course material with
-public sources. A query may disclose course details. Turn search off before
-working with sensitive information.
+public sources. Search queries can include details from your files.
 
 Research can run Bash scripts and Python 3 with or without a folder. For
 example, ask it to verify a calculation using Python and cite both the
@@ -142,8 +139,7 @@ on the first 32 scanned pages it encounters. Research can still open a later
 page as an image if you give it the document name and page number.
 
 Click the step count to see what the agent did. Click a numbered reference
-or a file under the answer to check the page in place. A page button confirms
-the page was opened. Check the original for accuracy. For text files, page
+or a file under the answer to check the page in place. For text files, page
 numbers refer to sections of up to 4,500 characters.
 
 Research starts with the selected Quick conversation, including the original
@@ -164,10 +160,9 @@ The current chat and draft stay in place.
 Turn on **Web search** to let Codex look up public facts when needed. You can
 also ask explicitly for a search. A search indicator appears when Codex reports
 a web lookup. Click an HTTPS citation to open it in your default browser.
-A link alone does not prove the model checked the page.
 
 Web search is off by default. Search queries can disclose information from the
-conversation to search providers. Leave it off for sensitive material.
+conversation to search providers.
 Switching it starts a fresh Codex thread on the next question using the visible
 conversation and any retained screenshot. Previous audio is never replayed.
 Dictation stays on Low with search off. Custom API settings are independent.
@@ -189,13 +184,13 @@ next to the recorder. Use Reconnect Shortcuts in the menu to retry registration.
 
 ## Call audio and dictation
 
-In **Shortcuts**, select the desktop call app. Enable **Start recording immediately**
-for one-press capture. Otherwise confirm the first recording in the panel. Save
-and close Settings. Get everyone’s consent before recording.
+In **Settings → Shortcuts → Call audio**, select **Zoom** or **Discord** and
+click **Save**. The first time you press **Option S**, click **Start Recording**
+in the panel. To skip this step, turn on **Start recording immediately**.
 
-A call starts a new Quick conversation once a transcript is ready. Save any
-draft you want to keep first. If recording or transcription fails, or you
-cancel before the transcript arrives, Quick keeps the previous chat and draft.
+Once the transcript is ready, Quick replaces the current chat and draft with
+a new conversation. If recording or transcription fails, or you cancel before
+the transcript arrives, Quick keeps both.
 Pressing Option A instead of confirming a recording dismisses the prompt and
 takes a screenshot. Finish or stop an active reply before starting a call question.
 
@@ -213,12 +208,12 @@ takes a screenshot. Finish or stop an active reply before starting a call questi
   selected provider. Review the text appended to your draft before pressing
   Return to send it. Option S never submits microphone audio.
 - **Escape** or **Cancel** discards an unsent recording. Cancelling during
-  a hold also suppresses submission on release. Once audio has been sent,
-  cancellation cannot recall it.
+  a hold also prevents submission on release.
 
-Recordings expire after one minute. Hiding the panel discards Research dictation.
-Quick can keep recording while hidden only with a red menu bar indicator. Changing the window
-protection mode cancels recording.
+After one minute, LumaKey discards the clip without sending it. Hiding the
+panel cancels Research dictation. Quick can keep recording while hidden
+only with a red menu bar indicator. Changing the window protection mode
+cancels recording.
 
 ## Sharing a monitor
 
@@ -230,8 +225,8 @@ protection mode cancels recording.
 3. Set **Menu bar icon** independently. **When Zoom is closed** hides it while
    Zoom runs. **Never** removes it entirely. Save. Use Option Z and the
    sliders button or reopen LumaKey from Applications to reach Settings.
-4. Share the whole desktop and open an empty panel with Option Z. Check on
-   another device that only you see it. Repeat after updates or source changes.
+4. To test what others see, share the desktop, open an empty panel with
+   Option Z and view the stream on a second device.
 
 For manual activation, choose **Manual** and keep the icon visible.
 Choose **Zoom Mode…** from LumaKey’s menu while Zoom is running.
@@ -243,23 +238,21 @@ system dialogs and other macOS controls can still appear.
 
 ## Privacy
 
-- Get participants' consent before recording. Choose the desktop call app in Settings.
-  Option S can include all sounds from that app. It excludes the microphone and
-  does not capture browser tabs. Browser sharing compatibility only affects the panel.
+- Option S records all sound from the selected desktop app, including
+  notifications. It excludes your microphone and browser tabs.
 - Quick does not require access to Documents. Each Codex process runs in
   an empty temporary folder with direct access to Documents, Desktop and
   Downloads restricted. Research can still read files you explicitly select
   through the native file picker.
 - Only the microphone button requests microphone access. Dictation sends audio
   to the selected provider separately from your chat, without its history.
-- A capture requires macOS Screen & System Audio Recording permission. Check the window
-  before pressing the shortcut. A screen question sends an image immediately.
+- Option A sends an image immediately. By default it captures the active window.
+  **Settings → Overview → Capture** lets you switch to the display under the pointer.
 - LumaKey keeps conversations, versions and images in memory. Codex normally
   reuses a temporary thread. A retry or branch switch may resend the images.
   Chat Completions sends previous messages and images to the configured
   endpoint with each follow-up. Neither pane replays a recording. Follow-ups
   use its transcript. The provider and CLI have their own data
-  and retention policies. API keys live in Keychain. Settings and instructions stay in local
-  preferences. Do not put secrets in instructions.
-- If visibility is uncertain, hide the panel before sharing or share only the
-  specific application window you want others to see.
+  and retention policies.
+- LumaKey stores API keys in Keychain and saves settings and instructions in
+  local preferences. Your instructions go to the provider with your questions.

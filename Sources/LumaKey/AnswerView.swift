@@ -532,8 +532,8 @@ struct AnswerView: View {
               Button("Settings") { app.preferences() }
             } else {
               Image(systemName: "viewfinder").font(.largeTitle).foregroundStyle(.teal)
-              Text("Ask a question").font(.headline)
-              Text("Type below or capture a window.").foregroundStyle(.secondary)
+              Text("Ask about an image").font(.headline)
+              Text("Paste with ⌘V or capture a window.").foregroundStyle(.secondary)
             }
           }.padding(24)
         }

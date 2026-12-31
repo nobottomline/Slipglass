@@ -463,16 +463,15 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
     let alert = NSAlert()
     let existing = hasZoomContent
     let canClear = existing && !busy && !recording && audio == nil
-    let notice =
-      existing
-      ? "Opening the panel will show your current chat and draft."
-      : "Check the empty panel from another device before asking a question."
     alert.messageText = "Enable Zoom mode?"
     alert.informativeText = """
-      In Zoom, turn on Use Mac System Picker for screen sharing. \(notice)
+      In Zoom, turn on “Use Mac System Picker for screen sharing”.
 
-      The extra window mask stays off until you quit Zoom. Other capture apps or sources may show your answers and settings.
+      Until you quit Zoom, the extra window mask is off. Other apps may capture your answers and settings.
       """
+    if existing {
+      alert.informativeText += "\n\nOpening the panel will show your current chat and draft."
+    }
     alert.addButton(withTitle: existing ? "Enable with Current Chat" : "Enable")
     alert.addButton(withTitle: "Cancel")
     if canClear {
