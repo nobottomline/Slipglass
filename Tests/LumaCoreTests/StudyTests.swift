@@ -108,20 +108,25 @@ private func temporaryCourse() throws -> URL {
   let lib = LectureLibrary()
   _ = try await lib.load(course)
   var opened = [Int]()
+  var ranBash = false
+  var searched = false
   let study = StudyTools(library: lib) { event in
     if case .opened(let page) = event { opened.append(page.page) }
+    if case .action(let label) = event, label.hasPrefix("Ran Bash · Python 3") { ranBash = true }
   }
   let session = CodexSession(
     prompt: "Solve from course evidence.", model: "gpt-6.3-astra", webSearch: true, study: study)
   defer { session.cancel() }
-  #expect(!session.webSearch)
+  #expect(session.webSearch)
   var answer = ""
   try await session.answer(
     .text(
-      "Use the revised Kestrel rule in the lecture for x=5 and y=4. Give the result and the page marker."
-    ), effort: .high
+      "Use the revised Kestrel rule in the lecture for x=5 and y=4. Give the result and the page marker. Verify your result by actually running python3 via run_bash. Separately use web search for RFC 9110 at rfc-editor.org and cite its title and an HTTPS link."
+    ), effort: .high, onSearch: { searched = true }
   ) { answer += $0 }
   #expect(opened.contains(2))
+  #expect(ranBash && searched)
+  #expect(answer.contains("HTTP Semantics") && answer.contains("https://www.rfc-editor.org/"))
   #expect(answer.contains("40"))
   #expect(answer.contains("[D1:2]"))
   answer = ""

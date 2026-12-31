@@ -60,7 +60,11 @@ extension Assistant {
         }
 
         var opts = Settings()
-        opts.instructions = "In English, give a short answer. Use display math for the calculation."
+        opts.instructions = """
+          In English, give a short answer using display math. Actually verify the score by running
+          python3 via run_bash. Separately use web search for the Python math module documentation
+          and include an HTTPS Markdown link to docs.python.org at the end.
+          """
         opts.webSearch = true
         settings = opts
         renderer.canResearch = true
@@ -103,7 +107,7 @@ extension Assistant {
         guard side.state.phase == "blocked", !side.state.web else { throw failure }
         side.load(course)
         try await wait("course index") { !side.running }
-        guard !side.state.folder.isEmpty, !side.state.web else { throw failure }
+        guard !side.state.folder.isEmpty, side.state.web else { throw failure }
         try await wait("course controls") {
           await js(
             web,
@@ -117,6 +121,8 @@ extension Assistant {
         try await wait("run") { !side.state.messages.isEmpty || !side.state.error.isEmpty }
         try await wait("finish") { !side.running }
         guard let first = side.state.messages.first, first.answer.contains("40"),
+          first.steps.contains(where: { $0.hasPrefix("Ran Bash · Python 3") }),
+          first.steps.contains("Searched the web"),
           first.sources.contains(where: { $0.page == 2 }), !first.incomplete, history.count == 1,
           history.first?.answer == baseline, draft == "Check the units"
         else { throw failure }
@@ -126,6 +132,7 @@ extension Assistant {
             """
             await document.fonts.ready;
             return !!document.querySelector('.sources button') && !!document.querySelector('.cite')
+              && !!document.querySelector('article a[href^="https://docs.python.org/"]')
               && !!document.querySelector('.katex') && !document.querySelector('.unrendered')
               && document.documentElement.scrollWidth <= innerWidth && !document.querySelector('.spin')
             """)
@@ -229,7 +236,7 @@ extension Assistant {
         try await wait("dismiss") { self.research == nil && self.panel.frame.size == size }
         guard draft == "Check the units" else { throw failure }
         stage =
-          "PASS research, course tools, scanned PDF pixels, citations, formula, dark, narrow, blocked index, cancel, hide, restore\n"
+          "PASS research, Bash, Python, web, course tools, scanned PDF pixels, citations, formula, dark, narrow, blocked index, cancel, hide, restore\n"
       } catch {
         stage = "FAIL " + stage + "\n"
       }

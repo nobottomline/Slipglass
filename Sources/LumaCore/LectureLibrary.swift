@@ -202,6 +202,26 @@ public actor LectureLibrary {
         .joined(separator: " ").prefix(16000))
   }
 
+  // The same page boundaries and document IDs as read_page. File names are
+  // generated locally and the destination is new, before Bash can access it.
+  func writeTextSnapshot(to directory: URL) throws -> Int {
+    var omitted = 0
+    var remaining = 64 * 1024 * 1024
+    for number in 1..<(documents.count + 1) {
+      let id = "D\(number)"
+      guard let document = documents[id] else { continue }
+      try Task.checkCancellation()
+      let data = Data(document.pages.joined(separator: "\u{c}").utf8)
+      guard data.count <= remaining else {
+        omitted += 1
+        continue
+      }
+      remaining -= data.count
+      try data.write(to: directory.appendingPathComponent(id + ".txt"), options: .withoutOverwriting)
+    }
+    return omitted
+  }
+
   public func catalog() -> String {
     let items = documents.keys.sorted().compactMap { id -> String? in
       guard let doc = documents[id] else { return nil }

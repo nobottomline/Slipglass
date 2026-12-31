@@ -89,7 +89,7 @@ import WebKit
       decisionHandler(.allow)
     } else {
       decisionHandler(.cancel)
-      if state.folder.isEmpty && action.navigationType == .linkActivated
+      if (state.folder.isEmpty || state.web) && action.navigationType == .linkActivated
         && action.sourceFrame.isMainFrame && Renderer.sourceURL(url)
       {
         NSWorkspace.shared.open(url)
@@ -144,13 +144,24 @@ import WebKit
       forName: "study", contentWorld: .page)
   }
 
+  // Quit can follow Close immediately. Keep track of both current and already
+  // closing threads until the command group is gone and its files are removed.
+  private(set) static var closing = [UUID: Task<Void, Never>]()
+
   func stop() {
     stamp = UUID()
     sessionID = UUID()
     job?.cancel()
     job = nil
-    session?.cancel()
-    session = nil
+    if let session {
+      session.cancel()
+      let id = UUID()
+      Self.closing[id] = Task {
+        await session.waitForShutdown()
+        Self.closing[id] = nil
+      }
+      self.session = nil
+    }
     if state.phase == "indexing" {
       state.phase = "blocked"
       state.count = "Indexing stopped"
@@ -206,6 +217,7 @@ import WebKit
         let info = try await collection.load(url)
         guard let self, self.stamp == ticket else { return }
         self.library = collection
+        self.state.web = self.settings.searchEnabled
         self.state.count =
           "\(info.documents) \(info.documents == 1 ? "file" : "files") · \(info.pages) \(info.pages == 1 ? "page" : "pages")"
         if info.skipped > 0 { self.state.count += " · Some files skipped" }
@@ -255,11 +267,9 @@ import WebKit
     if first || session == nil {
       let id = UUID()
       sessionID = id
-      let tools = library.map { collection in
-        StudyTools(library: collection) { [weak self] event in
-          guard let self, self.sessionID == id else { return }
-          self.record(event, ticket: self.stamp)
-        }
+      let tools = StudyTools(library: library) { [weak self] event in
+        guard let self, self.sessionID == id else { return }
+        self.record(event, ticket: self.stamp)
       }
       let prompt = """
         Work through this task carefully. Independently verify the earlier answer if one is provided.

@@ -27,13 +27,27 @@ opens a blank question if the chat is empty. Nothing is sent until you press
 **Start** or submit a question. Research uses High reasoning or your chosen
 Extra High or Max. It uses additional Codex quota.
 
-Choose **Choose folder** to work with one course. The macOS folder picker
+Click **Choose folder** to work with one course. The macOS folder picker
 can appear on a shared screen. Pick a folder containing only material you
 want Codex to use. LumaKey reads its PDF, Markdown and plain text files,
 including subfolders, into a temporary index on this Mac. Once you submit,
 Codex can request file names, excerpts, text sections, page previews and
-full page images. Web search stays off for this conversation. Without a
-folder, Research follows your web search setting.
+full page images. **Settings → Answers → Web search** also applies when a
+folder is open. With search on, Codex can compare course material with
+public sources. A query may disclose course details. Turn search off before
+working with sensitive information.
+
+Research can run Bash scripts and Python 3 with or without a folder. For
+example, ask it to verify a calculation using Python and cite both the
+lecture and a public reference. Bash works in a temporary directory on
+this Mac. It can read extracted course text, write scratch files and send
+command results to Codex. It has no direct network access. Codex searches
+the web separately. Stop discards the working directory. Each command has
+20 seconds and 24 KB of output.
+
+Python requires a local Python 3 runtime. LumaKey checks Command Line Tools,
+Xcode, then standard framework and Homebrew locations. Third-party Python
+packages may be unavailable. Quick chat never runs commands.
 
 Click the step count to see what the agent did. Click a numbered reference
 or a file under the answer to check the page in place. A page button confirms
@@ -172,7 +186,8 @@ also sends synthetic speech using the local ChatGPT account and consumes quota.
 `LUMA_CHECK_SEARCH=1 swift test --filter liveSearchAndEffort` uses the same
 account to check a real web search and a follow-up at a different effort.
 `LUMA_CHECK_COURSE=1 swift test --filter liveCourse` sends a synthetic scanned
-lecture to Codex and checks the revised rule, page and follow-up.
+lecture to Codex and checks the revised rule, page, Python verification,
+public search and follow-up.
 `./script/verify_research.sh` uses the same account and a generated PDF to
 exercise the app, including visible page content, cancellation and resizing.
 Both checks consume Codex quota.

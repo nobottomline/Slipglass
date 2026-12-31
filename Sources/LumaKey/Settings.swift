@@ -371,8 +371,8 @@ struct Preferences: View {
           Text(catalogError).font(.callout).foregroundStyle(.red)
         } else {
           Text(draft.searchEnabled
-            ? "Codex can send search queries to the web when needed."
-            : "Web search is off. Answers use the conversation only.")
+            ? "Web search is available in chat and Research, including with a folder."
+            : "Web search is off for both chat and Research.")
             .font(.callout).foregroundStyle(.secondary)
         }
       }

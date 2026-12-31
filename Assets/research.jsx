@@ -18,8 +18,8 @@ function Answer({message, running, open, course}) {
     const el = ref.current
     window.showAnswer(answer, !running, el)
     // Bind only the references that the host has independently observed.
-    if (course) {
-      for (const link of el.querySelectorAll('a')) link.replaceWith(...link.childNodes)
+    for (const link of el.querySelectorAll('a')) {
+      if (course || /\[D\d+:\d+\]/.test(link.textContent)) link.replaceWith(...link.childNodes)
     }
     const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
     const nodes = []
@@ -196,14 +196,16 @@ function Study({state}) {
         {first && <div className="setup">
           <BookOpen/>
           <h1>{blocked ? 'Choose another folder' : folder ? 'Ask your course' : subject ? 'Check this answer' : 'Explore a question'}</h1>
-          <p>{blocked ? 'Remove this folder to continue without course materials.' : folder ? 'Codex can read file names, excerpts and full pages. Web search is off.' :
+          <p>{blocked ? 'Remove this folder to continue without course materials.' : folder ? 'Codex can read file names, excerpts and pages, and run scripts on the extracted text.' :
             'Add a folder to search PDFs and notes on this Mac.'}</p>
           {(!folder || blocked) && <button className="choose" onClick={() => send('folder')}><FolderPlus/>Choose folder</button>}
         </div>}
         {messages.map((message,index) => <Message key={index} message={message}
-          course={!!folder} index={index} running={phase === 'running' && index === messages.length - 1} onOpen={setSelection}/>)}
+          course={!!folder && !web} index={index} running={phase === 'running' && index === messages.length - 1} onOpen={setSelection}/>)}
       </main>
-      {!folder && web && !error && first && <div className="web"><Globe/>Web search available without a folder</div>}
+      {first && !blocked && phase !== 'indexing' && <div className="web">
+        <Globe/>{web ? (folder ? 'Web on · Queries may reveal course details' : 'Web on · Bash available') : 'Web off · Bash available'}
+      </div>}
       {(error || tooLong) && <div className="error" role="alert">{tooLong ? 'Shorten your question.' : error}</div>}
       <footer>
         <textarea ref={editor} rows={1} aria-label="Research question" value={draft} onChange={e => setDraft(e.target.value)}

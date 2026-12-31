@@ -216,6 +216,17 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
     preferences()
     return false
   }
+  func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+    endResearch()
+    let tasks = Array(Research.closing.values)
+    guard !tasks.isEmpty else { return .terminateNow }
+    Task {
+      for task in tasks { await task.value }
+      sender.reply(toApplicationShouldTerminate: true)
+    }
+    return .terminateLater
+  }
+
   func applicationWillTerminate(_ notification: Notification) {
     endResearch()
     setup.shortcuts.stop()

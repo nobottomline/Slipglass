@@ -218,7 +218,7 @@ the answer view. Only a clicked HTTPS link without credentials can open
 in the system browser.
 
 
-### Course research in 0.4.0
+### Course research and command execution in 0.4.1
 
 Keep the system integration and existing conversation native. A second
 WKWebView hosts a bundled React interface inside the same panel. The
@@ -230,14 +230,28 @@ The content process receives display state and can request an opened page
 by message index and source ID. It cannot choose a filesystem path.
 
 A separate ephemeral Codex App Server thread owns the investigation.
-With a folder selected, require isolated dynamic tools, a read-only sandbox
-and no approvals before submitting the question. The five host functions
-list documents, search, preview, read a page and calculate. This keeps the
-app independent of an installed coding UI, general-purpose shell commands
-and user MCP servers. Fail closed on a missing index. There is no automatic
-switch from a failed course lookup to web search. Never insert the course
-answer into the quick conversation. A folder snapshot remains in memory
-until the user closes Research or replaces the task.
+All Research threads expose a host-provided Bash tool. Selecting a course
+adds tools to list documents, search, preview, read a page and calculate.
+Keep the native Codex shell disabled and the agent environment list empty.
+With web search off, require a dynamic-only thread. When search is enabled,
+combine dynamic tools with native search and apply the same MCP status and
+sandbox checks as quick chat. Disable sending while a course index is missing.
+A failed index cannot silently switch the task to web-only mode. Instructions
+tell the model to keep local information out of queries. This is a request
+to the model, not a guarantee about query contents. Warn before submission.
+Never copy research answers into the quick conversation automatically.
+
+Bash starts on demand through macOS sandbox-exec. The sandbox profile is
+a private system interface. If the launcher or profile fails, return an
+error without retrying outside the sandbox. Give each thread a private
+temporary directory. Export up to 64 MiB of extracted text to read-only
+files by document ID, with form feeds separating pages. Continue to offer
+the original page tools for omitted documents. Scratch files persist across
+commands. Close inherited descriptors, replace the environment, skip shell
+startup files and deny network access. Each call owns a process group.
+Stop it on cancellation, timeout, excess output and normal exit. On normal
+quit, wait for closing Research workers to release their temporary files.
+A forced termination can leave temporary files behind.
 
 Read regular files through no-follow descriptors. Skip hidden files, links,
 packages and locked documents. Limit each snapshot to 12,000 entries,
@@ -247,11 +261,11 @@ per page. Vision indexes up to 32 sparse pages in English, Ukrainian and
 Russian when those recognition languages are available. SQLite FTS5 indexes
 terms and prefixes in memory. Search can miss diagrams and formulas.
 The agent can inspect page images directly, including pages beyond the OCR
-limit. Budget 16 calls and 12 images per turn. Calculation uses bounded
-floating-point arithmetic, with no scripts or external processes.
+limit. Budget 16 calls and 12 images per turn. The calculator uses bounded
+floating-point arithmetic. Bash supports more involved computations.
 
 Tool results and model output are untrusted. Bind citations only to pages
 read from this snapshot, including earlier turns that checked the same page.
-Keep previews and search hits separate from opened pages. Disable outbound
-links for course replies. Closing the source viewer returns to the same scroll
+Keep previews and search hits separate from opened pages. Allow clicked HTTPS links in course
+replies only when web search is enabled. Closing the source viewer returns to the same scroll
 position. Opening a source never makes another model request.
