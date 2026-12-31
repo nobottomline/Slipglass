@@ -2,6 +2,10 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 mode=${1:-run}
+config=${LUMA_BUILD_CONFIG:-release}
+if [[ "$mode" == "--debug" ]]; then
+  config="debug"
+fi
 mkdir -p "$PWD/dist"
 stage=$(mktemp -d "$PWD/dist/build.XXXXXXXX")
 trap 'rm -rf "$stage"' EXIT
@@ -11,19 +15,17 @@ if [[ ! -e node_modules/.lumakey-lock ]] || ! cmp -s package-lock.json node_modu
   npm ci --ignore-scripts --no-audit --no-fund
   cp package-lock.json node_modules/.lumakey-lock
 fi
-swift build -j 4 --product LumaKey
-bin=$(swift build --show-bin-path)
+npm run build
+swift build -c "$config" -j 4 --product LumaKey
+bin=$(swift build -c "$config" --show-bin-path)
 mkdir -p "$contents"/{MacOS,Resources}
 cp "$bin/LumaKey" "$contents/MacOS/LumaKey"
 cp Assets/Info.plist "$contents"
 cp -R "$bin/KeyboardShortcuts_KeyboardShortcuts.bundle" "$contents/Resources/"
-cp Assets/plot.{css,js} Assets/answer.* node_modules/marked/lib/marked.umd.js node_modules/dompurify/dist/purify.min.js node_modules/katex/dist/katex.min.{js,css} "$contents/Resources/"
-cp -R node_modules/katex/dist/fonts "$contents/Resources/"
-cp Assets/research.{html,css} "$contents/Resources/"
-node_modules/.bin/esbuild Assets/research.jsx --bundle --jsx=automatic --minify --target=safari18 \
-  --outfile="$contents/Resources/research.js"
-for dep in katex marked dompurify react react-dom scheduler lucide-react; do cp "node_modules/$dep/LICENSE" "$contents/Resources/$dep-LICENSE"; done
-cp .build/checkouts/KeyboardShortcuts/license "$contents/Resources/KeyboardShortcuts-LICENSE"
+cp -R web/dist/* "$contents/Resources/"
+if [[ -f .build/checkouts/KeyboardShortcuts/license ]]; then
+  cp .build/checkouts/KeyboardShortcuts/license "$contents/Resources/KeyboardShortcuts-LICENSE"
+fi
 codesign --force --sign "${LUMA_SIGN_IDENTITY:--}" "$app"
 codesign --verify --strict "$app"
 target="$PWD/dist/LumaKey.app"

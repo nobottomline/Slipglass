@@ -1,7 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-./script/build_and_run.sh --build
+LUMA_BUILD_CONFIG=debug ./script/build_and_run.sh --build
 bin=$(swift build --show-bin-path)
 out=$(mktemp -d "$PWD/.build/check.XXXXXXXX")
 trap 'rm -rf "$out"' EXIT

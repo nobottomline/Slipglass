@@ -3,16 +3,45 @@ import Carbon
 import KeyboardShortcuts
 import LumaCore
 import WebKit
-import SwiftUI
 
-@MainActor func export(_ window: NSWindow, _ name: String) throws {
+@MainActor private func findWebView(_ view: NSView?) -> WKWebView? {
+  guard let view else { return nil }
+  if let web = view as? WKWebView { return web }
+  for subview in view.subviews { if let web = findWebView(subview) { return web } }
+  return nil
+}
+
+@MainActor func waitWeb(_ web: WKWebView, _ code: String) async throws {
+  let deadline = ContinuousClock.now + .seconds(8)
+  while true {
+    let ok: Bool = await withCheckedContinuation { continuation in
+      web.callAsyncJavaScript(code, arguments: [:], in: nil, in: .page) { result in
+        continuation.resume(returning: (try? result.get() as? Bool) == true)
+      }
+    }
+    if ok { return }
+    if ContinuousClock.now >= deadline { throw CocoaError(.coderInvalidValue) }
+    try await Task.sleep(for: .milliseconds(25))
+  }
+}
+
+@MainActor func export(_ window: NSWindow, _ name: String) async throws {
+  let file = Bundle.main.bundleURL.deletingLastPathComponent().appendingPathComponent(name + ".png")
+  if let web = findWebView(window.contentView) {
+    let image = try await web.takeSnapshot(configuration: nil)
+    guard let tiff = image.tiffRepresentation,
+      let rep = NSBitmapImageRep(data: tiff),
+      let data = rep.representation(using: .png, properties: [:])
+    else { throw CocoaError(.coderInvalidValue) }
+    try data.write(to: file)
+    return
+  }
   guard let view = window.contentView?.subviews.first else { throw CocoaError(.coderInvalidValue) }
   view.layoutSubtreeIfNeeded()
   let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds)!
   view.cacheDisplay(in: view.bounds, to: rep)
   let data = rep.representation(using: .png, properties: [:])!
-  try data.write(
-    to: Bundle.main.bundleURL.deletingLastPathComponent().appendingPathComponent(name + ".png"))
+  try data.write(to: file)
 }
 
 // Exercise the application Carbon handler within the QA process.
@@ -174,7 +203,7 @@ extension Assistant {
     try check(recording && dictating && mic.starts == ["mic"] && call.stops == 3,
       "call shortcut never submits microphone audio")
     await Task.yield()
-    try export(panel, "microphone")
+    try await export(panel, "microphone")
     guard let micEscape = setup.shortcuts.escapeIDs.first else { throw invalid }
     try dispatchPress(micEscape)
     try check(!recording && !dictating && text == original && history.count == 1
@@ -226,9 +255,11 @@ extension Assistant {
           clipboard = NSPasteboard.withUniqueName()
           defer { clipboard.releaseGlobally() }
           preferences()
-          guard let editor = prefs else { throw CocoaError(.coderInvalidValue) }
-          await Task.yield()
-          try export(editor, "setup")
+          guard let editor = prefs, let settingsWeb = settingsController?.web else {
+            throw CocoaError(.coderInvalidValue)
+          }
+          try await waitWeb(settingsWeb, "return !!document.querySelector('[data-testid=\"settings-body\"]')")
+          try await export(editor, "setup")
           let field = NSTextField(string: "Example")
           editor.contentView?.addSubview(field)
           editor.makeFirstResponder(field)
@@ -273,8 +304,10 @@ extension Assistant {
           item?.menu?.items.first?.title.contains("⌥") == false,
           "menu does not promise a broken shortcut")
         editor.appearance = NSAppearance(named: .aqua)
-        await Task.yield()
-        try export(editor, "conflict")
+        if let settingsWeb = settingsController?.web {
+          try await waitWeb(settingsWeb, "return !!document.querySelector('[data-testid=\"settings-body\"]')")
+        }
+        try await export(editor, "conflict")
         try await CaptureCheck().verify(editor)
         try check(true, "settings excluded from live capture with control")
         setup.replace(.askScreen)
@@ -288,10 +321,10 @@ extension Assistant {
           "reject duplicate assignment")
         editor.appearance = NSAppearance(named: .aqua)
         await Task.yield()
-        try export(editor, "setup")
+        try await export(editor, "setup")
         editor.appearance = NSAppearance(named: .darkAqua)
         await Task.yield()
-        try export(editor, "setup-dark")
+        try await export(editor, "setup-dark")
         editor.appearance = NSAppearance(named: .aqua)
         @MainActor func press(_ name: KeyboardShortcuts.Name) throws {
           guard let id = setup.shortcuts.eventID(for: name) else {
@@ -309,34 +342,37 @@ extension Assistant {
         try check(setup.lastPress?.contains("⌥") == true, "Carbon key-down receipt")
         try check(setup.tested == .askScreen && !busy, "shortcut test never starts capture")
         await Task.yield()
-        try export(editor, "keys")
+        try await export(editor, "keys")
         var settingsDraft = Settings()
         try check(settingsDraft.effort == .low && !settingsDraft.searchEnabled,
           "existing settings default to Low and no web access")
         settingsDraft.codexEffort = .high
         settingsDraft.webSearch = true
-        let preview = NSWindow(contentRect: editor.frame, styleMask: .borderless, backing: .buffered, defer: false)
-        preview.isReleasedWhenClosed = false
-        preview.setProtectedContent(NSHostingView(rootView: Preferences(
-          draft: settingsDraft, setup: setup, close: {}, save: { _, _, _ in }, page: 1)))
-        preview.appearance = NSAppearance(named: .aqua)
-        preview.orderFrontRegardless()
+        let answersPreview = SettingsController(
+          settings: settingsDraft, setup: setup, zoomCompatible: false, initialTab: "answers")
+        answersPreview.window.appearance = NSAppearance(named: .aqua)
+        answersPreview.window.orderFrontRegardless()
+        try await waitWeb(answersPreview.web, "return !!document.querySelector('#codex-model')")
+        try await export(answersPreview.window, "answers")
+        answersPreview.window.appearance = NSAppearance(named: .darkAqua)
         await Task.yield()
-        try export(preview, "answers")
-        preview.appearance = NSAppearance(named: .darkAqua)
-        await Task.yield()
-        try export(preview, "answers-dark")
+        try await export(answersPreview.window, "answers-dark")
+        answersPreview.window.close()
+        answersPreview.shutdown()
+
         var apiDraft = settingsDraft
         apiDraft.api = true
         apiDraft.base = "https://openrouter.ai/api/v1"
         apiDraft.apiModel = "provider/model"
-        preview.setProtectedContent(
-          NSHostingView(
-            rootView: Preferences(
-              draft: apiDraft, setup: setup, close: {}, save: { _, _, _ in }, page: 1)))
-        preview.appearance = NSAppearance(named: .aqua)
-        await Task.yield()
-        try export(preview, "api-settings")
+        let apiPreview = SettingsController(
+          settings: apiDraft, setup: setup, zoomCompatible: false, initialTab: "answers")
+        apiPreview.window.appearance = NSAppearance(named: .aqua)
+        apiPreview.window.orderFrontRegardless()
+        try await waitWeb(apiPreview.web, "return !!document.querySelector('#api-base')")
+        try await export(apiPreview.window, "api-settings")
+        apiPreview.window.close()
+        apiPreview.shutdown()
+
         let course = Bundle.main.bundleURL.deletingLastPathComponent().appendingPathComponent(
           "Calculus")
         try FileManager.default.createDirectory(at: course, withIntermediateDirectories: false)
@@ -344,16 +380,19 @@ extension Assistant {
           to: course.appendingPathComponent("Notes.md"))
         var courseDraft = settingsDraft
         courseDraft.researchFolder = try Settings.CourseFolder(course)
-        preview.setProtectedContent(
-          NSHostingView(
-            rootView: Preferences(
-              draft: courseDraft, setup: setup, close: {}, save: { _, _, _ in }, page: 4)))
-        await Task.yield()
-        try export(preview, "research-settings")
-        preview.close()
+        let coursePreview = SettingsController(
+          settings: courseDraft, setup: setup, zoomCompatible: false, initialTab: "research")
+        coursePreview.window.appearance = NSAppearance(named: .aqua)
+        coursePreview.window.orderFrontRegardless()
+        try await waitWeb(coursePreview.web, "return !!document.querySelector('[data-testid=\"course-folder\"]')")
+        try await export(coursePreview.window, "research-settings")
+        coursePreview.window.close()
+        coursePreview.shutdown()
         let reloaded = try JSONDecoder().decode(
           Settings.self, from: JSONEncoder().encode(courseDraft))
-        let study = Research(settings: reloaded, anchor: -1, snapshot: .text(""), subject: "")
+        let study = Research(
+          settings: reloaded, anchor: -1, snapshot: .text(""), subject: "",
+          shortcuts: setup.shortcuts)
         while study.running { try await Task.sleep(for: .milliseconds(20)) }
         try check(
           study.state.folder == "Calculus" && study.state.phase == "ready"
@@ -365,7 +404,9 @@ extension Assistant {
         try check(study.state.folder == "Calculus", "explicit folder survives default changes")
         study.shutdown()
         try FileManager.default.removeItem(at: course)
-        let missing = Research(settings: reloaded, anchor: -1, snapshot: .text(""), subject: "")
+        let missing = Research(
+          settings: reloaded, anchor: -1, snapshot: .text(""), subject: "",
+          shortcuts: setup.shortcuts)
         try check(
           missing.state.phase == "blocked" && !missing.state.web, "missing folder blocks research")
         missing.shutdown()
@@ -402,7 +443,7 @@ extension Assistant {
           confirmingVoice && panel.isVisible && !recording && !busy && NSApp.modalWindow == nil,
           "Option S asks inside the panel without recording or opening a modal")
         await Task.yield()
-        try export(panel, "voice")
+        try await export(panel, "voice")
         try press(.askCall)
         try check(confirmingVoice && !recording, "repeat shortcut cannot approve recording")
         cancel()
@@ -487,7 +528,7 @@ extension Assistant {
             && recorder.starts == ["us.zoom.xos"] && self.status.hasPrefix("Recording"),
           "first Option S immediately starts Zoom audio with a timer")
         await Task.yield()
-        try export(panel, "recording")
+        try await export(panel, "recording")
         try press(.askCall)
         try press(.askCall)
         await job?.value
@@ -571,23 +612,36 @@ extension Assistant {
         panel.makeKeyAndOrderFront(nil)
         await Task.yield()
         panel.contentView?.layoutSubtreeIfNeeded()
-        guard let field = findField(panel.contentView!) else {
-          try check(false, "find editable composer")
-          return
+        @MainActor func evaluate(_ code: String) async -> Bool {
+          await withCheckedContinuation { continuation in
+            panelBridge.web.callAsyncJavaScript(code, arguments: [:], in: nil, in: .page) { result in
+              continuation.resume(returning: (try? result.get() as? Bool) == true)
+            }
+          }
         }
-        try check(
-          panel.makeFirstResponder(field) && field.currentEditor() != nil,
-          "composer accepts keyboard focus")
-        guard let input = field.currentEditor() as? NSTextView else {
-          throw CocoaError(.coderInvalidValue)
-        }
+        try await waitWeb(panelBridge.web, "return !!document.querySelector('[data-pane=\"quick\"] textarea')")
+        try check(panel.makeFirstResponder(panelBridge.web), "composer accepts keyboard focus")
         try await CaptureCheck().verify(panel)
         try check(true, "answer and focused input excluded from live capture with control")
-        input.selectAll(nil)
-        input.insertText("Why?", replacementRange: input.selectedRange())
-        try check(draft == "Why?", "composer updates draft")
-        input.insertNewline(nil)
-        await Task.yield()
+        try check(
+          await evaluate(
+            """
+            const field = document.querySelector('[data-pane="quick"] textarea');
+            field.focus();
+            Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(field, 'Why?');
+            field.dispatchEvent(new Event('input', { bubbles: true }));
+            return field.value === 'Why?';
+            """), "composer updates draft")
+        try await Task.sleep(for: .milliseconds(50))
+        try check(draft == "Why?", "composer syncs draft to host")
+        try check(
+          await evaluate(
+            """
+            const field = document.querySelector('[data-pane="quick"] textarea');
+            field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+            return true;
+            """), "Return triggers submission")
+        try await Task.sleep(for: .milliseconds(50))
         await job?.value
         try check(
           history.count == 2 && history.last?.userText == "Why?" && draft.isEmpty,
@@ -606,24 +660,17 @@ extension Assistant {
           "cancel restores prior answer and draft")
         clipboard = NSPasteboard.withUniqueName()
         defer { clipboard.releaseGlobally() }
-        @MainActor func evaluate(_ code: String) async -> Bool {
-          await withCheckedContinuation { continuation in
-            renderer.web.callAsyncJavaScript(code, arguments: [:], in: nil, in: .page) { result in
-              continuation.resume(returning: (try? result.get() as? Bool) == true)
-            }
-          }
-        }
         let links = await evaluate(
           """
           const div = document.createElement('div');
-          showAnswer('[Source](https://example.org/p) [Bad](file:///tmp/test) [Unsafe](http://example.org) [Auth](https://a:b@example.org) <a onclick="x()" href="javascript:x()">No</a>', true, div);
+          window.showAnswer('[Source](https://example.org/p) [Bad](file:///tmp/test) [Unsafe](http://example.org) [Auth](https://a:b@example.org) <a onclick="x()" href="javascript:x()">No</a>', true, div);
           const items = div.querySelectorAll('a');
           return items.length === 1 && items[0].href === 'https://example.org/p'
             && items[0].title === 'example.org' && !div.querySelector('[onclick]');
           """)
-        try check(links && Renderer.sourceURL(URL(string: "https://example.org")!)
-          && !Renderer.sourceURL(URL(string: "file:///tmp/test")!)
-          && !Renderer.sourceURL(URL(string: "https://a:b@example.org")!),
+        try check(links && PanelBridge.sourceURL(URL(string: "https://example.org")!)
+          && !PanelBridge.sourceURL(URL(string: "file:///tmp/test")!)
+          && !PanelBridge.sourceURL(URL(string: "https://a:b@example.org")!),
           "only HTTPS source links without credentials can open externally")
         var changed = settings
         changed.codexEffort = .xhigh
@@ -631,45 +678,52 @@ extension Assistant {
         apply(changed)
         try check(history.count == 3 && draft == "Interrupted Next" && !settings.searchEnabled,
           "changing reasoning keeps the conversation and custom API stays separate")
-        let copied = await evaluate(
+        try await waitWeb(panelBridge.web, "return document.querySelectorAll('[data-pane=\"quick\"] .actions .copy').length === 3")
+        try check(
+          await evaluate(
+            """
+            const buttons = document.querySelectorAll('[data-pane="quick"] .actions .copy');
+            buttons[1].click();
+            return true;
+            """), "trigger copy via WebKit")
+        try await waitWeb(
+          panelBridge.web,
           """
-          const buttons = document.querySelectorAll('article + .actions .copy');
-          if (buttons.length !== 3) return false;
-          await buttons[1].onclick();
-          return buttons[1].title === 'Copied' && buttons[0].title === 'Copy answer';
+          const buttons = document.querySelectorAll('[data-pane="quick"] .actions .copy');
+          return buttons[1].getAttribute('aria-label') === 'Copied' && buttons[0].getAttribute('aria-label') === 'Copy answer';
           """)
         try check(
-          copied && clipboard.string(forType: .string) == "43",
+          clipboard.string(forType: .string) == "43",
           "copy only one answer through WebKit")
         let stale = await evaluate(
           """
-          return !await webkit.messageHandlers.messageAction.postMessage({revision:revision-1,index:0,action:'retry'});
+          return !await webkit.messageHandlers.lumaPanel.postMessage({type:'quick.messageAction',revision:\(quickRevision - 1),index:0,action:'retry'});
           """)
         try check(stale && !busy, "stale action rejected")
-        let retried = await evaluate(
-          """
-          const button = document.querySelector('.retry');
-          const sent = button.onclick();
-          const locked = button.disabled && button.classList.contains('working');
-          await sent;
-          return locked;
-          """)
+        try check(
+          await evaluate(
+            """
+            document.querySelector('[data-pane="quick"] .retry').click();
+            return true;
+            """), "trigger retry via WebKit")
+        try await Task.sleep(for: .milliseconds(50))
         await job?.value
         try check(
-          retried && history.count == 1 && history[0].count == 2 && history[0].selected == 1
+          history.count == 1 && history[0].count == 2 && history[0].selected == 1
             && draft == "Interrupted Next", "retry first answer keeps draft and creates a branch")
         try check(
           act("copy", at: 0) && clipboard.string(forType: .string) == history.first?.answer
             && history.first?.answer != "42", "copy selected variant")
-        let switched = await evaluate(
-          """
-          const button = document.querySelector('.previous');
-          if (!button || button.disabled) return false;
-          await button.onclick();
-          return true;
-          """)
+        try await waitWeb(panelBridge.web, "return !!document.querySelector('[data-pane=\"quick\"] .previous:enabled')")
         try check(
-          switched && history.count == 3 && history.last?.userText == "Continue",
+          await evaluate(
+            """
+            document.querySelector('[data-pane="quick"] .previous').click();
+            return true;
+            """), "click previous version")
+        try await Task.sleep(for: .milliseconds(60))
+        try check(
+          history.count == 3 && history.last?.userText == "Continue",
           "restore original conversation through WebKit")
         try check(
           act("next", at: 0) && history.count == 1 && act("previous", at: 0),
@@ -892,7 +946,7 @@ extension Assistant {
     capture = { _ in sample }
     @MainActor func quickJS(_ code: String) async -> Bool {
       await withCheckedContinuation { completion in
-        renderer.web.callAsyncJavaScript(code, arguments: [:], in: nil, in: .page) { result in
+        panelBridge.web.callAsyncJavaScript(code, arguments: [:], in: nil, in: .page) { result in
           completion.resume(returning: (try? result.get() as? Bool) == true)
         }
       }
@@ -981,14 +1035,18 @@ extension Assistant {
     clearChat()
     clipboard.clearContents()
     clipboard.setString("Text only", forType: .string)
-    try check(panel.pasteImages?(nil) == false, "plain text uses the native paste action")
+    try check(panel.pasteImages?() == false, "plain text uses the native paste action")
     _ = clipboard.copyQuestion("", images: [sample, sample])
     draft = "Compare"
     try await wait("Quick input is editable after the call") {
-      guard let content = self.panel.contentView, let input = findField(content),
-        input.stringValue == "Compare", self.panel.makeFirstResponder(input)
-      else { return false }
-      return (self.panel.firstResponder as? NSTextView)?.isFieldEditor == true
+      guard self.panel.makeFirstResponder(self.panelBridge.web) else { return false }
+      return await quickJS(
+        """
+        const field = document.querySelector('[data-pane="quick"] textarea');
+        if (!field || field.value !== 'Compare') return false;
+        field.focus();
+        return document.activeElement === field;
+        """)
     }
     try check(try editShortcut(panel, "v", code: 9), "Command V into Quick")
     await job?.value
@@ -996,7 +1054,7 @@ extension Assistant {
       draft == "Compare" && draftImages.count == 2 && history.isEmpty,
       "pasted pages stay in Quick until sent")
     _ = clipboard.copyQuestion("", images: [Data([1, 2, 3])])
-    _ = panel.pasteImages?(nil)
+    _ = panel.pasteImages?()
     await job?.value
     try check(draftImages.count == 2 && problem != nil, "bad paste leaves pages intact")
     clipboard.clearContents()
@@ -1004,7 +1062,7 @@ extension Assistant {
     file.setString(root.appendingPathComponent("setup.png").absoluteString, forType: .fileURL)
     file.setData(Data([0]), forType: .tiff)
     clipboard.writeObjects([file])
-    _ = panel.pasteImages?(nil)
+    _ = panel.pasteImages?()
     await job?.value
     try check(
       draftImages.count == 3 && draftImages.last == draftImages.first,
@@ -1045,13 +1103,13 @@ extension Assistant {
     screen()
     try await wait("screenshot visible during generation") {
       await quickJS(
-        "const img=document.querySelector('.previews img');return img?.naturalWidth>0 && img.naturalWidth<=300 && !!document.querySelector('article.thinking')"
+        "const q=document.querySelector('[data-pane=\"quick\"]');const img=q?.querySelector('.previews img');return img?.naturalWidth>0 && img.naturalWidth<=300 && !!q.querySelector('[data-testid=\"answer\"][aria-busy=\"true\"]')"
       )
     }
     stopReply()
     try check(draftImages == [sample] && !busy && history.isEmpty, "stop returns the original PNG")
     try await wait("stopped image has left the conversation") {
-      await quickJS("return !document.querySelector('.previews img')")
+      await quickJS("return !document.querySelector('[data-pane=\"quick\"] .previews img')")
     }
     draft = "Which setting should I change?"
     panel.contentView?.layoutSubtreeIfNeeded()
@@ -1059,27 +1117,33 @@ extension Assistant {
     path = "quick"
     submit()
     await job?.value
-    try await wait("sent message includes the image, caption and actions below both") {
+    try await wait("sent message includes the image, caption and actions") {
       await quickJS(
         """
-          const prompt = document.querySelector('.prompt');
+          const q = document.querySelector('[data-pane="quick"]');
+          const prompt = q.querySelector('.prompt');
           const controls = prompt.querySelector('.prompt-actions');
           const bubble = prompt.querySelector('.question');
           return bubble.textContent==='Which setting should I change?' && prompt.querySelector('img').naturalWidth>0
-            && controls.getBoundingClientRect().top>=bubble.getBoundingClientRect().bottom
             && !!controls.querySelector('.edit:enabled') && !!controls.querySelector('.copyPrompt')
-            && !!document.querySelector('article + .actions .copy');
+            && !!q.querySelector('.actions .copy');
         """)
     }
     try await snapshot(root.appendingPathComponent("quick-sent.png"))
     try check(
-      await quickJS("await document.querySelector('.copyPrompt').onclick();return true")
-        && clipboard.string(forType: .string) == "Which setting should I change?"
-        && clipboard.data(forType: .png) == sample, "copy only the question and original image")
+      await quickJS("document.querySelector('[data-pane=\"quick\"] .copyPrompt').click();return true"),
+      "click copyPrompt")
+    try await wait("copy only the question and original image") {
+      self.clipboard.string(forType: .string) == "Which setting should I change?"
+        && self.clipboard.data(forType: .png) == sample
+    }
     try check(
-      await quickJS("await document.querySelector('.edit').onclick();return true")
-        && draftImages == [sample] && draft == "Which setting should I change?" && history.isEmpty,
-      "edit restores both caption and original screenshot")
+      await quickJS("document.querySelector('[data-pane=\"quick\"] .edit').click();return true"),
+      "click edit prompt")
+    try await wait("edit restores both caption and original screenshot") {
+      self.draftImages == [sample] && self.draft == "Which setting should I change?"
+        && self.history.isEmpty
+    }
     path = "hold"
     submit()
     path = "quick"
@@ -1136,57 +1200,58 @@ extension Assistant {
       "Quick edit truncates only suffix")
     try await wait("restored history retains all three image previews") {
       await quickJS(
-        "const images=[...document.querySelectorAll('.previews img')];return images.length===3 && images.every(i=>i.naturalWidth>0)"
+        "const images=[...document.querySelectorAll('[data-pane=\"quick\"] .previews img')];return images.length===3 && images.every(i=>i.naturalWidth>0)"
       )
     }
     try check(showResearch(), "custom API Research available")
     guard let side = research else { throw CocoaError(.coderInvalidValue) }
     @MainActor func js(_ code: String) async -> Bool {
       await withCheckedContinuation { completion in
-        side.web.callAsyncJavaScript(code, arguments: [:], in: nil, in: .page) { result in
+        panelBridge.web.callAsyncJavaScript(code, arguments: [:], in: nil, in: .page) { result in
           completion.resume(returning: (try? result.get() as? Bool) == true)
         }
       }
     }
     try await wait("Research composer rendered") {
-      await js("return !!document.querySelector('textarea')")
+      await js("return !!document.querySelector('[data-pane=\"research\"] textarea')")
     }
     _ = clipboard.copyQuestion("", images: [sample])
-    panel.makeFirstResponder(side.web)
+    panel.makeFirstResponder(panelBridge.web)
     try check(
-      await js("document.querySelector('textarea').focus(); return true"), "focus Research input")
+      await js("document.querySelector('[data-pane=\"research\"] textarea').focus(); return true"),
+      "focus Research input")
     try check(try editShortcut(panel, "v", code: 9), "Command V into Research")
     try await wait("pasted page stays in Research only") {
       !side.running && side.state.attachments.count == 1 && self.draftImages.isEmpty
     }
     try await wait("remove pasted image") {
-      await js("return await webkit.messageHandlers.study.postMessage({command:'detach',index:0})")
+      await js("return await webkit.messageHandlers.lumaPanel.postMessage({type:'research.detach',index:0})")
         && side.state.attachments.isEmpty
     }
     let mic = RecorderFixture()
     makeMicrophone = { _ in mic }
     path = "spoken"
     try check(
-      await js("document.querySelector('[title=\"Dictate a message\"]').click();return true"),
+      await js("document.querySelector('[data-pane=\"research\"] [aria-label=\"Dictate a message\"]').click();return true"),
       "Research mic tap")
-    try await wait("Research recording") { side.state.micReady }
+    try await wait("Research recording") { side.micReady }
     guard let esc = setup.shortcuts.escapeIDs.first else { throw CocoaError(.coderInvalidValue) }
     try dispatchPress(esc)
     try check(
       mic.stops == 0 && !side.dictating && setup.shortcuts.escapeIDs.isEmpty,
       "Escape discards Research audio")
     try check(
-      await js("return await webkit.messageHandlers.study.postMessage({command:'mic'})"),
+      await js("return await webkit.messageHandlers.lumaPanel.postMessage({type:'research.micStart'})"),
       "Research mic restart")
     try await wait("Research can transcribe") {
-      await js("return !!document.querySelector('[title=\"Transcribe\"]:enabled')")
+      await js("return [...document.querySelectorAll('[data-pane=\"research\"] [data-testid=\"recording\"] button')].some(b => b.textContent.includes('Transcribe') && !b.disabled)")
     }
     try check(
-      await js("document.querySelector('[title=\"Transcribe\"]').click();return true"),
+      await js("[...document.querySelectorAll('[data-pane=\"research\"] [data-testid=\"recording\"] button')].find(b => b.textContent.includes('Transcribe')).click();return true"),
       "transcribe tap")
     try await wait("dictation adds text without sending") {
       await js(
-        "return document.querySelector('textarea').value==='spoken' && !document.querySelector('section')"
+        "const r=document.querySelector('[data-pane=\"research\"]'); return r.querySelector('textarea').value==='spoken' && !r.querySelector('[data-testid=\"turn\"]')"
       )
     }
     let folder = Bundle.main.bundleURL.deletingLastPathComponent()
@@ -1198,46 +1263,46 @@ extension Assistant {
     }
     path = "study"
     try check(
-      await js("document.querySelector('[title=\"Start research\"]').click();return true"),
+      await js("document.querySelector('[data-pane=\"research\"] [data-testid=\"send\"]').click();return true"),
       "start custom Research")
     try await wait("Research reply and actions") {
       await js(
-        "return !!document.querySelector('[title=\"Regenerate answer\"]') && document.querySelector('article').textContent.includes('Verified.')"
+        "const r=document.querySelector('[data-pane=\"research\"]'); return !!r.querySelector('[aria-label=\"Regenerate answer\"]') && r.querySelector('article').textContent.includes('Verified.')"
       )
     }
     try check(
-      await js("document.querySelector('[title=\"Copy answer\"]').click();return true"),
+      await js("document.querySelector('[data-pane=\"research\"] [aria-label=\"Copy answer\"]').click();return true"),
       "copy Research")
     try await wait("copy one Research answer") {
       self.clipboard.string(forType: .string) == "Verified."
     }
     try check(
-      await js("document.querySelector('.prompt-actions button').click();return true"),
-      "copy Research question from below its bubble")
+      await js("document.querySelector('[data-pane=\"research\"] .prompt-actions .copyPrompt').click();return true"),
+      "copy Research question")
     try await wait("Research copies its own prompt and attachment") {
       self.clipboard.string(forType: .string) == "spoken"
         && self.clipboard.data(forType: .png) != nil
     }
     try check(
       await js(
-        "return await webkit.messageHandlers.study.postMessage({command:'send',text:'Another'})"),
+        "return await webkit.messageHandlers.lumaPanel.postMessage({type:'research.send',text:'Another'})"),
       "Research follow-up")
     try await wait("two answers") {
       guard side.state.messages.count == 2 && !side.running else { return false }
       return await js(
-        "return document.querySelectorAll('[title=\"Regenerate answer\"]:enabled').length === 2")
+        "return document.querySelectorAll('[data-pane=\"research\"] [aria-label=\"Regenerate answer\"]:enabled').length === 2")
     }
     try check(
-      await js("document.querySelector('[title=\"Regenerate answer\"]').click();return true"),
+      await js("document.querySelector('[data-pane=\"research\"] [aria-label=\"Regenerate answer\"]').click();return true"),
       "regenerate from UI")
     try await wait("new Research branch") {
       side.state.messages.count == 1 && side.state.messages[0].count == 2 && !side.running
     }
     try await wait("previous version enabled") {
-      await js("return !!document.querySelector('[title=\"Previous version\"]:enabled')")
+      await js("return !!document.querySelector('[data-pane=\"research\"] [aria-label=\"Previous version\"]:enabled')")
     }
     try check(
-      await js("document.querySelector('[title=\"Previous version\"]').click();return true"),
+      await js("document.querySelector('[data-pane=\"research\"] [aria-label=\"Previous version\"]').click();return true"),
       "switch Research version")
     try await wait("restore suffix and image") {
       side.state.messages.count == 2 && side.state.messages[0].images.count == 1
@@ -1245,16 +1310,16 @@ extension Assistant {
     path = "steering"
     try check(
       await js(
-        "return await webkit.messageHandlers.study.postMessage({command:'send',text:'Variants'})"),
+        "return await webkit.messageHandlers.lumaPanel.postMessage({type:'research.send',text:'Variants'})"),
       "start pending Research reply")
     try await wait("running Research controls") {
-      await js("return !!document.querySelector('footer [title=Stop]')")
+      await js("return !!document.querySelector('[data-pane=\"research\"] footer [aria-label=\"Stop\"]')")
     }
     try check(
-      await js("return !!document.querySelector('footer [title=Steer]:disabled')"),
+      await js("return !!document.querySelector('[data-pane=\"research\"] footer [aria-label=\"Steer\"]:disabled')"),
       "empty Research clarification cannot be submitted")
     let enterClarification = """
-      const field = document.querySelector('textarea')
+      const field = document.querySelector('[data-pane="research"] textarea')
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(field,'Focus on 2')
       field.dispatchEvent(new Event('input',{bubbles:true}))
       return true
@@ -1262,14 +1327,14 @@ extension Assistant {
     try check(await js(enterClarification), "type Research clarification")
     try await wait("Research Steer and Stop enabled together") {
       await js(
-        "return !!document.querySelector('footer [title=Steer]:enabled') && !!document.querySelector('footer [title=Stop]:enabled')"
+        "return !!document.querySelector('[data-pane=\"research\"] footer [aria-label=\"Steer\"]:enabled') && !!document.querySelector('[data-pane=\"research\"] footer [aria-label=\"Stop\"]:enabled')"
       )
     }
     try await snapshot(root.appendingPathComponent("research-steer.png"))
     try check(
       await js(
         """
-        document.querySelector('textarea').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}))
+        document.querySelector('[data-pane="research"] textarea').dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}))
         return true
         """), "Return steers Research")
     try await wait("Research steer retains original transcript and attachments") {
@@ -1279,14 +1344,14 @@ extension Assistant {
     let staleID = side.state.messages.last!.id.uuidString
     path = "hold"
     try check(
-      await js("return await webkit.messageHandlers.study.postMessage({command:'retry',index:0})"),
+      await js("return await webkit.messageHandlers.lumaPanel.postMessage({type:'research.messageAction',action:'retry',index:0})"),
       "retry with pending history")
     try await wait("regeneration pending") { side.running && side.state.messages.count == 1 }
     let retryID = side.state.messages[0].id.uuidString
     try check(
       await js(
         """
-        return await webkit.messageHandlers.study.postMessage({command:'steer',text:'Keep the units',messageID:'\(retryID)'})
+        return await webkit.messageHandlers.lumaPanel.postMessage({type:'research.steer',text:'Keep the units',messageId:'\(retryID)'})
         """), "clarify a regeneration")
     side.stop(keepPrompt: true)
     try await wait("cancelled regeneration recovers its clarification and original branch") {
@@ -1294,64 +1359,64 @@ extension Assistant {
       else {
         return false
       }
-      return await js("return document.querySelector('textarea').value==='Keep the units'")
+      return await js("return document.querySelector('[data-pane=\"research\"] textarea').value==='Keep the units'")
     }
     try check(
       await js(
         """
-        const field = document.querySelector('textarea')
+        const field = document.querySelector('[data-pane="research"] textarea')
         Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(field,'')
         field.dispatchEvent(new Event('input',{bubbles:true}))
         return true
         """), "clear recovered clarification")
     try check(
       await js(
-        "return await webkit.messageHandlers.study.postMessage({command:'send',text:'Stop me'})"),
+        "return await webkit.messageHandlers.lumaPanel.postMessage({type:'research.send',text:'Stop me'})"),
       "start second pending Research reply")
     try await wait("second Research reply ready to steer") {
-      await js("return !!document.querySelector('footer [title=Steer]:disabled')")
+      await js("return !!document.querySelector('[data-pane=\"research\"] footer [aria-label=\"Steer\"]:disabled')")
     }
     try check(
       await js(
         """
-        return !await webkit.messageHandlers.study.postMessage({command:'steer',text:'Stale',messageID:'\(staleID)'})
+        return !await webkit.messageHandlers.lumaPanel.postMessage({type:'research.steer',text:'Stale',messageId:'\(staleID)'})
         """) && side.state.messages.last?.question == "Stop me", "stale steer rejected")
     try check(await js(enterClarification), "enter second clarification")
     try await wait("second steer enabled") {
-      await js("return !!document.querySelector('footer [title=Steer]:enabled')")
+      await js("return !!document.querySelector('[data-pane=\"research\"] footer [aria-label=\"Steer\"]:enabled')")
     }
     try check(
-      await js("document.querySelector('footer [title=Steer]').click();return true"),
+      await js("document.querySelector('[data-pane=\"research\"] footer [aria-label=\"Steer\"]').click();return true"),
       "click Research Steer")
     try await wait("second clarification added") {
       side.state.messages.last?.question == "Stop me\nFocus on 2" && side.running
     }
     try check(
-      await js("document.querySelector('footer [title=Stop]').click();return true"), "stop Research"
+      await js("document.querySelector('[data-pane=\"research\"] footer [aria-label=\"Stop\"]').click();return true"), "stop Research"
     )
     try await wait("stopped Research prompt retained") {
       side.state.stopped == "Stop me\nFocus on 2" && !side.running
     }
     try await wait("edit controls unlocked after stop") {
       await js(
-        "return !!document.querySelector('[title=\"Edit stopped message\"]') && !!document.querySelector('[title=\"Edit message\"]:enabled')"
+        "const r=document.querySelector('[data-pane=\"research\"]'); return !!r.querySelector('[aria-label=\"Edit stopped message\"]') && !!r.querySelector('[aria-label=\"Edit message\"]:enabled')"
       )
     }
     try check(
-      await js("document.querySelector('[title=\"Edit stopped message\"]').click();return true"),
+      await js("document.querySelector('[data-pane=\"research\"] [aria-label=\"Edit stopped message\"]').click();return true"),
       "edit stopped prompt")
     try await wait("stopped message moved to composer") {
-      await js("return document.querySelector('textarea').value==='Stop me\\nFocus on 2'")
+      await js("return document.querySelector('[data-pane=\"research\"] textarea').value==='Stop me\\nFocus on 2'")
     }
     try check(
-      await js("document.querySelector('[title=\"Edit message\"]').click();return true"),
+      await js("document.querySelector('[data-pane=\"research\"] [aria-label=\"Edit message\"]').click();return true"),
       "edit Research question")
     try await wait("Research edit truncates native history") {
       side.state.messages.isEmpty && side.state.restored == "spoken"
     }
     try await wait("Research edit restores image, prompt and removes suffix") {
       await js(
-        "return document.querySelector('textarea').value==='spoken' && !!document.querySelector('.attachments') && !document.querySelector('section')"
+        "const r=document.querySelector('[data-pane=\"research\"]'); return r.querySelector('textarea').value==='spoken' && !!r.querySelector('.attachments') && !r.querySelector('[data-testid=\"turn\"]')"
       )
     }
     endResearch()

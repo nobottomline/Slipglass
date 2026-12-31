@@ -1,21 +1,17 @@
 import AppKit
 import LumaCore
-import SwiftUI
 import UniformTypeIdentifiers
-import WebKit
 
-/// Research owns a snapshot of Quick and a separate conversation with its own tools.
-@MainActor final class Research: NSObject, WKNavigationDelegate {
-  struct Message: Encodable {
+/// Owns an independent Research conversation, course index, tools, and dictation state.
+/// Pure Swift business logic — renders through the unified `PanelBridge`.
+@MainActor final class Research {
+  struct Message {
     let id = UUID()
     var images = [Data]()
     var names = [String]()
     var alternatives = [[Message]]()
     var selected = 0
     var count = 1
-    enum CodingKeys: CodingKey {
-      case id, names, selected, count, question, answer, steps, sources, incomplete
-    }
     var question: String
     var answer = ""
     var steps = [String]()
@@ -23,7 +19,7 @@ import WebKit
     var incomplete = false
   }
 
-  struct State: Encodable {
+  struct State {
     var phase = "ready"
     var subject = ""
     var folder = ""
@@ -34,83 +30,143 @@ import WebKit
     var provider = ""
     var messages = [Message]()
     var version = 0
+    var draft = ""
+    var draftRevision = 0
     var restored = ""
-    var recovery = 0
     var restoreMode = ""
     var attachments = [String]()
-    var mic = ""
-    var micReady = false
     var stopped = ""
   }
 
   weak var app: Assistant?
+  let conversationId = UUID().uuidString
+  let anchor: Int
+  let settings: Settings
+  private let snapshot: Question
+  private var pendingAnchorIndex = -1
   private var pending = [Data]()
   private var retryBackup: [Message]?
   private var apiInput: HTTPProvider.ResearchInput?
   private var tools: StudyTools?
-  private var microphone: (any MicrophoneRecording)?
-  private var micTask: Task<Void, Never>?
-  private var micWindow: RecordingWindow?
-  private var micID = UUID()
-  var dictating: Bool { !state.mic.isEmpty }
-  let web: WKWebView
-  let anchor: Int
-  let settings: Settings
-  private var ready = false
-  private let snapshot: Question
   private var session: CodexSession?
   private var library: LectureLibrary?
   private var job: Task<Void, Never>?
-  private var renderTask: Task<Void, Never>?
   private var stamp = UUID()
   #if SETUP_CHECK
     var turnToken: UUID { stamp }
   #endif
   private var sessionID = UUID()
   private var chooser: NSOpenPanel?
-  private(set) var state = State()
   private var closed = false
+  private var followsDefaultFolder = true
+  private let dictation: DictationSession
+
+  private(set) var state = State()
   var close: (() -> Void)?
+  var onStateChange: (() -> Void)?
+  var onStreamDelta: ((Int, String) -> Void)?
+
   private var effort: ReasoningEffort {
     switch settings.effort {
     case .max, .xhigh: return settings.effort
     default: return .high
     }
   }
+
+  var dictating: Bool { dictation.isActive }
+  var micReady: Bool { dictation.phase.ready }
   var running: Bool {
     state.phase == "importing" || state.phase == "indexing" || state.phase == "running"
   }
+  var canAttach: Bool { !closed && !running && !dictating && chooser == nil }
+  var isCourseOnly: Bool { !state.folder.isEmpty && !state.web }
+  private var images: [Data] { snapshot.images + state.messages.flatMap(\.images) }
+  private var idlePhase: String {
+    if library == nil && !state.folder.isEmpty { return "blocked" }
+    return state.messages.isEmpty ? "ready" : "done"
+  }
 
-  init(settings: Settings, anchor: Int, snapshot: Question, subject: String) {
+  // Quit can follow Close immediately. Keep track of both current and already
+  // closing threads until the command group is gone and its files are removed.
+  private(set) static var closing = [UUID: Task<Void, Never>]()
+
+  init(
+    settings: Settings, anchor: Int, snapshot: Question, subject: String,
+    shortcuts: GlobalShortcuts
+  ) {
     self.anchor = anchor
     self.settings = settings
     self.snapshot = snapshot
-    let config = WKWebViewConfiguration()
-    config.websiteDataStore = .nonPersistent()
-    let handler = StudyBridge()
-    config.userContentController.addScriptMessageHandler(
-      handler, contentWorld: .page, name: "study")
-    web = WKWebView(frame: .zero, configuration: config)
-    super.init()
-    handler.owner = self
-    web.navigationDelegate = self
-    web.setValue(false, forKey: "drawsBackground")
+    self.dictation = DictationSession(shortcuts: shortcuts)
     state.subject = String(subject.prefix(240))
     state.provider = settings.provider
     state.effort = settings.api ? settings.apiModel : effort.label
     state.web = settings.searchEnabled
     setDefaultFolder(settings.researchFolder)
-    if let file = Self.file {
-      web.loadFileURL(file, allowingReadAccessTo: file.deletingLastPathComponent())
-    }
   }
 
-  private var followsDefaultFolder = true
+  func payload() -> ResearchStatePayload {
+    let anchorToSend = pendingAnchorIndex
+    pendingAnchorIndex = -1
+    let micPayload: ResearchMicPayload? =
+      dictation.isActive
+      ? ResearchMicPayload(
+        active: true,
+        label: dictation.phase.label,
+        ready: dictation.phase.ready
+      ) : nil
+    return ResearchStatePayload(
+      conversationId: conversationId,
+      version: state.version,
+      anchor: anchor,
+      anchorIndex: anchorToSend,
+      phase: state.phase,
+      subject: state.subject,
+      folderName: state.folder,
+      folderCount: state.count,
+      error: state.error.isEmpty ? nil : state.error,
+      webSearchEnabled: state.web,
+      effortLabel: state.effort,
+      providerLabel: state.provider,
+      messages: state.messages.map {
+        ResearchMessagePayload(
+          id: $0.id.uuidString,
+          question: $0.question,
+          attachmentNames: $0.names,
+          answer: $0.answer,
+          steps: $0.steps,
+          sources: $0.sources,
+          incomplete: $0.incomplete,
+          selected: $0.selected,
+          count: $0.count
+        )
+      },
+      draft: state.draft,
+      draftRevision: state.draftRevision,
+      restoreMode: state.restoreMode,
+      restoredText: state.restored,
+      attachments: state.attachments,
+      stoppedPrompt: state.stopped,
+      mic: micPayload
+    )
+  }
+
+  private func publish() {
+    guard !closed else { return }
+    state.version += 1
+    onStateChange?()
+  }
+
+  func setDraft(_ text: String) {
+    guard !closed else { return }
+    state.draft = text
+  }
 
   // Keep an explicit per-chat choice and any conversation that has already used its tools.
   func setDefaultFolder(_ folder: Settings.CourseFolder?) {
     guard followsDefaultFolder, state.messages.isEmpty, !closed, !dictating,
-      state.phase != "importing", state.stopped.isEmpty, chooser == nil else { return }
+      state.phase != "importing", state.stopped.isEmpty, chooser == nil
+    else { return }
     if state.phase == "indexing" { resetSession() }
     removeFolder()
     if let folder {
@@ -128,63 +184,6 @@ import WebKit
     publish()
   }
 
-  static var file: URL? { Bundle.main.url(forResource: "research", withExtension: "html") }
-
-  func webView(
-    _ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
-    decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy) -> Void
-  ) {
-    guard let url = action.request.url else {
-      decisionHandler(.cancel)
-      return
-    }
-    if action.navigationType == .other && url.isFileURL
-      && url.standardizedFileURL == Self.file?.standardizedFileURL
-    {
-      decisionHandler(.allow)
-    } else {
-      decisionHandler(.cancel)
-      if (state.folder.isEmpty || state.web) && action.navigationType == .linkActivated
-        && action.sourceFrame.isMainFrame && Renderer.sourceURL(url)
-      {
-        NSWorkspace.shared.open(url)
-      }
-    }
-  }
-
-  func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-    ready = true
-    publish()
-  }
-
-  func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-    ready = false
-    state.recovery = 0
-    state.restored = ""
-    if !closed { webView.reload() }
-  }
-
-  private func publish(streaming: Bool = false) {
-    guard ready, !closed else { return }
-    if streaming {
-      guard renderTask == nil else { return }
-      renderTask = Task { [weak self] in
-        do { try await Task.sleep(for: .milliseconds(80)) } catch { return }
-        self?.publish()
-      }
-      return
-    }
-    renderTask?.cancel()
-    renderTask = nil
-    state.version += 1
-    guard let bytes = try? JSONEncoder().encode(state),
-      let value = try? JSONSerialization.jsonObject(with: bytes)
-    else { return }
-    web.callAsyncJavaScript(
-      "window.updateStudy(state)", arguments: ["state": value],
-      in: nil, in: .page, completionHandler: nil)
-  }
-
   func dismissChooser() {
     chooser?.cancel(nil)
     chooser = nil
@@ -193,17 +192,11 @@ import WebKit
   func shutdown() {
     closed = true
     close = nil
+    onStateChange = nil
+    onStreamDelta = nil
     dismissChooser()
     stop()
-    renderTask?.cancel()
-    web.stopLoading()
-    web.configuration.userContentController.removeScriptMessageHandler(
-      forName: "study", contentWorld: .page)
   }
-
-  // Quit can follow Close immediately. Keep track of both current and already
-  // closing threads until the command group is gone and its files are removed.
-  private(set) static var closing = [UUID: Task<Void, Never>]()
 
   private func resetSession() {
     apiInput = nil
@@ -235,7 +228,15 @@ import WebKit
   private func restore(_ prompt: String, mode: String) {
     state.restoreMode = mode
     state.restored = prompt
-    state.recovery += 1
+    switch mode {
+    case "edit":
+      state.draft = prompt
+    case "append":
+      state.draft = [state.draft, prompt].filter { !$0.isEmpty }.joined(separator: " ")
+    default:
+      state.draft = [prompt, state.draft].filter { !$0.isEmpty }.joined(separator: " ")
+    }
+    state.draftRevision += 1
   }
 
   func stop(keepPrompt: Bool = false) {
@@ -369,17 +370,9 @@ import WebKit
     }
   }
 
-  private var images: [Data] { snapshot.images + state.messages.flatMap(\.images) }
-
   func pasteFailed(_ error: Error) {
     state.error = error.localizedDescription
     publish()
-  }
-
-  var canAttach: Bool { !closed && !running && !dictating && chooser == nil }
-  private var idlePhase: String {
-    if library == nil && !state.folder.isEmpty { return "blocked" }
-    return state.messages.isEmpty ? "ready" : "done"
   }
 
   func attach(_ urls: [URL], pasted: PastedImages? = nil) {
@@ -428,75 +421,47 @@ import WebKit
 
   func cancelMic(_ error: Error? = nil) {
     guard dictating else { return }
-    micID = UUID()
-    micTask?.cancel()
-    micTask = nil
-    microphone?.cancel()
-    microphone = nil
-    micWindow = nil
-    app?.setup.shortcuts.releaseEscape()
-    state.mic = ""
-    state.micReady = false
+    dictation.cancel()
     if let error { state.error = error.localizedDescription }
     publish()
   }
 
-  private func dictate() {
+  private func startDictation() {
     guard let app, !running, !dictating, chooser == nil else { return }
-    guard app.micAvailable, app.setup.shortcuts.reserveEscape(forCall: false) else {
+    guard app.micAvailable else {
       state.error = "Finish the other recording or free the Escape shortcut first."
       publish()
       return
     }
-    let id = UUID()
-    micID = id
     state.error = ""
-    state.mic = "Connecting…"
-    publish()
-    let mic = app.makeMicrophone { [weak self] in
-      guard let self, self.micID == id else { return }
-      self.cancelMic(AssistantError("Microphone disconnected."))
-    }
-    microphone = mic
-    micTask = Task {
-      do {
-        try await mic.start()
-        guard micID == id else {
-          mic.cancel()
-          return
-        }
-        let clock = RecordingWindow()
-        micWindow = clock
-        state.micReady = true
-        while clock.canSend() {
-          state.mic = String(format: "0:%02d", clock.elapsed())
-          publish()
-          try await Task.sleep(for: .milliseconds(250))
-        }
-        throw AssistantError("Recording discarded after one minute.")
-      } catch { if micID == id && !Task.isCancelled { cancelMic(error) } }
-    }
+    app.focusResearchForDictation()
+    dictation.start(
+      makeMicrophone: app.makeMicrophone,
+      onChange: { [weak self] in self?.publish() },
+      onFail: { [weak self] error in
+        guard let self else { return }
+        self.state.error = error.localizedDescription
+        self.publish()
+      }
+    )
   }
 
-  private func finishMic() {
-    guard let app, let mic = microphone, let clock = micWindow, state.micReady else { return }
-    let id = micID
-    micTask?.cancel()
-    state.micReady = false
-    state.mic = "Transcribing…"
-    publish()
-    micTask = Task {
-      do {
-        let data = try await mic.stop()
-        try Task.checkCancellation()
-        guard micID == id else { return }
-        app.setup.shortcuts.releaseEscape()
-        let text = try await app.transcribe(.wav(data, window: clock))
-        guard micID == id else { return }
-        restore(text, mode: "append")
-        cancelMic()
-      } catch { if micID == id { cancelMic(error) } }
-    }
+  private func finishDictation() {
+    guard let app else { return }
+    dictation.finish(
+      transcribe: { try await app.transcribe($0) },
+      onChange: { [weak self] in self?.publish() },
+      onComplete: { [weak self] text in
+        guard let self else { return }
+        self.restore(text, mode: "append")
+        self.publish()
+      },
+      onFail: { [weak self] error in
+        guard let self else { return }
+        self.state.error = error.localizedDescription
+        self.publish()
+      }
+    )
   }
 
   private func change(_ action: String, index: Int) {
@@ -530,6 +495,7 @@ import WebKit
       replacement.alternatives = message.alternatives
       replacement.count = message.count
       state.messages.replaceSubrange(index..., with: [replacement] + suffix.dropFirst())
+      pendingAnchorIndex = index
     }
     state.phase = state.messages.isEmpty ? "ready" : "done"
     publish()
@@ -540,6 +506,7 @@ import WebKit
     guard state.phase == "ready" || state.phase == "done",
       state.folder.isEmpty || library != nil,
       !closed, !running, !dictating, chooser == nil,
+      value.utf8.count < 32000,
       !value.isEmpty || retry != nil || !pending.isEmpty
         || (!state.subject.isEmpty && state.messages.isEmpty)
     else { return }
@@ -555,6 +522,10 @@ import WebKit
     state.stopped = ""
     state.phase = "running"
     state.error = ""
+    if retry == nil {
+      state.draft = ""
+      state.draftRevision += 1
+    }
     var message = Message(
       images: retry?.images ?? pending, names: retry?.names ?? state.attachments, question: value)
     if var prior = retry, let original = retryBackup {
@@ -581,6 +552,8 @@ import WebKit
     guard question.utf8.count < 32000 else { return false }
     state.messages[i].question = question
     state.messages[i].answer = ""
+    state.draft = ""
+    state.draftRevision += 1
     if let apiInput {
       apiInput.steer(value)
     } else if session?.steer(value) != true {
@@ -591,8 +564,6 @@ import WebKit
     return true
   }
 
-  // Older CLIs or a completed turn can reject the steer. Rebuild from the
-  // visible branch without duplicating the question or reusing unverified citations.
   private func restartClarifiedTurn() {
     resetSession()
     var message = state.messages.removeLast()
@@ -650,7 +621,7 @@ import WebKit
         let receive: @MainActor @Sendable (String) -> Void = { [weak self] text in
           guard let self, self.stamp == ticket else { return }
           self.state.messages[i].answer += text
-          self.publish(streaming: true)
+          self.onStreamDelta?(self.state.version, self.state.messages[i].answer)
         }
         if let session {
           try await session.answer(
@@ -678,6 +649,7 @@ import WebKit
         self.apiInput = nil
         self.state.phase = "done"
         self.job = nil
+        if self.state.messages[i].count > 1 { self.pendingAnchorIndex = i }
         self.publish()
       } catch is CodexSession.SteerRejected {
         guard let self, self.stamp == ticket, !Task.isCancelled else { return }
@@ -691,15 +663,18 @@ import WebKit
     }
   }
 
-  fileprivate func command(_ name: String, text: String, index: Int, messageID: String) async
-    -> Any?
+  func command(_ name: String, text: String = "", index: Int = -1, messageID: String = "") async
+    -> Any
   {
-    guard !closed, text.utf8.count < 32000 else { return false }
-    if dictating && !["finishMic", "cancelMic", "close"].contains(name) { return false }
+    guard !closed else { return false }
+    if name != "setDraft", text.utf8.count >= 32000 { return false }
+    if dictating && !["micFinish", "micCancel", "close"].contains(name) { return false }
     switch name {
-    case "mic": dictate()
-    case "finishMic": finishMic()
-    case "cancelMic": cancelMic()
+    case "setDraft":
+      setDraft(text)
+    case "micStart": startDictation()
+    case "micFinish": finishDictation()
+    case "micCancel": cancelMic()
     case "attach": chooseFiles()
     case "detach" where !running && pending.indices.contains(index):
       pending.remove(at: index)
@@ -710,65 +685,44 @@ import WebKit
       state.stopped = ""
       state.error = ""
       publish()
-    case "edit", "retry", "previous", "next": change(name, index: index)
-    case "close": close?()
-    case "folder": chooseFolder()
-    case "remove" where !running && state.messages.isEmpty:
+    case "edit", "retry", "previous", "next":
+      change(name, index: index)
+    case "close":
+      close?()
+    case "chooseFolder":
+      chooseFolder()
+    case "removeFolder" where !running && state.messages.isEmpty:
       removeFolder()
       publish()
-    case "stop" where running: stop(keepPrompt: true)
-    case "steer": return steer(text, messageID: messageID)
+    case "stop" where running:
+      stop(keepPrompt: true)
+    case "steer":
+      return steer(text, messageID: messageID)
     case "send" where !running:
       start(text)
       return running
     case "copyPrompt" where state.messages.indices.contains(index):
       let message = state.messages[index]
-      return (app?.clipboard ?? NSPasteboard.general).copyQuestion(message.question, images: message.images)
+      return (app?.clipboard ?? NSPasteboard.general).copyQuestion(
+        message.question, images: message.images)
     case "copyStopped" where !state.stopped.isEmpty:
       return (app?.clipboard ?? NSPasteboard.general).copyQuestion(state.stopped, images: [])
     case "copy" where state.messages.indices.contains(index):
       let clipboard = app?.clipboard ?? NSPasteboard.general
       clipboard.clearContents()
       return clipboard.setString(state.messages[index].answer, forType: .string)
-    case "page" where state.messages.indices.contains(index):
-      guard let source = state.messages[index].sources.first(where: { $0.key == text }), let library
+    case "openPage" where state.messages.indices.contains(index):
+      guard let source = state.messages[index].sources.first(where: { $0.key == text }),
+        let library
       else { return false }
       let ticket = stamp
       guard let item = try? await library.read(source.document, page: source.page), !closed,
         ticket == stamp
       else { return false }
       return ["text": item.text, "image": item.image?.base64EncodedString() ?? ""]
-    default: return false
+    default:
+      return false
     }
     return true
   }
-}
-
-@MainActor private final class StudyBridge: NSObject, WKScriptMessageHandlerWithReply {
-  weak var owner: Research?
-  func userContentController(
-    _ userContentController: WKUserContentController, didReceive message: WKScriptMessage,
-    replyHandler: @escaping @MainActor (Any?, String?) -> Void
-  ) {
-    guard message.frameInfo.isMainFrame,
-      message.frameInfo.request.url?.standardizedFileURL == Research.file?.standardizedFileURL,
-      let owner, let data = message.body as? [String: Any], let command = data["command"] as? String
-    else {
-      replyHandler(false, nil)
-      return
-    }
-    let text = data["text"] as? String ?? ""
-    let index = data["index"] as? Int ?? -1
-    let messageID = data["messageID"] as? String ?? ""
-    Task { @MainActor in
-      let result = await owner.command(command, text: text, index: index, messageID: messageID)
-      replyHandler(result, nil)
-    }
-  }
-}
-
-struct ResearchView: NSViewRepresentable {
-  let study: Research
-  func makeNSView(context: Context) -> WKWebView { study.web }
-  func updateNSView(_ web: WKWebView, context: Context) {}
 }

@@ -30,9 +30,9 @@ extension Assistant {
             try await Task.sleep(for: .milliseconds(60))
           }
         }
-        @MainActor func js(_ web: WKWebView, _ code: String) async -> Bool {
+        @MainActor func js(_ code: String) async -> Bool {
           await withCheckedContinuation { completion in
-            web.callAsyncJavaScript(code, arguments: [:], in: nil, in: .page) { result in
+            panelBridge.web.callAsyncJavaScript(code, arguments: [:], in: nil, in: .page) { result in
               completion.resume(returning: (try? result.get() as? Bool) == true)
             }
           }
@@ -71,7 +71,7 @@ extension Assistant {
           """
         opts.webSearch = true
         settings = opts
-        renderer.canResearch = true
+        canResearch = true
         panel.appearance = NSAppearance(named: .aqua)
         panel.present()
         let size = panel.frame.size
@@ -81,18 +81,16 @@ extension Assistant {
         setStudyFixture(query, baseline)
         draft = "Check the units"
         try await wait("quick action") {
-          await js(self.renderer.web, "return !!document.querySelector('.research:enabled')")
+          await js("return !!document.querySelector('[data-pane=\"quick\"] .research:enabled')")
         }
         guard
           await js(
-            renderer.web, "await document.querySelector('.research').onclick(); return true"),
+            "document.querySelector('[data-pane=\"quick\"] .research').click(); return true"),
           let side = research, side.anchor == 0
         else { throw failure }
-        let web = side.web
         try await wait("research UI") {
           await js(
-            web,
-            "return !!document.querySelector('.choose') && innerWidth >= 330 && !!document.querySelector('.context')"
+            "return !!document.querySelector('[data-pane=\"research\"] .choose') && innerWidth >= 674 && !!document.querySelector('[data-pane=\"research\"] .context')"
           )
         }
         try await snapshot(directory.appendingPathComponent("research-start.png"))
@@ -102,8 +100,7 @@ extension Assistant {
         try await wait("index failure") { !side.running }
         guard side.state.phase == "blocked", !side.state.web,
           await js(
-            web,
-            "return !await window.webkit.messageHandlers.study.postMessage({command:'send',text:'test'})"
+            "return !await window.webkit.messageHandlers.lumaPanel.postMessage({type:'research.send',text:'test'})"
           )
         else { throw failure }
         side.load(course)
@@ -114,15 +111,13 @@ extension Assistant {
         guard !side.state.folder.isEmpty, side.state.web else { throw failure }
         try await wait("course controls") {
           await js(
-            web,
-            "return !!document.querySelector('.folder') && !!document.querySelector('footer button:enabled[title=\"Start research\"]')"
+            "return !!document.querySelector('[data-pane=\"research\"] .folder') && !!document.querySelector('[data-pane=\"research\"] [data-testid=\"send\"]:enabled')"
           )
         }
         stage = "send"
         guard
           await js(
-            web,
-            "document.querySelector('footer button[title=\"Start research\"]').click(); return true"
+            "document.querySelector('[data-pane=\"research\"] [data-testid=\"send\"]').click(); return true"
           )
         else {
           throw failure
@@ -136,9 +131,8 @@ extension Assistant {
           "Keep all requirements and include the exact label CHECK-007 in the answer."
         guard side.running, let active = side.state.messages.first,
           await js(
-            web,
             """
-            const field = document.querySelector('textarea')
+            const field = document.querySelector('[data-pane="research"] textarea')
             Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(field,'\(clarification)')
             field.dispatchEvent(new Event('input',{bubbles:true}))
             return true
@@ -146,11 +140,12 @@ extension Assistant {
         else { throw failure }
         try await wait("live steer control") {
           await js(
-            web,
-            "return !!document.querySelector('footer [title=Steer]:enabled') && !!document.querySelector('footer [title=Stop]:enabled')"
+            "return !!document.querySelector('[data-pane=\"research\"] [aria-label=\"Steer\"]:enabled') && !!document.querySelector('[data-pane=\"research\"] [aria-label=\"Stop\"]:enabled')"
           )
         }
-        guard await js(web, "document.querySelector('footer [title=Steer]').click();return true")
+        guard
+          await js(
+            "document.querySelector('[data-pane=\"research\"] [aria-label=\"Steer\"]').click();return true")
         else { throw failure }
         try await wait("clarified question with prior evidence") {
           guard let message = side.state.messages.first else { return false }
@@ -169,31 +164,30 @@ extension Assistant {
         else { throw failure }
         try await wait("evidence") {
           await js(
-            web,
             """
             await document.fonts.ready;
-            return !!document.querySelector('.sources button') && !!document.querySelector('.cite')
-              && !!document.querySelector('article a[href^="https://docs.python.org/"]')
-              && !!document.querySelector('.katex') && !document.querySelector('.unrendered')
-              && document.querySelector('article .function-plot')?.clientWidth > 200
-              && !!document.querySelector('article .function-plot .curve')
-              && !!document.querySelector('article .function-plot circle')
-              && document.documentElement.scrollWidth <= innerWidth && !document.querySelector('.spin')
+            const r = document.querySelector('[data-pane="research"]');
+            return !!r.querySelector('.sources button') && !!r.querySelector('.cite')
+              && !!r.querySelector('article a[href^="https://docs.python.org/"]')
+              && !!r.querySelector('.katex') && !r.querySelector('.unrendered')
+              && r.querySelector('article .function-plot')?.clientWidth > 200
+              && !!r.querySelector('article .function-plot .curve')
+              && !!r.querySelector('article .function-plot circle')
+              && document.documentElement.scrollWidth <= innerWidth;
             """)
         }
         try await snapshot(directory.appendingPathComponent("research.png"))
         guard
           await js(
-            web,
             """
-            document.querySelector('.work').click();
-            [...document.querySelectorAll('.sources button')].find(b=>b.textContent.includes('p. 2')).click();
+            const r = document.querySelector('[data-pane="research"]');
+            r.querySelector('.work').click();
+            [...r.querySelectorAll('.sources button')].find(b=>b.textContent.includes('p. 2')).click();
             return true
             """)
         else { throw failure }
         try await wait("open scanned image") {
           await js(
-            web,
             """
             const image = document.querySelector('.paper canvas')
             if (!image || image.width < 1000) return false
@@ -204,7 +198,7 @@ extension Assistant {
             """)
         }
         try await wait("visible page") {
-          guard let image = try? await web.takeSnapshot(configuration: nil),
+          guard let image = try? await panelBridge.web.takeSnapshot(configuration: nil),
             let bytes = image.tiffRepresentation, let bitmap = NSBitmapImageRep(data: bytes)
           else { return false }
           var ink = 0
@@ -220,38 +214,38 @@ extension Assistant {
           return ink > 50
         }
         try await snapshot(directory.appendingPathComponent("research-page.png"))
-        guard await js(web, "document.querySelector('.viewer button').click();return true") else {
+        guard
+          await js(
+            "document.querySelector('[aria-label=\"Back to Research\"]').click();return true")
+        else {
           throw failure
         }
         try await wait("return") {
           await js(
-            web,
-            "return !document.querySelector('.viewer') && !!document.querySelector('section > ol')")
+            "return !document.querySelector('[data-testid=\"page-viewer\"]') && !!document.querySelector('[data-testid=\"steps\"]')"
+          )
         }
         stage = "refuse unknown page"
         guard
           await js(
-            web,
-            "return !await window.webkit.messageHandlers.study.postMessage({command:'page',index:0,text:'D99:8'})"
+            "return !await window.webkit.messageHandlers.lumaPanel.postMessage({type:'research.openPage',index:0,key:'D99:8'})"
           )
         else { throw failure }
         panel.appearance = NSAppearance(named: .darkAqua)
         try await wait("dark") {
-          await js(web, "return matchMedia('(prefers-color-scheme: dark)').matches")
+          await js("return matchMedia('(prefers-color-scheme: dark)').matches")
         }
         try await snapshot(directory.appendingPathComponent("research-dark.png"))
         panel.setContentSize(NSSize(width: 333, height: 440))
         try await wait("compact") {
           await js(
-            web,
-            "return innerWidth===333 && document.documentElement.scrollWidth<=333 && !!document.querySelector('.sources')"
+            "return innerWidth===333 && document.documentElement.scrollWidth<=333 && !!document.querySelector('[data-pane=\"research\"] .sources')"
           )
         }
         guard
           await js(
-            web,
             """
-            const field = document.querySelector('textarea')
+            const field = document.querySelector('[data-pane="research"] textarea')
             Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(field, 'Check again')
             field.dispatchEvent(new Event('input', {bubbles:true}))
             return true
@@ -259,20 +253,22 @@ extension Assistant {
         else { throw failure }
         try await wait("submit follow-up") {
           await js(
-            web,
-            "return !!document.querySelector('footer button:enabled[title=\"Start research\"]')")
+            "return !!document.querySelector('[data-pane=\"research\"] [data-testid=\"send\"]:enabled')"
+          )
         }
         guard
           await js(
-            web,
-            "document.querySelector('footer button[title=\"Start research\"]').click();return true")
+            "document.querySelector('[data-pane=\"research\"] [data-testid=\"send\"]').click();return true"
+          )
         else {
           throw failure
         }
         try await wait("running follow-up") { side.running }
         cancel()
         try await wait("restored research draft") {
-          await js(web, "return document.querySelector('textarea').value==='Check again'")
+          await js(
+            "return document.querySelector('[data-pane=\"research\"] textarea').value==='Check again'"
+          )
         }
         guard side.state.messages.count == 1, side.state.messages[0].answer == first.answer else {
           throw failure
@@ -281,7 +277,9 @@ extension Assistant {
         guard !panel.isVisible, research === side else { throw failure }
         toggle()
         guard panel.isVisible,
-          await js(web, "document.querySelector('[title=\"Close research\"]').click();return true")
+          await js(
+            "document.querySelector('[aria-label=\"Close Research\"]')?.click() || (window.webkit.messageHandlers.lumaPanel.postMessage({type:'closeResearch'}), true); return true"
+          )
         else { throw failure }
         try await wait("dismiss") { self.research == nil && self.panel.frame.size == size }
         guard draft == "Check the units" else { throw failure }

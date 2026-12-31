@@ -1,6 +1,8 @@
 .build/
 .swiftpm/
 dist/
+web/dist/
+web/public/before/
 .reviews/
 .DS_Store
 node_modules/

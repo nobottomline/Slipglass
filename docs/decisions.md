@@ -379,3 +379,40 @@ branch outside the function's domain. Zoom and cursor reads run locally.
 Chat Completions counts dispatched tools across batches. Once the allowance
 is used, the model receives the results and a request for a final answer
 without tools. This leaves room for synthesis after the last calculation.
+
+### Unified React UI and modular Swift host
+
+Keeping Quick on SwiftUI plus vanilla JS, Research on untyped React JSX, and
+Settings on SwiftUI meant maintaining three UI stacks, duplicated composers
+and diverging colors. Moving to Electron or Tauri would add heavy runtime
+overhead or bridge boilerplate around AppKit, `CaptureShield`, global
+shortcuts and `ScreenCaptureKit`; rewriting Markdown, KaTeX, selection and
+interactive plots in SwiftUI would duplicate what WebKit already does well.
+
+Keep the native Swift host for everything macOS-specific — window management,
+`CaptureShield`, global shortcuts, capture, audio, Keychain, course indexing
+and sandboxed Bash — split into focused modules (`Assistant`, `PanelBridge`,
+`SettingsBridge`, `ResearchSession`, `AudioController`, `LumaWindows`,
+`SettingsModel`, `StatusMenu`). Consolidate Quick, Research and Settings into
+one TypeScript + React + Tailwind + Radix UI layer rendered inside two local
+`WKWebView`s (`panel.html` and `settings.html`).
+
+Preserve every trust boundary and desktop invariant:
+- Swift remains the source of truth for drafts, history, credentials, files
+  and full-resolution screenshots. WebViews receive display strings and
+  downscaled JPEG thumbnails only; API keys and filesystem paths never cross
+  the bridge.
+- Production assets compile to classic IIFE scripts (no `type="module"` over
+  `file://`), ship woff2-only KaTeX fonts and enforce `default-src 'none'`
+  CSP. Interactive UI tooltips stay inside the DOM (Radix) because native HTML
+  `title` tooltips render in a separate window outside `CaptureShield`.
+- WebKit pauses CSS transitions while a window is hidden or occluded, so the
+  page disables transition durations when `document.hidden` is true and snaps
+  live appearance switches. WebContent crash recovery reloads the local file
+  URL and republishes fresh Swift state while cancelling any live recording.
+- Narrow-width windows lock tab switching to the recording pane, keep Swift's
+  pane state aligned with the active recorder for ⌘V routing, and prioritize
+  cancelling an active microphone or call recording first on `Escape`.
+- Settings records global shortcuts natively via a local `keyDown` monitor
+  instead of private library internals. Release builds (`-c release`) are now
+  the default in `script/build_and_run.sh`.

@@ -1,0 +1,288 @@
+// Shared typed contract between the native Swift/AppKit host and the React WebViews.
+// Security invariant: API keys, filesystem paths, and full-resolution PNGs never cross into WebView state.
+
+export type PaneId = 'quick' | 'research';
+
+export interface QuickMessage {
+  id: string;
+  userText: string;
+  previews: string[]; // Base64 re-encoded <=300px JPEG thumbnails only
+  answer: string;
+  selected: number; // 0-based active version index
+  count: number; // Total versions >= 1
+}
+
+export interface DraftThumbnail {
+  id: string;
+  preview: string; // Base64 <=300px JPEG thumbnail
+}
+
+export interface AudioBannerState {
+  active: boolean;
+  mode: 'call' | 'dictation';
+  recording: boolean;
+  ready: boolean;
+  timer: string; // e.g. "0:08", "Connecting…", "Transcribing…"
+  sourceLabel: string; // "Zoom", "Discord", or "Microphone"
+  providerLabel: string;
+  hasMenuIndicator: boolean;
+}
+
+export interface QuickState {
+  revision: number;
+  messages: QuickMessage[];
+  pendingUserText: string;
+  pendingPreviews: string[];
+  streamingAnswer: string;
+  isStreaming: boolean;
+  regeneratingIndex: number | null;
+  anchorIndex: number; // -1 when not restoring scroll to an anchor
+  draft: string;
+  draftRevision: number; // Increments when Swift pushes a recovered/edited/dictated/cleared draft
+  draftImages: DraftThumbnail[];
+  stoppedPrompt: string;
+  busy: boolean;
+  importing: boolean;
+  acceptsSteer: boolean;
+  canSubmit: boolean;
+  canResearch: boolean;
+  status: string;
+  error: string | null;
+  confirmingVoice: boolean;
+  callAppName: string;
+  captureShortcut: string;
+  callShortcut: string;
+  providerLabel: string;
+  modelLabel: string;
+  effortLabel: string;
+  webSearchEnabled: boolean;
+  audio: AudioBannerState | null;
+}
+
+export interface LectureSource {
+  document: string;
+  title: string;
+  page: number;
+}
+
+export interface ResearchMessage {
+  id: string;
+  question: string;
+  attachmentNames: string[];
+  answer: string;
+  steps: string[];
+  sources: LectureSource[];
+  incomplete: boolean;
+  selected: number;
+  count: number;
+}
+
+export type ResearchPhase = 'ready' | 'indexing' | 'importing' | 'running' | 'done' | 'blocked';
+
+export interface ResearchMicState {
+  active: boolean;
+  label: string; // "Connecting…", "0:05", "Transcribing…"
+  ready: boolean;
+}
+
+export interface ResearchState {
+  conversationId: string;
+  version: number;
+  anchor: number;
+  anchorIndex: number; // -1 when not restoring scroll to a message anchor
+  phase: ResearchPhase;
+  subject: string;
+  folderName: string;
+  folderCount: string;
+  error: string | null;
+  webSearchEnabled: boolean;
+  effortLabel: string;
+  providerLabel: string;
+  messages: ResearchMessage[];
+  draft: string;
+  draftRevision: number;
+  restoreMode: '' | 'edit' | 'recover' | 'append';
+  restoredText: string;
+  attachments: string[];
+  stoppedPrompt: string;
+  mic: ResearchMicState | null;
+}
+
+export interface PanelLayoutState {
+  researchOpen: boolean;
+  researchOnLeft: boolean;
+  quickInFront: boolean;
+  activePane: PaneId;
+}
+
+export interface PanelState {
+  layout: PanelLayoutState;
+  quick: QuickState;
+  research: ResearchState | null;
+}
+
+export interface PageContent {
+  text: string;
+  image: string; // Base64 JPEG/PNG scan when present, empty string for plain text
+}
+
+export type QuickMessageAction =
+  | 'copy'
+  | 'copyPrompt'
+  | 'edit'
+  | 'retry'
+  | 'previous'
+  | 'next'
+  | 'research';
+
+export type ResearchMessageAction = 'copy' | 'copyPrompt' | 'edit' | 'retry' | 'previous' | 'next';
+
+export type PanelCommand =
+  | { type: 'windowDrag' }
+  | { type: 'setActivePane'; pane: PaneId }
+  | { type: 'focusPane'; pane: PaneId }
+  | { type: 'openResearch'; index?: number }
+  | { type: 'closeResearch' }
+  | { type: 'openSettings' }
+  | { type: 'hidePanel' }
+  | { type: 'newChat' }
+  | { type: 'quick.setDraft'; text: string }
+  | { type: 'quick.submit'; text?: string }
+  | { type: 'quick.stop' }
+  | { type: 'quick.cancel' }
+  | { type: 'quick.attachFiles' }
+  | { type: 'quick.removeDraftImage'; index: number }
+  | { type: 'quick.dictate' }
+  | { type: 'quick.approveVoice' }
+  | { type: 'quick.stopRecording' }
+  | { type: 'quick.copyStopped' }
+  | { type: 'quick.editStopped' }
+  | {
+      type: 'quick.messageAction';
+      revision: number;
+      index: number;
+      action: QuickMessageAction;
+    }
+  | { type: 'research.setDraft'; text: string }
+  | { type: 'research.send'; text: string }
+  | { type: 'research.steer'; text: string; messageId: string }
+  | { type: 'research.stop' }
+  | { type: 'research.chooseFolder' }
+  | { type: 'research.removeFolder' }
+  | { type: 'research.attach' }
+  | { type: 'research.detach'; index: number }
+  | { type: 'research.micStart' }
+  | { type: 'research.micFinish' }
+  | { type: 'research.micCancel' }
+  | { type: 'research.copyStopped' }
+  | { type: 'research.editStopped' }
+  | {
+      type: 'research.messageAction';
+      index: number;
+      action: ResearchMessageAction;
+    }
+  | { type: 'research.openPage'; index: number; key: string };
+
+// --- Settings Window Contract ---
+
+export type SettingsTab = 'overview' | 'answers' | 'research' | 'shortcuts' | 'sharing';
+export type ReasoningEffort = 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
+export type SharingMode = 'manual' | 'zoom' | 'always';
+export type MenuIconVisibility = 'always' | 'outsideZoom' | 'never';
+export type ShortcutName = 'askScreen' | 'askCall' | 'toggleAnswer';
+export type CallSourceId = 'com.hnc.Discord' | 'us.zoom.xos';
+
+export interface ShortcutSlot {
+  name: ShortcutName;
+  label: string; // e.g. "⌥A" or "" when unassigned
+  unavailable: boolean;
+  tested: boolean;
+  recording: boolean;
+  alternateLabel: string | null;
+  validationError: string | null;
+}
+
+export interface SettingsDraft {
+  api: boolean;
+  base: string;
+  codexModel: string;
+  codexEffort: ReasoningEffort;
+  webSearch: boolean;
+  apiModel: string;
+  source: CallSourceId;
+  display: boolean; // false = active window, true = display under pointer
+  instructions: string;
+  instantVoice: boolean;
+  sharingMode: SharingMode;
+  menuIcon: MenuIconVisibility;
+  researchFolderName: string | null;
+}
+
+export interface SettingsState {
+  version: number;
+  activeTab: SettingsTab;
+  draft: SettingsDraft;
+  hasUnsavedChanges: boolean;
+  hasStoredApiKey: boolean; // Never expose actual Keychain secrets
+  codexInstalled: boolean;
+  providerDisplay: string;
+  screenAllowed: boolean;
+  screenRequested: boolean;
+  availableEfforts: ReasoningEffort[];
+  effortsLoading: boolean;
+  catalogError: string | null;
+  shortcuts: ShortcutSlot[];
+  hasUnavailableShortcuts: boolean;
+  statusMessage: string | null;
+  statusIsError: boolean;
+}
+
+export type SettingsDraftPatch = Partial<Omit<SettingsDraft, 'researchFolderName'>>;
+
+export type SettingsCommand =
+  | { type: 'windowDrag' }
+  | { type: 'close' }
+  | { type: 'setTab'; tab: SettingsTab }
+  | { type: 'updateDraft'; patch: SettingsDraftPatch }
+  | { type: 'setPresetOpenRouter' }
+  | { type: 'deleteApiKey' }
+  | { type: 'chooseCourseFolder' }
+  | { type: 'removeCourseFolder' }
+  | { type: 'beginShortcutRecord'; name: ShortcutName }
+  | { type: 'cancelShortcutRecord' }
+  | { type: 'clearShortcut'; name: ShortcutName }
+  | { type: 'replaceShortcut'; name: ShortcutName }
+  | { type: 'retryShortcuts' }
+  | { type: 'requestScreenAccess' }
+  | { type: 'save'; apiKeyInput: string; requestAccess: boolean }
+  | { type: 'quitApp' };
+
+// Lightweight streaming delta pushed without re-serializing full history
+export interface StreamDeltaPayload {
+  target: PaneId;
+  revision: number;
+  text: string;
+}
+
+declare global {
+  interface Window {
+    mathReady?: Promise<boolean>;
+    lumaPanel?: {
+      setState: (state: PanelState) => void;
+      setStreamText: (payload: StreamDeltaPayload) => void;
+    };
+    lumaSettings?: {
+      setState: (state: SettingsState) => void;
+    };
+    webkit?: {
+      messageHandlers?: {
+        lumaPanel?: {
+          postMessage: (command: PanelCommand) => Promise<unknown>;
+        };
+        lumaSettings?: {
+          postMessage: (command: SettingsCommand) => Promise<unknown>;
+        };
+      };
+    };
+  }
+}
