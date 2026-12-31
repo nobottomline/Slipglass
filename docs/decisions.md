@@ -38,7 +38,7 @@ it back into view without activating the assistant.
 
 ## Explicit submission
 
-The default voice path buffers mono PCM locally until the second press. Streaming audio
+The voice path buffers mono PCM locally until submission. Streaming audio
 during speech could reduce latency, but would transmit a question before the user submits.
 The one-minute deadline discards the buffer. Cancellation cannot retract data already sent.
 
@@ -171,3 +171,23 @@ timer is visible, a second press stops capture and submits one recording.
 Keep the recording window through completion so key repeats cannot replace
 an in-flight answer. Removing the last indicator cancels capture regardless
 of whether Zoom compatibility is automatic.
+
+### Voice gestures, dictation and sharing in 0.3.6
+
+The call shortcut uses press and release events from the same Carbon registration.
+A tap leaves the recorder running. A hold of at least 350 ms submits on release
+only if that press started the current recording. Cancel invalidates the gesture.
+Reserve Escape for capture and include the shortcut modifiers for a held call key.
+A reservation conflict prevents recording. This avoids sending on release after a
+failed attempt to cancel. Losing the final indicator also discards the clip.
+
+Microphone dictation uses AVFoundation and the same bounded audio buffer.
+It never falls back to system audio. Transcribe sends a standalone request and
+appends editable text to the draft. A separate Codex thread keeps transcription
+out of the current conversation. DeepSeek dictation stops at ASR. Interrupted
+capture discards the clip so a partial recording cannot become a request.
+
+Using a browser for sharing exposed a dependency on Zoom’s lifetime. Always
+keeps compatibility enabled across Zoom launches and exits, with the same
+capture limitations as manual mode. The icon policy still follows Zoom
+independently. Existing installations retain their previous policy until changed.

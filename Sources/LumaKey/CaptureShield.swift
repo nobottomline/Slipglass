@@ -59,7 +59,7 @@ import AppKit
     Task { @MainActor [weak self] in self?.refresh() }
   }
 
-  // Only an explicit choice for a running Zoom session can remove the mask.
+  // Only explicit presentation settings can remove the mask.
   // Change it offscreen so no existing conversation appears on opt-in.
   func setZoomCompatibility(_ enabled: Bool) {
     guard enabled != zoomCompatibility else { return }

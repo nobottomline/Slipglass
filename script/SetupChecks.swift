@@ -17,10 +17,16 @@ import WebKit
 // Exercise the application Carbon handler within the QA process.
 // Neither a system-wide event nor Accessibility permission is needed.
 @MainActor private func dispatchPress(_ id: UInt32) throws {
+  let t = GetCurrentEventTime()
+  try keyEvent(id, true, t)
+  try keyEvent(id, false, t + 0.08)
+}
+
+@MainActor private func keyEvent(_ id: UInt32, _ down: Bool, _ time: TimeInterval) throws {
   var event: EventRef?
   guard
     CreateEvent(
-      nil, OSType(kEventClassKeyboard), UInt32(kEventHotKeyPressed), GetCurrentEventTime(), 0,
+      nil, OSType(kEventClassKeyboard), UInt32(down ? kEventHotKeyPressed : kEventHotKeyReleased), time, 0,
       &event) == noErr, let event
   else {
     throw CocoaError(.coderInvalidValue)
@@ -52,7 +58,8 @@ import WebKit
   exit(0)
 }
 
-@MainActor private final class RecorderFixture: CallRecording {
+@MainActor private final class RecorderFixture: CallRecording, MicrophoneRecording {
+  func start() async throws { try await start(bundleID: "mic") }
   var starts = [String]()
   var stops = 0
   var cancellations = 0
@@ -90,6 +97,82 @@ private final class ReplyFixture: URLProtocol, @unchecked Sendable {
 }
 
 extension Assistant {
+  private func checkVoiceGestures(
+    _ call: RecorderFixture, _ check: (Bool, String) throws -> Void
+  ) async throws {
+    let invalid = CocoaError(.coderInvalidValue)
+    guard let key = setup.shortcuts.eventID(for: .askCall) else { throw invalid }
+    for flags in [UInt32(0), UInt32(optionKey)] {
+      var ref: EventHotKeyRef?
+      let result = RegisterEventHotKey(
+        UInt32(kVK_Escape), flags, EventHotKeyID(signature: 0x4c55_4d41, id: 33),
+        GetApplicationEventTarget(), UInt32(kEventHotKeyExclusive), &ref)
+      guard result == noErr, let ref else { throw invalid }
+      defer { UnregisterEventHotKey(ref) }
+      try dispatchPress(key)
+      await job?.value
+      try check(!busy && !recording && problem != nil && setup.shortcuts.escapeIDs.isEmpty,
+        "Escape conflict blocks capture and releases partial registrations")
+    }
+    let t = GetCurrentEventTime()
+    try keyEvent(key, true, t)
+    await job?.value
+    try keyEvent(key, true, t + 0.4)
+    try check(recording && setup.shortcuts.escapeIDs.count == 2, "held key ignores repeats and reserves Escape")
+    try keyEvent(key, false, t + 0.7)
+    await job?.value
+    try check(!recording && call.stops == 2 && history.count == 1 && setup.shortcuts.escapeIDs.isEmpty,
+      "release submits exactly once and returns Escape")
+    try keyEvent(key, true, t + 1)
+    await job?.value
+    guard let esc = setup.shortcuts.escapeIDs.first else { throw invalid }
+    try dispatchPress(esc)
+    try keyEvent(key, false, t + 2)
+    try check(!busy && !recording && call.stops == 2 && setup.shortcuts.escapeIDs.isEmpty,
+      "Escape during hold discards audio and suppresses release")
+    try dispatchPress(key)
+    await job?.value
+    try check(recording, "short tap leaves the recorder running")
+    stopRecording()
+    await job?.value
+    let original = text
+    draft = "Draft"
+    let mic = RecorderFixture()
+    makeMicrophone = { _ in mic }
+    dictate()
+    await job?.value
+    try dispatchPress(key)
+    try check(recording && dictating && mic.starts == ["mic"] && call.stops == 3,
+      "call shortcut never submits microphone audio")
+    await Task.yield()
+    try export(panel, "microphone")
+    guard let micEscape = setup.shortcuts.escapeIDs.first else { throw invalid }
+    try dispatchPress(micEscape)
+    try check(!recording && !dictating && text == original && history.count == 1
+      && draft == "Draft" && mic.cancellations == 1 && mic.stops == 0,
+      "microphone Escape preserves draft and history")
+    dictate()
+    await job?.value
+    stopRecording()
+    await job?.value
+    try check(draft == "Draft 45" && text == original && history.count == 1 && mic.stops == 1,
+      "microphone transcript appends to the draft without sending a chat turn")
+    dictate()
+    await job?.value
+    cancel()
+    try check(!busy && mic.cancellations == 2 && mic.stops == 1 && setup.shortcuts.escapeIDs.isEmpty,
+      "cancel button discards microphone input")
+    var hidden = settings
+    hidden.menuIcon = .never
+    apply(hidden)
+    dictate()
+    await job?.value
+    try check(recording && item == nil, "microphone has a panel indicator only")
+    panel.orderOut(nil)
+    try check(!busy && !recording && mic.cancellations == 3 && mic.stops == 1,
+      "unexpected panel dismissal cancels microphone capture without uploading")
+  }
+
   func runSetupChecks() {
     precondition(Bundle.main.bundleIdentifier == "app.lumakey.qa.setup")
     let directory = Bundle.main.bundleURL.deletingLastPathComponent()
@@ -274,7 +357,7 @@ extension Assistant {
         await job?.value
         try check(
           !confirmingVoice && recording && panel.isVisible && NSApp.modalWindow == nil
-            && recorder.starts == ["us.zoom.xos"] && self.status.hasPrefix("Запись"),
+            && recorder.starts == ["us.zoom.xos"] && self.status.hasPrefix("Recording"),
           "first Option S immediately starts Zoom audio with a timer")
         await Task.yield()
         try export(panel, "recording")
@@ -319,6 +402,9 @@ extension Assistant {
         try check(
           !busy && !recording && recorder.cancellations == 3 && recorder.stops == 1 && reply == 43,
           "late audio startup cannot restart or submit after second press")
+        try await checkVoiceGestures(recorder, check)
+        reply = 43
+        let cancellations = recorder.cancellations
         quick.menuIcon = .outsideZoom
         quick.source = "com.hnc.Discord"
         apply(quick)
@@ -331,7 +417,7 @@ extension Assistant {
           name: NSWorkspace.didLaunchApplicationNotification, object: NSWorkspace.shared,
           userInfo: [NSWorkspace.applicationUserInfoKey: NSRunningApplication.current])
         try check(
-          !recording && item == nil && recorder.cancellations == 4 && reply == 43,
+          !recording && item == nil && recorder.cancellations == cancellations + 1 && reply == 43,
           "removing the last recording indicator cancels even with manual Zoom mode")
         testZoom = nil
         quick.menuIcon = .always
@@ -401,7 +487,7 @@ extension Assistant {
           const buttons = document.querySelectorAll('article + .actions .copy');
           if (buttons.length !== 3) return false;
           await buttons[1].onclick();
-          return buttons[1].title === 'Скопировано' && buttons[0].title === 'Скопировать ответ';
+          return buttons[1].title === 'Copied' && buttons[0].title === 'Copy answer';
           """)
         try check(
           copied && clipboard.string(forType: .string) == "43",
@@ -463,8 +549,23 @@ extension Assistant {
           throw CocoaError(.coderInvalidValue)
         }
         var displayOptions = settings
-        displayOptions.automaticZoom = true
+        displayOptions.sharingMode = .always
         displayOptions.menuIcon = .outsideZoom
+        apply(displayOptions)
+        panel.present()
+        testZoom = .current
+        NSWorkspace.shared.notificationCenter.post(
+          name: NSWorkspace.didLaunchApplicationNotification, object: NSWorkspace.shared,
+          userInfo: [NSWorkspace.applicationUserInfoKey: NSRunningApplication.current])
+        try check(panel.isVisible && host.layer?.mask == nil && item == nil,
+          "persistent compatibility hides only the icon on Zoom launch")
+        testZoom = nil
+        NSWorkspace.shared.notificationCenter.post(
+          name: NSWorkspace.didTerminateApplicationNotification, object: NSWorkspace.shared,
+          userInfo: [NSWorkspace.applicationUserInfoKey: NSRunningApplication.current])
+        try check(panel.isVisible && host.layer?.mask == nil && item != nil,
+          "closing Zoom keeps the browser presentation panel and restores the icon")
+        displayOptions.sharingMode = .zoom
         apply(displayOptions)
         try check(item != nil && host.layer?.mask != nil, "default protection without Zoom")
         recording = true
@@ -517,7 +618,7 @@ extension Assistant {
         panel.present()
         var warned = false
         confirmZoomSession(.current) { alert in
-          warned = alert.informativeText.contains("черновик") && alert.buttons.count == 3
+          warned = alert.informativeText.contains("draft") && alert.buttons.count == 3
           return .alertSecondButtonReturn
         }
         try check(

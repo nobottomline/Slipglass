@@ -9,7 +9,7 @@ Type below the answer and press Return or click the arrow. A follow-up never
 captures the screen or records sound. You can also start with a typed question.
 Scroll up to see earlier messages. Option Z hides the panel without losing
 your draft. Use the pencil to clear the conversation. A new screenshot or
-recording starts a separate conversation. Changing providers or credentials
+call recording starts a separate conversation. Changing providers or credentials
 also clears the current task.
 
 The two icons below each completed answer apply to that answer only.
@@ -28,7 +28,7 @@ The bundle is staged in `dist/LumaKey.app`. Signing is ad hoc by default. Set
 
 Open Settings and grant Screen & System Audio Recording access. Relaunch LumaKey
 if macOS requests it. With Settings open, press Option A to check the shortcut
-without taking a screenshot. A checkmark on the Keys tab confirms delivery.
+without taking a screenshot. A checkmark on the Shortcuts tab confirms delivery.
 If registration fails, choose an alternative or free the shortcut and retry.
 Save and focus the window you want to ask about.
 
@@ -43,7 +43,7 @@ and a compatible model ID. API usage may be billed separately.
 | Shortcut | Action |
 | --- | --- |
 | Option A | Send the front window, or the display under the pointer if explicitly selected |
-| Option S | Start listening to Discord or Zoom. Press again to send |
+| Option S | Tap twice to start and send call audio, or hold and release |
 | Option Z | Hide or recall the panel, including while an answer streams |
 
 Shortcut assignments take effect immediately. With Settings visible, Option A
@@ -53,36 +53,45 @@ shows the last shortcut received during this session and the time it arrived.
 If Option alone does not reach the app, try the Control–Option alternative
 next to the recorder. Use Reconnect Shortcuts in the menu to retry registration.
 
-To start with one key press, open **Клавиши**, select the call app and
-enable **Начинать запись сразу**. Save and close Settings. Only record with
-participants’ consent. The default keeps the first confirmation in the panel.
+## Call audio and dictation
 
-Press Option S to connect. The red timer indicates that recording has begun.
-Press Option S again to stop and send the question. A second press before
-the timer appears cancels startup without sending. Extra presses during
-submission are ignored. Cancel discards unsent audio.
-The limit is one minute. Hiding the panel keeps recording active only when
-the red menu bar indicator is available. With no menu icon, hiding the
-panel cancels recording. Switching Zoom protection also cancels recording.
+In **Shortcuts**, select the desktop call app. Enable **Start recording immediately**
+for one-press capture. Otherwise confirm the first recording in the panel. Save
+and close Settings. Get everyone’s consent before recording.
+
+- **Tap Option S** to start. Wait for the red timer, then tap again to stop
+  and send the clip as a new question. A second tap during startup cancels.
+- **Hold Option S** for at least 0.35 seconds and release to send. If you
+  release before the audio stream is ready, LumaKey discards the attempt.
+- **Click the microphone** to dictate into the current conversation. Allow
+  microphone access on first use. **Transcribe** sends the clip to the
+  selected provider. Review the text appended to your draft before pressing
+  Return to send it. Option S never submits microphone audio.
+- **Escape** or **Cancel** discards an unsent recording. Cancelling during
+  a hold also suppresses submission on release. Once audio has been sent,
+  cancellation cannot recall it.
+
+Recordings expire after one minute. Hiding the panel keeps recording active
+only when the red menu bar indicator is available. Changing the window
+protection mode cancels recording.
 
 ## Sharing a monitor
 
 1. In Zoom Workplace → Settings → Share Screen → Advanced, turn on
    **Use Mac System Picker for screen sharing**.
-2. In LumaKey → Settings → **Показ**, enable automatic Zoom compatibility.
-   Choose **Пока Zoom закрыт** to hide the menu icon while Zoom is running.
-   Save. Option Z opens the panel, where the sliders button opens Settings.
-   Reopening LumaKey from Applications also opens Settings.
-3. Share the whole desktop. With an empty conversation, press Option Z.
-   Verify on a receiving device that the panel is visible only to you.
-   Repeat after updating an app or changing the source.
-4. Quit Zoom to restore the default video mask and conditional icon. Ending
-   a meeting or stopping a share leaves Zoom running.
+2. In **Settings → Sharing**, set **Sharing compatibility** to **While Zoom
+   is open** for Zoom alone or **Always** to keep the panel available after
+   Zoom quits, including when sharing in a browser.
+3. Set **Menu bar icon** independently. **When Zoom is closed** hides it while
+   Zoom runs. **Never** removes it entirely. Save. Use Option Z and the
+   sliders button or reopen LumaKey from Applications to reach Settings.
+4. Share the whole desktop and open an empty panel with Option Z. Check on
+   another device that only you see it. Repeat after updates or source changes.
 
-If you prefer manual activation, leave automatic mode off and keep the icon
-visible. Choose **Режим Zoom…** from LumaKey’s menu while Zoom is running.
+For manual activation, choose **Manual** and keep the icon visible.
+Choose **Zoom Mode…** from LumaKey’s menu while Zoom is running.
 
-Zoom compatibility disables the extra video mask for both LumaKey windows.
+Sharing compatibility disables the extra video mask for both LumaKey windows.
 It relies on a legacy macOS window setting that some recorders ignore. Other
 recorders or a different Zoom configuration may show your content. Tooltips,
 system dialogs and other macOS controls can still appear.
@@ -90,7 +99,10 @@ system dialogs and other macOS controls can still appear.
 ## Privacy
 
 - Get participants' consent before recording. Choose the desktop call app in Settings.
-  All sounds from that app can be included. LumaKey does not request microphone input.
+  Option S can include all sounds from that app. It excludes the microphone and
+  does not capture browser tabs. Browser sharing compatibility only affects the panel.
+- Only the microphone button requests microphone access. Dictation sends audio
+  to the selected provider separately from your chat, without its history.
 - A capture requires macOS Screen & System Audio Recording permission. Check the window
   before pressing the shortcut. A screen question sends an image immediately.
 - The app keeps the current conversation, versions and original screenshot in memory.

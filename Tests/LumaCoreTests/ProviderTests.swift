@@ -12,7 +12,7 @@ private final class FixtureTransport: URLProtocol, @unchecked Sendable {
     let response: String
     let code: Int
     switch url.path {
-    case "/v1/tools/asr":
+    case "/v1/tools/asr", "/dictation/tools/asr":
       code = 200
       response = #"{"text":"What is six times seven?"}"#
     case "/v1/chat/completions":
@@ -50,6 +50,11 @@ private final class FixtureTransport: URLProtocol, @unchecked Sendable {
   let request = try await deep.makeRequest(.wav(Data([1, 2])), prompt: "Test")
   let body = try #require(request.httpBody)
   #expect(String(decoding: body, as: UTF8.self).contains("What is six times seven?"))
+  // The dictation endpoint rejects chat requests. Only ASR should be used.
+  let dictation = try HTTPProvider(
+    base: "https://api.deepseek.com/dictation", model: "fixture", key: "fixture", session: session)
+  let transcript = try await dictation.dictate(.wav(Data([1, 2])), prompt: "Transcribe")
+  #expect(transcript == "What is six times seven?")
   var parts: [String] = []
   try await deep.answer(.wav(Data([1, 2])), prompt: "Test") { parts.append($0) }
   #expect(parts == ["4", "2"])

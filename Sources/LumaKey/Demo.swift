@@ -4,13 +4,13 @@ import WebKit
 extension Assistant {
   func demo() {
     text = #"""
-      **Ответ**  ·  \(x_1=3\),  \(x_2=-\frac{1}{2}\)
+      **Answer**  ·  \(x_1=3\),  \(x_2=-\frac{1}{2}\)
 
-      Для уравнения \(2x^2-5x-3=0\) найдём дискриминант.
+      For \(2x^2-5x-3=0\), find the discriminant.
 
       \[D=(-5)^2-4\cdot2\cdot(-3)=49\]
 
-      Подставим его в формулу корней.
+      Substitute into the quadratic formula.
 
       \[x_{1,2}=\frac{5\pm\sqrt{49}}{4}=\frac{5\pm7}{4}\]
       """#
@@ -53,11 +53,11 @@ extension Assistant {
             showThread(2, [{user:"",answer:"First answer"}], "<img onerror=alert(1)>", "Next", false);
             if (document.querySelectorAll('.actions').length !== 1 || !document.querySelector('.retry').disabled) return false;
             if (document.querySelector('img') || document.querySelector('.question').textContent !== '<img onerror=alert(1)>') return false;
-            window.example = (id, selection=0, versions=1) => showThread(id, [{user:"", selection, versions, answer:String.raw`**Ответ** · \(x_1=3\), \(x_2=-\frac{1}{2}\)` }], "Почему второй корень отрицательный?", String.raw`В формуле корней берём знак минус.
+            window.example = (id, selection=0, versions=1) => showThread(id, [{user:"", selection, versions, answer:String.raw`**Answer** · \(x_1=3\), \(x_2=-\frac{1}{2}\)` }], "Why is the second root negative?", String.raw`Use the minus sign in the quadratic formula.
 
             \[x_2=\frac{5-7}{4}=\frac{-2}{4}=-\frac{1}{2}\]
 
-            Числитель отрицательный, а знаменатель положительный.`, true);
+            The numerator is negative and the denominator is positive.`, true);
             window.example(3);
             await document.fonts.ready;
             return document.querySelectorAll('article + .actions').length === 2 && document.querySelectorAll('section').length === 2 && document.querySelectorAll('.katex').length === 3;

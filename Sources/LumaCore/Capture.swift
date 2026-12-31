@@ -1,5 +1,6 @@
 import AppKit
 import AudioToolbox
+@preconcurrency import AVFoundation
 @preconcurrency import ScreenCaptureKit
 
 @MainActor public enum ScreenInput {
@@ -18,9 +19,9 @@ import AudioToolbox
 
   public static func png(display: Bool) async throws -> Data {
     guard CGPreflightScreenCaptureAccess() else {
-      throw AssistantError("Разреши запись экрана для LumaKey в настройках macOS.")
+      throw AssistantError("Allow screen recording for LumaKey in System Settings.")
     }
-    let unavailable = AssistantError("Перейди в нужное окно и повтори снимок.")
+    let unavailable = AssistantError("Switch to the window you want to capture and try again.")
     let windowID = display ? nil : target()
     let pt = NSEvent.mouseLocation
     let screenID =
@@ -89,7 +90,7 @@ struct VoiceBuffer {
     }
   }
   func wav() throws -> Data {
-    guard audible else { throw AssistantError("No sound detected. Check the selected call app.") }
+    guard audible else { throw AssistantError("No audio detected. Check the selected source.") }
     var header = Data("RIFF".utf8)
     func put<T: FixedWidthInteger>(_ v: T) {
       withUnsafeBytes(of: v.littleEndian) { header.append(contentsOf: $0) }
@@ -110,7 +111,9 @@ struct VoiceBuffer {
   }
 }
 
-private final class AudioOutput: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
+private final class AudioOutput: NSObject, SCStreamOutput, SCStreamDelegate,
+  AVCaptureAudioDataOutputSampleBufferDelegate, @unchecked Sendable
+{
   let queue = DispatchQueue(label: "LumaKey.CallAudio")
   // State is accessed only on the sample handler queue.
   private var buffer = VoiceBuffer()
@@ -125,12 +128,23 @@ private final class AudioOutput: NSObject, SCStreamOutput, SCStreamDelegate, @un
     Task { @MainActor [interrupted] in interrupted() }
   }
   func stream(_ stream: SCStream, didStopWithError error: Error) {
+    interrupt()
+  }
+  func interrupt() {
     queue.async { self.fail() }
   }
   func stream(
     _ stream: SCStream, didOutputSampleBuffer sample: CMSampleBuffer, of type: SCStreamOutputType
   ) {
-    guard type == .audio, sample.isValid, sample.dataReadiness == .ready, !failed else { return }
+    if type == .audio { append(sample) }
+  }
+  func captureOutput(
+    _ output: AVCaptureOutput, didOutput sample: CMSampleBuffer, from connection: AVCaptureConnection
+  ) {
+    append(sample)
+  }
+  private func append(_ sample: CMSampleBuffer) {
+    guard sample.isValid, sample.dataReadiness == .ready, !failed else { return }
     guard let f = sample.formatDescription?.audioStreamBasicDescription,
       f.mFormatID == kAudioFormatLinearPCM, f.mSampleRate == 24_000,
       f.mChannelsPerFrame == 1, f.mBitsPerChannel == 32, f.mBytesPerFrame == 4,
@@ -167,7 +181,7 @@ private final class AudioOutput: NSObject, SCStreamOutput, SCStreamDelegate, @un
   }
   public func start(bundleID: String) async throws {
     let unavailable = AssistantError(
-      "Открой выбранное приложение звонка и разреши запись системного звука.")
+      "Open the selected call app and allow system audio recording.")
     guard ["com.hnc.Discord", "us.zoom.xos"].contains(bundleID) else { throw unavailable }
     let content = try await SCShareableContent.excludingDesktopWindows(
       true, onScreenWindowsOnly: false)
@@ -217,5 +231,92 @@ private final class AudioOutput: NSObject, SCStreamOutput, SCStreamDelegate, @un
     guard let source = stream else { return }
     stream = nil
     Task { try? await source.stopCapture() }
+  }
+}
+
+// Serialize device configuration and the blocking start/stop operations away
+// from the main actor. Samples use the same bounded PCM buffer as call audio.
+private actor MicrophoneDevice {
+  private let session = AVCaptureSession()
+  private var observers: [NSObjectProtocol] = []
+  private var cancelled = false
+
+  func start(_ sink: AudioOutput) throws {
+    try Task.checkCancellation()
+    guard !cancelled else { throw CancellationError() }
+    guard let device = AVCaptureDevice.default(for: .audio) else {
+      throw AssistantError("No microphone found.")
+    }
+    let input = try AVCaptureDeviceInput(device: device)
+    let output = AVCaptureAudioDataOutput()
+    output.audioSettings = [
+      AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: 24_000,
+      AVNumberOfChannelsKey: 1, AVLinearPCMBitDepthKey: 32,
+      AVLinearPCMIsFloatKey: true, AVLinearPCMIsBigEndianKey: false,
+      AVLinearPCMIsNonInterleaved: false,
+    ]
+    output.setSampleBufferDelegate(sink, queue: sink.queue)
+    let unavailable = AssistantError("Could not connect to the microphone.")
+    guard session.canAddInput(input) else { throw unavailable }
+    session.addInput(input)
+    guard session.canAddOutput(output) else { throw unavailable }
+    session.addOutput(output)
+    let events: [(Notification.Name, AnyObject)] = [
+      (AVCaptureSession.runtimeErrorNotification, session),
+      (AVCaptureSession.wasInterruptedNotification, session),
+      (AVCaptureDevice.wasDisconnectedNotification, device),
+    ]
+    observers = events.map { name, source in
+      NotificationCenter.default.addObserver(forName: name, object: source, queue: nil) {
+        [weak sink] _ in sink?.interrupt()
+      }
+    }
+    session.startRunning()
+    guard session.isRunning && device.isConnected else {
+      stop()
+      throw unavailable
+    }
+  }
+
+  @discardableResult func stop() -> Bool {
+    guard !cancelled else { return false }
+    cancelled = true
+    let healthy = session.isRunning
+      && (session.inputs.first as? AVCaptureDeviceInput)?.device.isConnected == true
+    session.stopRunning()
+    for observer in observers { NotificationCenter.default.removeObserver(observer) }
+    observers.removeAll()
+    return healthy
+  }
+}
+
+@MainActor public final class MicrophoneAudio {
+  private let device = MicrophoneDevice()
+  private let sink: AudioOutput
+  public init(interrupted: @escaping @MainActor @Sendable () -> Void) {
+    sink = AudioOutput(interrupted: interrupted)
+  }
+
+  public func start() async throws {
+    try Task.checkCancellation()
+    guard await AVCaptureDevice.requestAccess(for: .audio) else {
+      throw AssistantError("Allow microphone access for LumaKey in System Settings.")
+    }
+    try Task.checkCancellation()
+    try await device.start(sink)
+    if Task.isCancelled {
+      await device.stop()
+      throw CancellationError()
+    }
+  }
+
+  public func stop() async throws -> Data {
+    guard await device.stop() else { throw AssistantError("Microphone disconnected.") }
+    try Task.checkCancellation()
+    return try sink.result()
+  }
+
+  public func cancel() {
+    Task { [device] in await device.stop() }
   }
 }

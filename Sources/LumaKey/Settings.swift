@@ -16,7 +16,16 @@ struct Settings: Codable, Equatable {
 
   // Missing keys preserve the behavior of pre-0.3.4 installations.
   var instantVoice: Bool?
+  enum SharingMode: String { case manual, zoom, always }
   var automaticZoom: Bool?
+  var alwaysCompatible: Bool?
+  var sharingMode: SharingMode {
+    get { alwaysCompatible == true ? .always : (automaticZoom == true ? .zoom : .manual) }
+    set {
+      automaticZoom = newValue == .zoom
+      alwaysCompatible = newValue == .always
+    }
+  }
   var menuIcon: IconVisibility?
   var api = false
   var base = "https://api.openai.com/v1"
@@ -25,7 +34,7 @@ struct Settings: Codable, Equatable {
   var source = "com.hnc.Discord"
   var display = false
   var instructions =
-    "Отвечай по-русски. Сначала дай краткий ответ. Если есть несколько заданий, реши все по порядку. В математике покажи необходимые вычисления."
+    "Reply in the language of the question. Give a short answer first. Solve all tasks in order and show the necessary calculations for math problems."
   var model: String { api ? apiModel : codexModel }
   var provider: String { api ? URL(string: base)?.host ?? "API" : "Codex" }
   var call: String { source == "us.zoom.xos" ? "Zoom" : "Discord" }
@@ -41,7 +50,7 @@ struct Settings: Codable, Equatable {
   }
   func save(key: String) throws {
     guard !model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-      throw AssistantError("Укажи модель.")
+      throw AssistantError("Enter a model name.")
     }
     if api {
       if key.isEmpty {
@@ -50,7 +59,7 @@ struct Settings: Codable, Equatable {
         try Credentials.write(key, base: base)
       }
     } else if CodexSession.installed == nil {
-      throw AssistantError("Установи Codex CLI или выбери свой API.")
+      throw AssistantError("Install Codex CLI or choose an API provider.")
     }
     UserDefaults.standard.set(try JSONEncoder().encode(self), forKey: "settings")
   }
@@ -72,7 +81,7 @@ enum Credentials {
     guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess,
       let data = result as? Data,
       let key = String(data: data, encoding: .utf8)
-    else { throw AssistantError("Введи ключ для этого адреса API.") }
+    else { throw AssistantError("Enter the key for this API endpoint.") }
     return key
   }
   static func write(_ key: String, base: String) throws {
@@ -85,13 +94,13 @@ enum Credentials {
       status = SecItemAdd(query as CFDictionary, nil)
     }
     guard status == errSecSuccess else {
-      throw AssistantError("Не удалось сохранить ключ в Связке ключей.")
+      throw AssistantError("Could not save the key to Keychain.")
     }
   }
   static func delete(_ base: String) throws {
     let status = SecItemDelete(try query(base) as CFDictionary)
     guard status == errSecSuccess || status == errSecItemNotFound else {
-      throw AssistantError("Не удалось удалить ключ.")
+      throw AssistantError("Could not delete the key.")
     }
   }
 }
@@ -111,8 +120,8 @@ struct Preferences: View {
     setup.unavailable.contains(.askScreen) || setup.labels[.askScreen] == nil
   }
   private var hint: String {
-    if conflict { return "Сочетание недоступно. Нажми справа, чтобы выбрать другое." }
-    return "Здесь нажатие только проверяется.\nДля снимка закрой настройки."
+    if conflict { return "Shortcut unavailable. Choose another one on the right." }
+    return "Press the shortcut here to test it.\nClose Settings to capture a window."
   }
 
   var body: some View {
@@ -129,15 +138,15 @@ struct Preferences: View {
             in: RoundedRectangle(cornerRadius: 11))
           .accessibilityLabel("LumaKey")
         Spacer()
-        Picker("Раздел", selection: $page) {
-          Text("Обзор").tag(0)
-          Text("Ответы").tag(1)
-          Text("Клавиши").tag(2)
-          Text("Показ").tag(3)
+        Picker("Section", selection: $page) {
+          Text("Overview").tag(0)
+          Text("Answers").tag(1)
+          Text("Shortcuts").tag(2)
+          Text("Sharing").tag(3)
         }.labelsHidden().pickerStyle(.segmented).fixedSize()
         Button(action: close) {
           Image(systemName: "xmark").frame(width: 20, height: 20)
-        }.buttonStyle(.plain).accessibilityLabel("Закрыть настройки")
+        }.buttonStyle(.plain).accessibilityLabel("Close Settings")
           .keyboardShortcut("w", modifiers: .command)
       }.padding(.horizontal, 24).padding(.vertical, 18)
       Divider()
@@ -155,29 +164,29 @@ struct Preferences: View {
         if !message.isEmpty {
           Text(message).foregroundStyle(.secondary).lineLimit(2)
         } else if !setup.unavailable.isEmpty {
-          Button("Есть недоступные сочетания") { page = 2 }.buttonStyle(.link)
+          Button("Review unavailable shortcuts") { page = 2 }.buttonStyle(.link)
         } else {
           Text(
             setup.screenAllowed
-              ? "Настройки доступны через панель ответа" : "Для снимков нужен доступ к экрану"
+              ? "Open Settings from the answer panel" : "Screen access required for screenshots"
           ).foregroundStyle(.secondary)
         }
         Spacer()
-        Button("Сохранить") {
+        Button("Save") {
           setup.refreshAccess()
           if setup.screenAllowed { commit() } else { missingAccess = true }
         }.keyboardShortcut(.defaultAction).controlSize(.large)
           .buttonStyle(.borderedProminent)
-          .alert("Нет доступа к экрану", isPresented: $missingAccess) {
+          .alert("Screen access required", isPresented: $missingAccess) {
             Button(
-              setup.requested ? "Сохранить и открыть настройки macOS" : "Сохранить и разрешить"
+              setup.requested ? "Save and Open System Settings" : "Save and Allow"
             ) {
               commit(requestAccess: true)
             }
-            Button("Сохранить без доступа") { commit() }
-            Button("Отмена", role: .cancel) {}
+            Button("Save Without Access") { commit() }
+            Button("Cancel", role: .cancel) {}
           } message: {
-            Text("Пока доступ закрыт, вместо снимка откроются настройки LumaKey.")
+            Text("Until you grant access, the capture shortcut will open LumaKey settings.")
           }
       }.font(.callout).padding(.horizontal, 24).frame(height: 66)
     }.frame(width: 518, height: 500)
@@ -199,7 +208,7 @@ struct Preferences: View {
     VStack(alignment: .leading, spacing: 16) {
       HStack(spacing: 14) {
         VStack(alignment: .leading, spacing: 5) {
-          Text("Вопрос с экрана").font(.title2.weight(.semibold))
+          Text("Ask about your screen").font(.title2.weight(.semibold))
           Text(hint).foregroundStyle(.secondary).font(.callout)
         }
         Spacer()
@@ -212,21 +221,21 @@ struct Preferences: View {
             .background(.background, in: RoundedRectangle(cornerRadius: 10))
             .overlay(RoundedRectangle(cornerRadius: 10).stroke(.quaternary))
             .shadow(color: .black.opacity(0.10), radius: 1, y: 2)
-        }.buttonStyle(.plain).help("Изменить сочетание")
+        }.buttonStyle(.plain).help("Change shortcut")
       }.padding(.horizontal, 18).frame(height: 94)
         .background(Color.teal.opacity(0.10), in: RoundedRectangle(cornerRadius: 16))
       VStack(spacing: 0) {
         row(
-          "macwindow", "Доступ к экрану",
+          "macwindow", "Screen access",
           setup.screenAllowed
-            ? "Разрешён"
+            ? "Allowed"
             : setup.requested
-              ? "Если доступ уже дан, перезапусти LumaKey." : "Запись экрана и системного звука"
+              ? "If you already granted access, restart LumaKey." : "Screen & System Audio Recording"
         ) {
           if setup.screenAllowed {
             Image(systemName: "checkmark.circle.fill").foregroundStyle(.green).font(.title3)
           } else {
-            Button(setup.requested ? "Настройки macOS" : "Разрешить") {
+            Button(setup.requested ? "System Settings" : "Allow Access") {
               if draft != (Settings.load() ?? Settings()) || !key.isEmpty {
                 missingAccess = true
               } else {
@@ -237,18 +246,18 @@ struct Preferences: View {
         }
         Divider().padding(.leading, 45)
         row(
-          "sparkles", "Модель",
+          "sparkles", "Model",
           draft.api
             ? draft.apiModel
-            : CodexSession.installed == nil ? "Codex CLI не найден" : "Codex · " + draft.codexModel
+            : CodexSession.installed == nil ? "Codex CLI not found" : "Codex · " + draft.codexModel
         ) {
-          Button("Изменить") { page = 1 }
+          Button("Edit") { page = 1 }
         }
         Divider().padding(.leading, 45)
-        row("viewfinder", "Снимать", "Снимок сразу уйдёт модели") {
-          Picker("Снимать", selection: $draft.display) {
-            Text("Активное окно").tag(false)
-            Text("Экран под курсором").tag(true)
+        row("viewfinder", "Capture", "Sent directly to the model") {
+          Picker("Capture", selection: $draft.display) {
+            Text("Active window").tag(false)
+            Text("Display under pointer").tag(true)
           }.labelsHidden().fixedSize()
         }
       }.background(.background, in: RoundedRectangle(cornerRadius: 14))
@@ -271,59 +280,61 @@ struct Preferences: View {
   }
   private var presentation: some View {
     VStack(alignment: .leading, spacing: 14) {
-      Toggle("Включать режим Zoom автоматически", isOn: Binding(
-        get: { draft.automaticZoom == true }, set: { draft.automaticZoom = $0 }
-      )).toggleStyle(.switch)
-      Text("В Zoom включи Use Mac System Picker for screen sharing. Проверь пустую панель с другого устройства.")
-      Text("Пока Zoom открыт, другие программы записи могут видеть окна LumaKey.")
+      Picker("Sharing compatibility", selection: $draft.sharingMode) {
+        Text("Manual").tag(Settings.SharingMode.manual)
+        Text("While Zoom is open").tag(Settings.SharingMode.zoom)
+        Text("Always").tag(Settings.SharingMode.always)
+      }
+      Text("For Discord in a browser, choose Always. In Zoom, turn on Use Mac System Picker for screen sharing.")
+      Text("Other recorders may show the panel. Check from another device.")
         .foregroundStyle(.secondary)
       Divider()
-      Picker("Значок в строке меню", selection: Binding(
+      Picker("Menu bar icon", selection: Binding(
         get: { draft.menuIcon ?? .always }, set: { draft.menuIcon = $0 }
       )) {
-        Text("Всегда").tag(Settings.IconVisibility.always)
-        Text("Пока Zoom закрыт").tag(Settings.IconVisibility.outsideZoom)
-        Text("Никогда").tag(Settings.IconVisibility.never)
+        Text("Always").tag(Settings.IconVisibility.always)
+        Text("When Zoom is closed").tag(Settings.IconVisibility.outsideZoom)
+        Text("Never").tag(Settings.IconVisibility.never)
       }
-      Text("Без значка открой настройки в панели ответа или снова запусти LumaKey из Приложений.")
+      Text("If the icon is hidden, open Settings from the panel or reopen LumaKey from Applications.")
         .foregroundStyle(.secondary)
       Spacer(minLength: 0)
-      Button("Выйти из LumaKey") { NSApp.terminate(nil) }
+      Button("Quit LumaKey") { NSApp.terminate(nil) }
     }.font(.callout)
   }
 
   private var provider: some View {
     VStack(alignment: .leading, spacing: 12) {
-      Picker("Подключение", selection: $draft.api) {
-        Text("Подписка Codex").tag(false)
-        Text("Свой API").tag(true)
+      Picker("Provider", selection: $draft.api) {
+        Text("Codex subscription").tag(false)
+        Text("Custom API").tag(true)
       }.labelsHidden().pickerStyle(.segmented)
       if draft.api {
-        TextField("Адрес API", text: $draft.base).onChange(of: draft.base) { key = "" }
+        TextField("API base URL", text: $draft.base).onChange(of: draft.base) { key = "" }
         HStack {
-          SecureField("Ключ из Связки ключей", text: $key)
-          Button("Удалить ключ", role: .destructive) { confirm = true }
-            .confirmationDialog("Удалить ключ для этого адреса?", isPresented: $confirm) {
-              Button("Удалить", role: .destructive) {
+          SecureField("API key from Keychain", text: $key)
+          Button("Delete Key", role: .destructive) { confirm = true }
+            .confirmationDialog("Delete the key for this endpoint?", isPresented: $confirm) {
+              Button("Delete", role: .destructive) {
                 do {
                   try Credentials.delete(draft.base)
                   key = ""
-                  message = "Ключ удалён."
+                  message = "Key deleted."
                 } catch { message = error.localizedDescription }
               }
             }
         }
-        TextField("Модель", text: $draft.apiModel)
+        TextField("Model", text: $draft.apiModel)
       } else {
-        TextField("Модель", text: $draft.codexModel)
+        TextField("Model", text: $draft.codexModel)
         Label(
           CodexSession.installed == nil
-            ? "Установи Codex CLI и войди через ChatGPT."
-            : "Для запросов нужен вход через ChatGPT в Codex CLI.", systemImage: "terminal"
+            ? "Install Codex CLI and sign in with ChatGPT."
+            : "Sign in to Codex CLI with ChatGPT to ask questions.", systemImage: "terminal"
         )
         .font(.callout).foregroundStyle(.secondary)
       }
-      Text("Инструкция").font(.headline)
+      Text("Instructions").font(.headline)
       TextEditor(text: $draft.instructions).font(.body).scrollContentBackground(.hidden)
         .padding(8).background(.background, in: RoundedRectangle(cornerRadius: 10))
     }.textFieldStyle(.roundedBorder)
@@ -331,30 +342,30 @@ struct Preferences: View {
   private var shortcuts: some View {
     VStack(alignment: .leading, spacing: 8) {
       VStack(spacing: 0) {
-        shortcut(.askScreen, "viewfinder", "Вопрос с экрана")
+        shortcut(.askScreen, "viewfinder", "Ask about your screen")
         Divider().padding(.leading, 45)
-        shortcut(.askCall, "waveform", "Записать и отправить")
+        shortcut(.askCall, "waveform", "Record call audio")
         Divider().padding(.leading, 45)
-        shortcut(.toggleAnswer, "rectangle.on.rectangle", "Скрыть или показать")
+        shortcut(.toggleAnswer, "rectangle.on.rectangle", "Show or hide panel")
       }.background(.background, in: RoundedRectangle(cornerRadius: 14))
       HStack {
-        Text("Звук звонка").fontWeight(.medium)
+        Text("Call audio").fontWeight(.medium)
         Spacer()
-        Picker("Звук звонка", selection: $draft.source) {
+        Picker("Call audio", selection: $draft.source) {
           Text("Discord").tag("com.hnc.Discord")
           Text("Zoom").tag("us.zoom.xos")
         }.labelsHidden().fixedSize()
       }
-      Toggle("Начинать запись сразу", isOn: Binding(
+      Toggle("Start recording immediately", isOn: Binding(
         get: { draft.instantVoice == true }, set: { draft.instantVoice = $0 }
       )).toggleStyle(.switch).controlSize(.small)
-      Text("С согласия участников. Повторное нажатие отправит звук в \(draft.provider).")
-        .font(.callout).lineLimit(2)
+      Text("Get consent. Tap again or release a hold to send audio to \(draft.provider).")
+        .font(.callout).lineLimit(2).fixedSize(horizontal: false, vertical: true)
         .foregroundStyle(.secondary)
       if !setup.unavailable.isEmpty {
-        Button("Проверить ещё раз") { setup.retry() }
+        Button("Retry") { setup.retry() }
       } else {
-        Text("Закрой настройки, чтобы отправлять вопросы.").font(.callout).foregroundStyle(
+        Text("Close Settings to ask a question.").font(.callout).foregroundStyle(
           .secondary)
       }
     }
@@ -365,21 +376,21 @@ struct Preferences: View {
     let busy = setup.unavailable.contains(name)
     let hint =
       busy
-      ? "Недоступно. Выбери другое."
+      ? "Unavailable. Choose another."
       : setup.tested == name
-        ? "✓ Нажатие получено" : setup.labels[name] == nil ? "Не назначено" : "Зарегистрировано"
+        ? "✓ Shortcut received" : setup.labels[name] == nil ? "Unassigned" : "Registered"
     return row(icon, label, hint) {
       if let k = name.initialShortcut?.key, busy || name.shortcut == name.initialShortcut {
         let alternate = KeyboardShortcuts.Shortcut(k, modifiers: [.control, .option])
         if alternate != name.shortcut && !setup.duplicate(alternate, for: name) {
-          Button(alternate.description) { setup.replace(name) }.help("Назначить другое сочетание")
+          Button(alternate.description) { setup.replace(name) }.help("Choose another shortcut")
         }
       }
       KeyboardShortcuts.Recorder(for: name) { _ in
         Task { @MainActor in setup.retry() }
       }.shortcutValidation { key in
         setup.duplicate(key, for: name)
-          ? .disallow(reason: "Это сочетание уже занято в LumaKey.") : .allow
+          ? .disallow(reason: "LumaKey already uses this shortcut.") : .allow
       }
     }
   }

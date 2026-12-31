@@ -52,7 +52,7 @@ public final class CodexSession: Sendable {
     async throws
   {
     try Task.checkCancellation()
-    guard !answering else { throw AssistantError("Дождись ответа на предыдущий вопрос.") }
+    guard !answering else { throw AssistantError("Wait for the previous answer to finish.") }
     answering = true
     defer { answering = false }
     input.continuation.yield(Turn(question: question, imageInstruction: imageInstruction))
@@ -71,7 +71,7 @@ public final class CodexSession: Sendable {
         case .completed: return
         }
       }
-      throw AssistantError("Диалог Codex завершён. Начни новое задание.")
+      throw AssistantError("This Codex conversation has ended. Start a new chat.")
     } onCancel: {
       self.cancel()
     }
@@ -154,8 +154,8 @@ public final class CodexSession: Sendable {
       let question = turn.question
       func attachment(_ type: String, _ url: String) throws -> [JSON] {
         guard modalities.contains(type) else {
-          let kind = type == "audio" ? "аудио" : "изображения"
-          throw AssistantError("Модель \(model) не принимает \(kind). Выбери GPT-6.3 Astra в настройках.")
+          let kind = type == "audio" ? "audio" : "images"
+          throw AssistantError("\(model) does not accept \(kind). Choose GPT-6.3 Astra in Settings.")
         }
         return [
           [
@@ -195,7 +195,7 @@ public final class CodexSession: Sendable {
         if let id = obj["id"] as? Int {
           guard let result = obj["result"] as? JSON else {
             if id == 4 {
-              throw AssistantError("Не удалось открыть изолированный чат. Проверь вход и обнови Codex CLI.")
+              throw AssistantError("Could not open an isolated chat. Check your sign-in and update Codex CLI.")
             }
             throw failed
           }

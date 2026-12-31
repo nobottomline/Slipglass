@@ -116,18 +116,18 @@ function actions(article, index, selected, count) {
       }
       if (accepted && action === 'copy') {
         clearTimeout(reset);
-        draw('copied', 'Скопировано');
+        draw('copied', 'Copied');
         reset = setTimeout(() => draw(action, label), 1400);
       }
     };
     row.append(item);
   }
-  button('copy', 'Скопировать ответ');
-  button('retry', 'Ответить заново');
+  button('copy', 'Copy answer');
+  button('retry', 'Regenerate answer');
   if (count > 1) {
-    button('previous', 'Предыдущий вариант', selected === 0);
+    button('previous', 'Previous version', selected === 0);
     row.append((selected + 1) + ' / ' + count);
-    button('next', 'Следующий вариант', selected === count - 1);
+    button('next', 'Next version', selected === count - 1);
   }
   article.after(row);
 }
@@ -150,7 +150,7 @@ window.showThread = function(id, previous, user, text, final, selection = 0, ver
   }
   const atEnd = document.documentElement.scrollHeight - innerHeight - scrollY < 38;
   if (text || final || !user) showAnswer(text, final, active);
-  else active.textContent = 'Думаю…';
+  else active.textContent = 'Thinking…';
   active.classList.toggle('thinking', !text && !final);
   if (final && !active.nextElementSibling) actions(active, main.children.length - 1, selection, versions);
   if (fresh || final) setBusy(!final);

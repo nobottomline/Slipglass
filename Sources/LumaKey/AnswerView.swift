@@ -135,6 +135,11 @@ struct WebAnswer: NSViewRepresentable {
   }
   override func cancelOperation(_ sender: Any?) { escape?() }
   var escape: (() -> Void)?
+  var didHide: (() -> Void)?
+  override func orderOut(_ sender: Any?) {
+    super.orderOut(sender)
+    didHide?()
+  }
   func present() {
     (contentView as? CaptureShield)?.refresh()
     if isMiniaturized { deminiaturize(nil) }
@@ -188,18 +193,48 @@ struct AnswerView: View {
   private var voiceConsent: some View {
     VStack(spacing: 14) {
       Image(systemName: "waveform").font(.largeTitle).foregroundStyle(.teal)
-      Text("Записать звук из \(app.settings.call)?").font(.headline)
-      Text("Записывай с согласия участников. Микрофон не записывается. Повторное нажатие отправит запись в \(app.settings.provider).")
+      Text("Record audio from \(app.settings.call)?").font(.headline)
+      Text("Get everyone’s consent first. Your microphone stays off. Press the shortcut again to send the recording to \(app.settings.provider).")
         .multilineTextAlignment(.center).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
       HStack(spacing: 12) {
-        Button("Отмена") { app.cancel() }
-        Button("Начать запись") { app.approveVoice() }
+        Button("Cancel") { app.cancel() }
+        Button("Start Recording") { app.approveVoice() }
           .buttonStyle(.borderedProminent).tint(.teal)
       }.controlSize(.large)
-      Text("Лимит — 1 минута. До перезапуска приложение будет начинать запись сразу.")
+      Text("One minute maximum. Recording starts immediately for the rest of this session.")
         .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
         .fixedSize(horizontal: false, vertical: true)
     }.padding(20).frame(maxWidth: 360)
+  }
+
+  private var recordingControls: some View {
+    HStack(spacing: 8) {
+      if app.recording {
+        Image(systemName: app.dictating ? "mic.fill" : "waveform")
+          .foregroundStyle(.red).frame(width: 18)
+        Text(app.status.replacingOccurrences(of: "Recording · ", with: ""))
+          .font(.body.monospacedDigit()).foregroundStyle(.red)
+      } else {
+        ProgressView().controlSize(.small)
+        Text(app.status).font(.callout).lineLimit(1)
+      }
+      Spacer(minLength: 0)
+      Button("Cancel") { app.cancel() }
+        .buttonStyle(.plain).padding(.horizontal, 4).frame(height: 30)
+        .accessibilityLabel("Cancel recording")
+      if app.recording {
+        Button { app.stopRecording() } label: {
+          Label(app.dictating ? "Transcribe" : "Send",
+            systemImage: app.dictating ? "checkmark" : "arrow.up")
+            .font(.callout.weight(.semibold)).fixedSize()
+            .padding(.horizontal, 10).frame(height: 30)
+            .background(Color(red: 0.03, green: 0.46, blue: 0.43), in: Capsule())
+        }.buttonStyle(.plain).foregroundStyle(.white)
+      }
+    }.padding(.leading, 12).padding(.trailing, 6).frame(height: 42)
+      .background(.background, in: RoundedRectangle(cornerRadius: 15))
+      .overlay(RoundedRectangle(cornerRadius: 15).stroke(.quaternary))
+      .padding(.horizontal, 14).padding(.bottom, 12).padding(.top, 4)
   }
 
   private var conversation: some View {
@@ -208,29 +243,29 @@ struct AnswerView: View {
         Image(systemName: "square.stack.3d.up.fill").foregroundStyle(.teal)
         Text("LumaKey").font(.system(size: 14, weight: .semibold))
         Spacer()
-        if app.busy {
+        if app.busy && !app.recording && !app.dictating && !app.preparingAudio {
           Button {
             app.cancel()
           } label: {
             Image(systemName: "stop.circle")
-          }.accessibilityLabel("Отменить")
+          }.accessibilityLabel("Cancel")
         }
         Button {
           app.clearChat()
         } label: {
           Image(systemName: "square.and.pencil").frame(width: 18)
         }.disabled(app.busy || (!app.hasChat && app.draft.isEmpty && app.problem == nil))
-          .accessibilityLabel("Новый диалог")
+          .accessibilityLabel("New chat")
         Button {
           app.preferences()
         } label: {
           Image(systemName: "slider.horizontal.3")
-        }.accessibilityLabel("Настройки")
+        }.accessibilityLabel("Settings")
         Button {
           app.toggle()
         } label: {
           Image(systemName: "xmark")
-        }.accessibilityLabel("Скрыть")
+        }.accessibilityLabel("Hide")
       }.buttonStyle(.plain).padding(.horizontal, 18).frame(height: 46)
       Divider()
       ZStack {
@@ -239,44 +274,51 @@ struct AnswerView: View {
           VStack(spacing: 13) {
             if app.recording {
               Image(systemName: "waveform").font(.system(size: 33)).foregroundStyle(.red)
-              Text(app.settings.call).font(.headline)
+              Text(app.dictating ? "Dictation" : app.settings.call).font(.headline)
               if app.item == nil {
-                Text("Если скрыть панель, запись удалится.").font(.callout).foregroundStyle(.secondary)
+                Text("Hiding the panel discards the recording.").font(.callout).foregroundStyle(.secondary)
               }
-              Button("Остановить и отправить") { app.voice() }.buttonStyle(.borderedProminent).tint(
-                .teal)
             } else if app.busy {
               ProgressView().controlSize(.small)
               Text(app.status).foregroundStyle(.secondary)
             } else if let error = app.problem {
               Image(systemName: "exclamationmark.circle").font(.title2)
               Text(error).multilineTextAlignment(.center).textSelection(.enabled)
-              Button("Настройки") { app.preferences() }
+              Button("Settings") { app.preferences() }
             } else {
               Image(systemName: "viewfinder").font(.largeTitle).foregroundStyle(.teal)
-              Text("Задай вопрос").font(.headline)
-              Text("Напиши его ниже или сними окно со заданием.").foregroundStyle(.secondary)
+              Text("Ask a question").font(.headline)
+              Text("Type below or capture a window.").foregroundStyle(.secondary)
             }
           }.padding(24)
         }
       }.frame(maxWidth: .infinity, maxHeight: .infinity)
       if app.lostAttachment {
-        Text("Для продолжения доступен только текст переписки.")
+        Text("Only the text of this conversation is available for follow-ups.")
           .font(.callout).foregroundStyle(.secondary).padding(.horizontal, 16).padding(.vertical, 3)
       }
       if let error = app.problem, app.hasChat {
         Text(error).font(.callout).foregroundStyle(.red).lineLimit(2)
           .padding(.horizontal, 16).padding(.vertical, 4)
       }
-      if app.recording {
-        Label(app.status, systemImage: "record.circle.fill").foregroundStyle(.red)
-          .font(.callout.monospacedDigit()).frame(height: 58)
+      if app.recording || app.dictating || app.preparingAudio {
+        if app.dictating && app.recording {
+          Text("Transcribe sends audio to \(app.settings.provider) and adds the text to your draft.")
+            .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
+            .padding(.horizontal, 16).padding(.vertical, 3)
+        }
+        recordingControls
       } else {
         HStack(spacing: 10) {
-          TextField(app.hasChat ? "Уточнить по заданию…" : "Задать вопрос…", text: $app.draft)
+          TextField(app.hasChat ? "Ask a follow-up…" : "Ask a question…", text: $app.draft)
             .textFieldStyle(.plain).font(.system(size: 14))
             .onSubmit { app.submit() }
-            .accessibilityLabel("Сообщение")
+            .accessibilityLabel("Message")
+          Button { app.dictate() } label: {
+            Image(systemName: "mic").font(.system(size: 17, weight: .medium))
+              .frame(width: 26, height: 28).contentShape(Rectangle())
+          }.buttonStyle(.plain).foregroundStyle(.secondary).disabled(app.busy)
+            .accessibilityLabel("Dictate a message")
           Button {
             app.submit()
           } label: {
@@ -287,8 +329,8 @@ struct AnswerView: View {
                 app.canSubmit
                   ? Color(red: 0.03, green: 0.49, blue: 0.45) : Color.secondary.opacity(0.13),
                 in: Circle())
-          }.buttonStyle(.plain).disabled(!app.canSubmit).accessibilityLabel("Отправить ↵")
-            .accessibilityLabel("Отправить")
+          }.buttonStyle(.plain).disabled(!app.canSubmit)
+            .accessibilityLabel("Send")
         }.padding(.leading, 14).padding(.trailing, 7).frame(height: 42)
           .background(.background, in: RoundedRectangle(cornerRadius: 15))
           .overlay(RoundedRectangle(cornerRadius: 15).stroke(.quaternary))

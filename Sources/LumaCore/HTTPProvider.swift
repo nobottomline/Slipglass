@@ -81,6 +81,14 @@ public struct HTTPProvider: Sendable {
     return question
   }
 
+  @MainActor public func dictate(_ clip: Question, prompt: String) async throws -> String {
+    guard case .wav(let data, _) = clip else { throw AssistantError("Audio required.") }
+    if usesASR { return try await transcribe(data, question: clip) }
+    var result = ""
+    try await answer(clip, prompt: prompt) { result += $0 }
+    return result
+  }
+
   private func content(_ question: Question) -> Any {
     switch question {
     case .text(let text): return text
@@ -114,7 +122,7 @@ public struct HTTPProvider: Sendable {
     var messages: [[String: Any]] = [["role": "system", "content": prompt]]
     for exchange in history {
       if case .wav = exchange.question {
-        throw AssistantError("Нельзя повторно отправлять запись.")
+        throw AssistantError("Recordings cannot be sent again.")
       }
       messages.append(["role": "user", "content": content(exchange.question)])
       messages.append(["role": "assistant", "content": exchange.answer])
@@ -167,7 +175,7 @@ public struct HTTPProvider: Sendable {
       }
     }
     guard finished, received else { throw AssistantError("The response ended unexpectedly.") }
-    if case .wav = prepared { return .text("[Голосовой вопрос]") }
+    if case .wav = prepared { return .text("[Voice question]") }
     return prepared
   }
 }

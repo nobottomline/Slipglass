@@ -8,7 +8,7 @@ public enum Question: Sendable {
   func checkSubmission() throws {
     try Task.checkCancellation()
     if case .wav(_, let window) = self, !window.canSend() {
-      throw AssistantError("Запись устарела и не была отправлена.")
+      throw AssistantError("This recording expired and was discarded.")
     }
   }
 }
