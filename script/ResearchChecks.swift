@@ -64,6 +64,8 @@ extension Assistant {
           In English, give a short answer using display math. Actually verify the score by running
           python3 via run_bash. Separately use web search for the Python math module documentation
           and include an HTTPS Markdown link to docs.python.org at the end.
+          Also draw the line for the revised rule as a function of x with y fixed at 4.
+          Include a plot block with the point (5,40) and a range that displays it.
           """
         opts.webSearch = true
         settings = opts
@@ -139,6 +141,9 @@ extension Assistant {
             return !!document.querySelector('.sources button') && !!document.querySelector('.cite')
               && !!document.querySelector('article a[href^="https://docs.python.org/"]')
               && !!document.querySelector('.katex') && !document.querySelector('.unrendered')
+              && document.querySelector('article .function-plot')?.clientWidth > 200
+              && !!document.querySelector('article .function-plot .curve')
+              && !!document.querySelector('article .function-plot circle')
               && document.documentElement.scrollWidth <= innerWidth && !document.querySelector('.spin')
             """)
         }

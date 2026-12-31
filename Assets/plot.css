@@ -1,0 +1,19 @@
+svg.function-plot {
+  --paper: light-dark(#fff,#202328);
+  --axis: light-dark(#34424b,#d7e2e6);
+  --curve: light-dark(#037b71,#5fe0c7);
+  background:var(--paper); display:block; width:100%; height:auto; max-width:550px;
+  margin:12px auto; border-radius:12px; box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--axis) 12%,transparent);
+  fill:none; stroke-width:1.5; stroke-linejoin:round;
+}
+.function-plot text { fill:var(--axis); font:14px -apple-system,sans-serif; font-variant-numeric:tabular-nums }
+.function-plot .grid { stroke:var(--axis); opacity:.14; stroke-width:1 }
+.function-plot .axis { stroke:var(--axis) }
+.function-plot .guide { stroke:light-dark(#b25623,#ffb074); stroke-width:1.65; stroke-dasharray:6 5 }
+.function-plot .curve { stroke:var(--curve); stroke-width:2.75; stroke-linecap:round }
+.function-plot .series-1 { stroke:light-dark(#5460ca,#adb6ff) }
+.function-plot .series-2 { stroke:light-dark(#bd456e,#ff95bf) }
+.function-plot .series-3 { stroke:light-dark(#9a7102,#f2ce63) }
+.function-plot circle { fill:var(--curve); stroke:var(--paper); stroke-width:2 }
+.function-plot .open { fill:var(--paper); stroke:var(--curve); stroke-width:2.25 }
+.plot-error { font-size:13px; opacity:.75 }

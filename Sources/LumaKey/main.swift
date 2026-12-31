@@ -47,18 +47,21 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
       || !pendingText.isEmpty || !text.isEmpty
   }
   private func interruptedTurn() {
-    if let pendingQuestion {
-      draftImages = pendingQuestion.images
-      if !pendingText.isEmpty && !pendingCapture {
-        draft = draft.isEmpty ? pendingText : pendingText + " " + draft
-      }
-      sourceRevision = UUID()
+    if let pendingQuestion { draftImages = pendingQuestion.images }
+    if !pendingText.isEmpty && !pendingCapture {
+      draft = draft.isEmpty ? pendingText : pendingText + " " + draft
     }
+    if pendingQuestion != nil || !pendingText.isEmpty { sourceRevision = UUID() }
     text = history.last?.answer ?? ""
     renderer.restore(history)
   }
+  var acceptsSteer: Bool {
+    busy && !recording && !dictating && !preparingAudio && regenerating == nil
+      && (pendingQuestion != nil || !captures.isEmpty)
+  }
   var canSubmit: Bool {
-    !busy && !confirmingVoice
+    if acceptsSteer { return !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+    return !busy && !confirmingVoice
       && (!draftImages.isEmpty || !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
   }
   @Published var problem: String?
@@ -489,6 +492,7 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
     prior.instantVoice = newValue.instantVoice
     prior.codexEffort = newValue.codexEffort
     prior.webSearch = newValue.webSearch
+    prior.researchFolder = newValue.researchFolder
     if settings.instantVoice != newValue.instantVoice { voiceApproved = false }
     if prior != newValue {
       clearChat()
@@ -496,6 +500,9 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
     }
     if settings.searchEnabled != newValue.searchEnabled || settings.effort != newValue.effort {
       endResearch()
+    }
+    if settings.researchFolder != newValue.researchFolder {
+      research?.setDefaultFolder(newValue.researchFolder)
     }
     renderer.canResearch = true
     settings = newValue
@@ -764,6 +771,7 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
           try Question.validateImages(previous + draftImages + [data])
           draftImages.append(data)
         }
+        let caption = pendingText
         pendingCapture = caption.isEmpty
         let pages = draftImages
         let n = previous.count + pages.count
@@ -785,8 +793,8 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
           try await send(question, id)
         }
       } catch {
-        if generation == id, pendingQuestion == nil, !caption.isEmpty {
-          pendingQuestion = .combined(caption, images: draftImages)
+        if generation == id, pendingQuestion == nil, !pendingText.isEmpty {
+          pendingQuestion = .combined(pendingText, images: draftImages)
         }
         finish(id, error: error)
       }
@@ -992,6 +1000,37 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
     let question = draft.trimmingCharacters(in: .whitespacesAndNewlines)
     draft = ""
     stoppedPrompt = ""
+    if acceptsSteer {
+      pendingText = [pendingCapture ? "" : pendingText, question]
+        .filter { !$0.isEmpty }.joined(separator: "\n")
+      pendingCapture = false
+      sourceRevision = UUID()
+      // A capture still in flight will pick up this caption when its pages are ready.
+      guard let current = pendingQuestion else { return }
+      pendingQuestion = .combined(pendingText, images: current.images)
+      if codex?.steer(question) == true {
+        text = ""
+        status = "Thinking…"
+        renderer.begin(history, user: pendingText, images: current.images)
+      } else {
+        restartWithClarification()
+      }
+      return
+    }
+    submitQuestion(question)
+  }
+
+  // Chat Completions has no in-flight input. Rebuild only the visible branch,
+  // including the exact captured pages. Late callbacks cannot update the new generation.
+  private func restartWithClarification() {
+    guard let current = pendingQuestion else { return }
+    let caption = pendingText
+    draftImages = current.images
+    stopWork()
+    submitQuestion(caption)
+  }
+
+  private func submitQuestion(_ question: String) {
     let original = Question.combined(question, images: draftImages)
     pendingQuestion = original
     pendingText = question
@@ -1165,10 +1204,16 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindow
     }
     let context: Question
     if let codex {
-      try await codex.answer(
-        question, imageInstruction: imageInstruction, effort: settings.effort,
-        onSearch: searchStarted(id), onText: receive)
-      context = original ?? question
+      do {
+        try await codex.answer(
+          question, imageInstruction: imageInstruction, effort: settings.effort,
+          onSearch: searchStarted(id), onText: receive)
+      } catch is CodexSession.SteerRejected {
+        guard id == generation, !Task.isCancelled else { return }
+        restartWithClarification()
+        return
+      }
+      context = pendingQuestion ?? original ?? question
     } else if settings.api {
       let api = try client ?? apiProvider(settings)
       context = try await api.answer(

@@ -319,3 +319,27 @@ Research uses complete Chat Completions responses to validate function
 calls before dispatch through the same bounded tools as Codex. Keep native
 search specific to Codex. Track closing API jobs as well as Codex workers
 so quitting waits for running commands and temporary course files.
+
+### Clarifications, course defaults and plots in 0.5.2
+
+Quick treats an in-flight clarification as an amendment to the visible
+question. The screenshot and latest instructions travel together through
+editing, retry and the next Research snapshot. Codex receives `turn/steer`
+on the current thread with an expected turn ID. The pipe writer serializes
+whole lines independently of the blocking reader. Acknowledgement alone
+cannot separate the answers. Wait for the matching user message and ignore
+the replaced item IDs through completion. On rejection or completion without
+a replacement, restart from the visible branch, as for Chat Completions.
+Stop and Escape invalidate the generation so late callbacks cannot restart it.
+
+The saved folder is a local bookmark. Resolve it without mounting a volume
+or showing a picker and reject a stale or replaced directory. Only Research
+indexes it. Keep indexes in memory and respect explicit per-chat overrides.
+A missing course must never silently become a web-only question.
+
+AppKit and SwiftUI own windows, shortcuts and the Quick composer. Research
+keeps React for its document viewer and tool history. Both panels already
+render answers in local WebViews, so they share one plotting implementation
+alongside Markdown and KaTeX. A bounded arithmetic grammar and numeric
+plot data generate SVG locally. Model HTML, scripts and SVG never cross
+that boundary. The plot is a sampled sketch, not a symbolic domain check.

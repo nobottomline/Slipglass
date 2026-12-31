@@ -108,6 +108,46 @@ extension Assistant {
             showThread(7, [], 'Keep reading', body + body, true);
             return Math.abs(document.querySelector('article').getBoundingClientRect().top - top) <= 1;
             """)
+          try await verifyScript(
+            #"""
+            const fence = '```plot\n';
+            const graph = '{"x":[-4,6],"y":[-1,7],"curves":["exp(1/(1-x))"],"vertical":[1],"horizontal":[1],"points":[[1,0,"open"],[0,2.71828]]}';
+            const temp = document.createElement('div');
+            showAnswer(fence + graph, false, temp);
+            if (temp.querySelector('svg,pre') || temp.textContent.includes('curves')) return false;
+            const bad = JSON.parse(graph);
+            for (const formula of ['alert(1)', 'x.constructor', 'sin(x);window.bad=1', 'x'.repeat(300), '1/0']) {
+              bad.curves = [formula];
+              showAnswer(fence + JSON.stringify(bad) + '\n```', true, temp);
+              if (!temp.querySelector('.plot-error') || temp.querySelector('svg,script')) return false;
+            }
+            const small = renderPlot(JSON.stringify({x:[0.00001,0.00009],y:[1,2],curves:['1+x']}));
+            if (small.querySelector('.axis') || !small.querySelector('text[y="297"]')) return false;
+            const curves = JSON.parse(graph);
+            curves.curves = ['-x^2','sin(x)','sqrt(x)','2^(-x)'];
+            showAnswer(fence + JSON.stringify(curves) + '\n```', true, temp);
+            if (temp.querySelectorAll('.curve').length !== 4) return false;
+            showThread(8, [], '', 'Graph of $y=e^{1/(1-x)}$\n\n' + fence + graph + '\n```\n\nAsymptotes: $x=1$, $y=1$.', true);
+            const plot = document.querySelector('article .function-plot');
+            return plot && plot.querySelectorAll('.guide').length === 2 && !!plot.querySelector('circle.open')
+              && plot.querySelector('.curve').getAttribute('d').split('M').length === 3
+              && plot.clientWidth > 240 && document.documentElement.scrollWidth <= innerWidth;
+            """#)
+          try await snapshot(dir.appendingPathComponent("graph-dark.png"))
+          panel.appearance = NSAppearance(named: .aqua)
+          panel.setContentSize(NSSize(width: 464, height: 555))
+          panel.contentView?.layoutSubtreeIfNeeded()
+          try await verifyScript(
+            """
+            const light = matchMedia('(prefers-color-scheme: light)');
+            if (!light.matches) await new Promise(resolve => {
+              light.addEventListener('change',resolve,{once:true});
+              setTimeout(resolve, 2000);
+            });
+            scrollTo(0,0);
+            return light.matches && document.querySelector('.function-plot').clientWidth > 360;
+            """)
+          try await snapshot(dir.appendingPathComponent("graph.png"))
           clearChat()
           toggle()
           guard !panel.isVisible, checkCancellation() else { throw CocoaError(.coderInvalidValue) }

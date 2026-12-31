@@ -508,29 +508,43 @@ struct AnswerView: View {
         recordingControls
       } else {
         HStack(spacing: 10) {
-          TextField(app.hasChat ? "Ask a follow-up…" : "Ask a question…", text: $app.draft)
+          TextField(
+            app.acceptsSteer
+              ? "Refine this answer…" : app.hasChat ? "Ask a follow-up…" : "Ask a question…",
+            text: $app.draft
+          )
             .textFieldStyle(.plain).font(.system(size: 14))
             .onSubmit { app.submit() }
             .accessibilityLabel("Message")
-          Button { app.dictate() } label: {
-            Image(systemName: "mic").font(.system(size: 17, weight: .medium))
-              .frame(width: 26, height: 28).contentShape(Rectangle())
-          }.buttonStyle(.plain).foregroundStyle(.secondary).disabled(app.busy)
-            .accessibilityLabel("Dictate a message")
+          if app.busy {
+            Button {
+              app.stopReply()
+            } label: {
+              Image(systemName: "stop.fill").font(.system(size: 12, weight: .medium))
+                .frame(width: 26, height: 28).contentShape(Rectangle())
+            }.buttonStyle(.plain).help("Stop").accessibilityLabel("Stop")
+          } else {
+            Button {
+              app.dictate()
+            } label: {
+              Image(systemName: "mic").font(.system(size: 17, weight: .medium))
+                .frame(width: 26, height: 28).contentShape(Rectangle())
+            }.buttonStyle(.plain).foregroundStyle(.secondary)
+              .accessibilityLabel("Dictate a message")
+          }
           Button {
-            if app.busy { app.stopReply() } else { app.submit() }
+            app.submit()
           } label: {
-            Image(systemName: app.busy ? "stop.fill" : "arrow.up").font(
-              .system(size: 14, weight: .semibold)
-            )
-            .foregroundStyle(app.busy || app.canSubmit ? Color.white : Color.secondary)
+            Image(systemName: "arrow.up").font(.system(size: 14, weight: .semibold))
+              .foregroundStyle(app.canSubmit ? Color.white : Color.secondary)
               .frame(width: 28, height: 28)
               .background(
-              app.busy || app.canSubmit
+                app.canSubmit
                   ? Color(red: 0.03, green: 0.49, blue: 0.45) : Color.secondary.opacity(0.13),
                 in: Circle())
-          }.buttonStyle(.plain).disabled(!app.busy && !app.canSubmit)
-            .help(app.busy ? "Stop" : "Send").accessibilityLabel(app.busy ? "Stop" : "Send")
+          }.buttonStyle(.plain).disabled(!app.canSubmit)
+            .help(app.acceptsSteer ? "Steer" : "Send").accessibilityLabel(
+              app.acceptsSteer ? "Steer" : "Send")
         }.padding(.leading, 14).padding(.trailing, 7).frame(height: 42)
           .background(.background, in: RoundedRectangle(cornerRadius: 15))
           .overlay(RoundedRectangle(cornerRadius: 15).stroke(.quaternary))

@@ -17,6 +17,18 @@ next page. If it is still answering a screenshot, it cancels that reply and
 solves the unfinished pages together. Capturing with the panel hidden starts
 a fresh task. Each conversation accepts up to eight images totaling 24 MB.
 
+While Quick is answering, type a clarification and press Return. For example,
+send just `1` to select the first variant on a screenshot. The square still
+stops the reply. Codex can change direction in the current turn. If that
+turn has ended or cannot accept input, LumaKey retries with the clarification
+and the original images. Chat Completions always restarts the request, which
+may incur an additional charge.
+
+Both panels draw function graphs from a structured `plot` block. Ask for
+a graph along with the solution. Dashed lines mark asymptotes and hollow
+dots mark excluded points. Curves are sampled from the model's expressions.
+Check the formula, domain and marked points against the question.
+
 During a reply, scroll up to keep your place. Return to the bottom to
 follow new text. Stop returns unfinished screenshots to the composer.
 Remove an individual thumbnail with its × or add a caption and send again.
@@ -46,7 +58,13 @@ The image picker accepts PNG, JPEG and HEIC. Images are sent with the question.
 The microphone adds a transcript to the Research draft for review. Escape
 discards an unsent recording. Option A and Option S always target Quick.
 
-Click **Choose folder** to work with one course. The macOS file picker
+To reuse a course, open **Settings → Research → Choose Folder…** and save.
+Each new Research chat opens that folder. Remove it in Settings to forget
+the default, or use × in Research to detach it from just that chat.
+If the saved folder is unavailable, choose another one or remove it to
+continue. Changing the default leaves existing conversations intact.
+
+Click **Choose folder** in Research for a one-time selection. The macOS file picker
 can appear on a shared screen. Pick a folder containing only material you
 want the selected provider to use. LumaKey reads its PDF, Markdown and plain text files,
 including subfolders, into a temporary index on this Mac. Once you submit,

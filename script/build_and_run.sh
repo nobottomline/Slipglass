@@ -17,7 +17,7 @@ mkdir -p "$contents"/{MacOS,Resources}
 cp "$bin/LumaKey" "$contents/MacOS/LumaKey"
 cp Assets/Info.plist "$contents"
 cp -R "$bin/KeyboardShortcuts_KeyboardShortcuts.bundle" "$contents/Resources/"
-cp Assets/answer.* node_modules/marked/lib/marked.umd.js node_modules/dompurify/dist/purify.min.js node_modules/katex/dist/katex.min.{js,css} "$contents/Resources/"
+cp Assets/plot.{css,js} Assets/answer.* node_modules/marked/lib/marked.umd.js node_modules/dompurify/dist/purify.min.js node_modules/katex/dist/katex.min.{js,css} "$contents/Resources/"
 cp -R node_modules/katex/dist/fonts "$contents/Resources/"
 cp Assets/research.{html,css} "$contents/Resources/"
 node_modules/.bin/esbuild Assets/research.jsx --bundle --jsx=automatic --minify --target=safari18 \

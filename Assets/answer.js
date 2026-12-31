@@ -7,6 +7,7 @@ window.mathReady = Promise.all([...document.fonts]
 // Reserve complete math spans before Markdown consumes backslashes. Leave code alone.
 function tokenize(source, final) {
   const formulas = [];
+  let plots = 0;
   const start = /```|`|\\\[|\\\(|\$\$|(?<!\\)\$(?=[^\s$])/g;
   let text = '', last = 0, match;
   const prefix = 'LumaFormula' + crypto.getRandomValues(new Uint32Array(1))[0] + 'N';
@@ -15,12 +16,20 @@ function tokenize(source, final) {
     const endToken = ({'\\[':'\\]', '\\(':'\\)'})[token] || token;
     const end = source.indexOf(endToken, start.lastIndex);
     text += source.slice(last,match.index);
+    const plot = token === '```' && /^plot[ \t]*\r?\n/i.test(source.slice(start.lastIndex, start.lastIndex + 32));
+    if (plot && end < 0) {
+      text += final ? 'Incomplete graph. Ask for a revised plot.' : 'Drawing graph…';
+      return {text, formulas, prefix};
+    }
     if (end < 0) {
       if (final || token.startsWith('`')) text += source.slice(match.index);
       return {text, formulas, prefix};
     }
     last = end + endToken.length;
-    if (token.startsWith('`')) text += source.slice(match.index,last);
+    if (plot) {
+      text += prefix + formulas.length + 'Z';
+      formulas.push({plot: ++plots <= 6 ? source.slice(start.lastIndex + 4, end).trim() : ''});
+    } else if (token.startsWith('`')) text += source.slice(match.index,last);
     else {
       text += prefix + formulas.length + 'Z';
       formulas.push({tex:source.slice(start.lastIndex,end), display:token==='$$'||token==='\\['});
@@ -53,7 +62,8 @@ window.showAnswer = function(source, final, root = document.querySelector('main'
     if(parts.length===1) continue;
     node.replaceWith(...parts.map((part,i)=>{
       if(i%2===0) return part;
-      const {tex,display}=formulas[Number(part)];
+      const {tex,display,plot}=formulas[Number(part)];
+      if (plot !== undefined) return window.renderPlot(plot);
       const span=document.createElement('span');
       try { katex.render(tex,span,{displayMode:display,trust:false,throwOnError:true,maxExpand:500,maxSize:10}); }
       catch { span.textContent=tex; span.className='unrendered'; }

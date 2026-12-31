@@ -1,4 +1,25 @@
 import Foundation
+import Synchronization
+
+// The reader can block waiting for the next model token. Steers must still be writable.
+// Keep complete JSON lines atomic with respect to startup and dynamic tool replies.
+private final class LineWriter: Sendable {
+  private let handle: Mutex<FileHandle>
+  private let queue = DispatchQueue(label: "app.lumakey.steer")
+  init(_ file: FileHandle) {
+    _ = fcntl(file.fileDescriptor, F_SETNOSIGPIPE, 1)
+    handle = Mutex(file)
+  }
+  func write(contentsOf data: Data) throws {
+    try handle.withLock { try $0.write(contentsOf: data) }
+  }
+  func close() { handle.withLock { try? $0.close() } }
+  func enqueue(_ data: Data, failure: @escaping @Sendable () -> Void) {
+    queue.async {
+      do { try self.write(contentsOf: data) } catch { failure() }
+    }
+  }
+}
 
 // Long-running agents and automatic delegation are outside the answer panel.
 public enum ReasoningEffort: String, CaseIterable, Codable, Sendable {
@@ -20,11 +41,63 @@ public final class CodexSession: Sendable {
   private enum Event: Sendable {
     case catalog([ReasoningEffort])
     case searching
-    case text(String)
+    case started(LineWriter, String, String)
+    case acknowledged(String, String?)
+    case userMessage(String)
+    case agentMessage(String)
+    case text(String, String?)
     case completed
   }
   private let output = AsyncThrowingStream<Event, Error>.makeStream()
   @MainActor private var answering = false
+  public struct SteerRejected: Error {}
+  private struct Clarification {
+    let id = UUID().uuidString
+    let text: String
+  }
+  @MainActor private var channel: (writer: LineWriter, thread: String, turn: String)?
+  @MainActor private var unsent: [Clarification] = []
+  @MainActor private var pending = Set<String>()
+  @MainActor private var latestInput: String?
+  @MainActor private var seenItems = Set<String>()
+  @MainActor private var discardedItems = Set<String>()
+  @MainActor private var awaitingReplacement = false
+
+  // Only the current answer owns these requests, including those entered during startup.
+  @MainActor @discardableResult public func steer(_ text: String) -> Bool {
+    guard answering, !text.isEmpty else { return false }
+    let message = Clarification(text: text)
+    unsent.append(message)
+    pending.insert(message.id)
+    latestInput = message.id
+    discardedItems.formUnion(seenItems)
+    awaitingReplacement = true
+    flushSteers()
+    return true
+  }
+
+  @MainActor private func flushSteers() {
+    guard let channel else { return }
+    let sink = output.continuation
+    for message in unsent {
+      let params: JSON = [
+        "threadId": channel.thread, "expectedTurnId": channel.turn,
+        "clientUserMessageId": message.id,
+        "input": [["type": "text", "text": message.text]],
+      ]
+      do {
+        var line = try JSONSerialization.data(withJSONObject: [
+          "method": "turn/steer", "id": "steer-" + message.id, "params": params,
+        ])
+        line.append(10)
+        channel.writer.enqueue(line) { sink.yield(.acknowledged(message.id, nil)) }
+      } catch {
+        sink.yield(.acknowledged(message.id, nil))
+      }
+    }
+    unsent.removeAll()
+  }
+
   public let webSearch: Bool
   private let worker: Task<Void, Never>
 
@@ -93,7 +166,16 @@ public final class CodexSession: Sendable {
     try Task.checkCancellation()
     guard !answering else { throw AssistantError("Wait for the previous answer to finish.") }
     answering = true
-    defer { answering = false }
+    defer {
+      answering = false
+      channel = nil
+      unsent.removeAll()
+      pending.removeAll()
+      latestInput = nil
+      seenItems.removeAll()
+      discardedItems.removeAll()
+      awaitingReplacement = false
+    }
     input.continuation.yield(Turn(question: question, imageInstruction: imageInstruction, effort: effort))
     let timeout = Task {
       let seconds = effort == .max || effort == .xhigh ? 900 : (webSearch || effort == .high ? 300 : 90)
@@ -109,8 +191,31 @@ public final class CodexSession: Sendable {
         switch event {
         case .catalog: continue
         case .searching: onSearch()
-        case .text(let text): onText(text)
-        case .completed: return
+        case .started(let writer, let thread, let turn):
+          channel = (writer, thread, turn)
+          flushSteers()
+        case .acknowledged(let id, let turn):
+          guard pending.remove(id) != nil else { continue }
+          guard let turn, turn == channel?.turn else { throw SteerRejected() }
+        case .userMessage(let id):
+          if id == latestInput { latestInput = nil }
+        case .agentMessage(let id):
+          seenItems.insert(id)
+          if latestInput != nil { discardedItems.insert(id) }
+        case .text(let text, let item):
+          // An RPC acknowledgement can precede the last tokens of an old item.
+          // Only a new item after our own user message may replace that answer.
+          if let item {
+            seenItems.insert(item)
+            if latestInput != nil { discardedItems.insert(item) }
+            if discardedItems.contains(item) { continue }
+          }
+          guard latestInput == nil else { continue }
+          awaitingReplacement = false
+          onText(text)
+        case .completed:
+          guard pending.isEmpty, !awaitingReplacement else { throw SteerRejected() }
+          return
         }
       }
       throw AssistantError("This Codex conversation has ended. Start a new chat.")
@@ -214,9 +319,8 @@ public final class CodexSession: Sendable {
     p.standardError = FileHandle.nullDevice
     try Task.checkCancellation()
     try p.run()
-    let writer = input.fileHandleForWriting
-    defer { try? writer.close() }
-    _ = fcntl(writer.fileDescriptor, F_SETNOSIGPIPE, 1)
+    let writer = LineWriter(input.fileHandleForWriting)
+    defer { writer.close() }
     func send(_ method: String, _ id: Int?, _ params: JSON, submission: Question? = nil) throws {
       try Task.checkCancellation()
       var message: JSON = ["method": method, "params": params]
@@ -340,6 +444,11 @@ public final class CodexSession: Sendable {
           try writer.write(contentsOf: encoded)
           continue
         }
+        if let id = obj["id"] as? String, id.hasPrefix("steer-"), obj["method"] == nil {
+          sink.yield(
+            .acknowledged(String(id.dropFirst(6)), (obj["result"] as? JSON)?["turnId"] as? String))
+          continue
+        }
         if let id = obj["id"] as? Int {
           guard let result = obj["result"] as? JSON else {
             if id == 4 {
@@ -414,6 +523,7 @@ public final class CodexSession: Sendable {
             guard let id = (result["turn"] as? JSON)?["id"] as? String else { throw failed }
             await study?.beginTurn()
             turnID = id
+            sink.yield(.started(writer, thread, id))
           default: break
           }
           continue
@@ -426,6 +536,12 @@ public final class CodexSession: Sendable {
         case "item/started":
           guard let turnID, params["turnId"] as? String == turnID,
             let item = params["item"] as? JSON else { continue }
+          if item["type"] as? String == "userMessage", let id = item["clientId"] as? String {
+            sink.yield(.userMessage(id))
+          }
+          if item["type"] as? String == "agentMessage", let id = item["id"] as? String {
+            sink.yield(.agentMessage(id))
+          }
           if item["type"] as? String == "webSearch", webSearch {
             sink.yield(.searching)
           }
@@ -436,7 +552,7 @@ public final class CodexSession: Sendable {
           guard let turnID, params["turnId"] as? String == turnID else { continue }
           if let text = params["delta"] as? String, !text.isEmpty {
             received = true
-            sink.yield(.text(text))
+            sink.yield(.text(text, params["itemId"] as? String))
           }
         case "turn/completed":
           guard let turnID, let turn = params["turn"] as? JSON, turn["id"] as? String == turnID

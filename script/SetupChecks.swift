@@ -278,7 +278,38 @@ extension Assistant {
         preview.appearance = NSAppearance(named: .aqua)
         await Task.yield()
         try export(preview, "api-settings")
+        let course = Bundle.main.bundleURL.deletingLastPathComponent().appendingPathComponent(
+          "Calculus")
+        try FileManager.default.createDirectory(at: course, withIntermediateDirectories: false)
+        try Data("Synthetic course material".utf8).write(
+          to: course.appendingPathComponent("Notes.md"))
+        var courseDraft = settingsDraft
+        courseDraft.researchFolder = try Settings.CourseFolder(course)
+        preview.setProtectedContent(
+          NSHostingView(
+            rootView: Preferences(
+              draft: courseDraft, setup: setup, close: {}, save: { _, _, _ in }, page: 4)))
+        await Task.yield()
+        try export(preview, "research-settings")
         preview.close()
+        let reloaded = try JSONDecoder().decode(
+          Settings.self, from: JSONEncoder().encode(courseDraft))
+        let study = Research(settings: reloaded, anchor: -1, snapshot: .text(""), subject: "")
+        while study.running { try await Task.sleep(for: .milliseconds(20)) }
+        try check(
+          study.state.folder == "Calculus" && study.state.phase == "ready"
+            && study.state.count.contains("1 file"), "saved folder opens on a fresh Research chat")
+        study.setDefaultFolder(nil)
+        try check(study.state.folder.isEmpty, "changing the default updates empty Research")
+        study.load(course)
+        study.setDefaultFolder(nil)
+        try check(study.state.folder == "Calculus", "explicit folder survives default changes")
+        study.shutdown()
+        try FileManager.default.removeItem(at: course)
+        let missing = Research(settings: reloaded, anchor: -1, snapshot: .text(""), subject: "")
+        try check(
+          missing.state.phase == "blocked" && !missing.state.web, "missing folder blocks research")
+        missing.shutdown()
         settingsDraft.instructions = "Synthetic persistence check"
         var savedBeforePrompt = false
         setup.checkAccess = { false }
@@ -824,6 +855,38 @@ extension Assistant {
     try await wait("panel returns to floating when the photo closes") { panelOnTop() == false }
     popup.orderOut(nil)
 
+    clearChat()
+    screen()
+    draft = "3"
+    submit()
+    cancel()
+    try check(!busy && draft == "3", "Escape preserves an early clarification")
+    clearChat()
+    path = "quick"
+    screen()
+    draft = "1"
+    submit()
+    await job?.value
+    try check(
+      history.first?.userText == "1" && history.first?.question.images == [sample],
+      "clarification entered before capture finishes")
+    clearChat()
+    path = "hold"
+    screen()
+    try await wait("steer pending screenshot") { self.acceptsSteer && self.draftImages == [sample] }
+    draft = "2"
+    try check(canSubmit, "steering enabled while the answer is pending")
+    path = "quick"
+    submit()
+    await job?.value
+    try check(
+      history.count == 1 && history.first?.userText == "2"
+        && history.first?.question.images == [sample] && draft.isEmpty,
+      "API steering replaces the unfinished answer and retains the screenshot")
+    try check(
+      act("edit", at: 0) && draft == "2" && draftImages == [sample],
+      "editing a steered question keeps both inputs")
+    path = "hold"
     clearChat()
     screen()
     try await wait("screenshot visible during generation") {
