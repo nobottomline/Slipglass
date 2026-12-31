@@ -194,8 +194,6 @@ struct AnswerView: View {
     VStack(spacing: 14) {
       Image(systemName: "waveform").font(.largeTitle).foregroundStyle(.teal)
       Text("Record audio from \(app.settings.call)?").font(.headline)
-      Text("Get everyone’s consent first. Your microphone stays off. Press the shortcut again to send the recording to \(app.settings.provider).")
-        .multilineTextAlignment(.center).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
       HStack(spacing: 12) {
         Button("Cancel") { app.cancel() }
         Button("Start Recording") { app.approveVoice() }
