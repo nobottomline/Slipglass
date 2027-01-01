@@ -27,9 +27,7 @@ export function useCopied(): [boolean, () => void] {
 interface Draft {
   value: string
   change: (text: string) => void
-  // Marks the text handed to Swift so the clear that follows keeps later typing.
-  submitted: (text: string) => void
-  cleared: (text: string) => void
+  submit: (send: (text: string) => Promise<boolean>) => Promise<void>
 }
 
 // Swift owns the draft. Typing goes out as it happens and comes back only when
@@ -41,6 +39,7 @@ export function useDraft(
   const current = useRef(draft)
   const seen = useRef(revision)
   const sent = useRef<string | null>(null)
+  const submitting = useRef(false)
   const place = useRef(false)
 
   const apply = (text: string) => {
@@ -78,8 +77,17 @@ export function useDraft(
       apply(text)
       push(text)
     },
-    submitted(text) { sent.current = text },
-    cleared(text) { if (current.current === text) apply('') },
+    async submit(send) {
+      if (submitting.current) return
+      submitting.current = true
+      const text = current.current
+      sent.current = text
+      try {
+        const accepted = await send(text)
+        if (!accepted) sent.current = null
+        else if (current.current === text) apply('')
+      } finally { submitting.current = false }
+    },
   }
 }
 

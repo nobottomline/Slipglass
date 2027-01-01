@@ -168,7 +168,6 @@ export function ResearchPane({ research, split, viewer, closing, onView, onBack,
   const scroll = useThreadScroll('research')
   const field = useRef<HTMLTextAreaElement>(null) as RefObject<HTMLTextAreaElement | null>
   const draft = useDraft(research.draft, research.draftRevision, pushDraft, field)
-  const submitting = useRef(false)
   const { messages, phase, folderName, subject, mic, attachments, attachmentPreviews } = research
 
   const first = !messages.length
@@ -186,17 +185,11 @@ export function ResearchPane({ research, split, viewer, closing, onView, onBack,
   const canSubmit = !blocked && !tooLong && !recording &&
     (steering ? filled : !busy && (useSubject || filled || attachments.length > 0))
 
-  async function submit() {
-    if (!canSubmit || submitting.current) return
-    submitting.current = true
-    const text = draft.value
-    draft.submitted(text)
-    try {
-      const accepted = await (steering
-        ? sendPanelBool({ type: 'research.steer', text, messageId: current!.id })
-        : sendPanelBool({ type: 'research.send', text }))
-      if (accepted) draft.cleared(text)
-    } finally { submitting.current = false }
+  function submit() {
+    if (!canSubmit) return
+    void draft.submit(text => steering
+      ? sendPanelBool({ type: 'research.steer', text, messageId: current!.id })
+      : sendPanelBool({ type: 'research.send', text }))
   }
 
   return <>

@@ -1264,6 +1264,8 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
       return false
     }
     let question = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+    // An image-only send also consumes a draft, even though its text stays empty.
+    if draft.isEmpty { quickDraftRevision += 1 }
     draft = ""
     stoppedPrompt = ""
     if acceptsSteer {

@@ -119,7 +119,7 @@ export function DraftImages({ images, names, disabled, onRemove }: {
     {images.map(({ id, preview }, index) => {
       const name = names?.[index]
       const label = name ?? `Page ${index + 1}`
-      return <div key={id} className="relative shrink-0">
+      return <div key={id} data-attachment-id={id} className="relative shrink-0">
         {preview
           ? <img src={'data:image/jpeg;base64,' + preview} alt={label} draggable={false}
               className="h-12 w-[72px] rounded-[8px] bg-fill object-cover object-top shadow-[0_0_0_0.5px_var(--color-edge)]" />

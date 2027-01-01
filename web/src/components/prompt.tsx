@@ -1,4 +1,4 @@
-import { FileText, Pencil } from 'lucide-react'
+import { FileText, Image, Pencil } from 'lucide-react'
 import { memo, useState } from 'react'
 import { cn } from '../lib/cn'
 import { CopyButton } from './copy-button'
@@ -8,10 +8,16 @@ const jpeg = (data: string) => 'data:image/jpeg;base64,' + data
 
 function Gallery({ previews }: { previews: string[] }) {
   const [large, setLarge] = useState(false)
-  return <button type="button" aria-expanded={large} onClick={() => setLarge(!large)}
-    aria-label={(large ? 'Shrink ' : 'Enlarge ') + (previews.length > 1 ? 'screenshots' : 'screenshot')}
+  const available = previews.some(Boolean)
+  return <button type="button" disabled={!available} aria-expanded={large} onClick={() => setLarge(!large)}
+    aria-label={!available ? 'Preview unavailable' : (large ? 'Shrink ' : 'Enlarge ') + (previews.length > 1 ? 'screenshots' : 'screenshot')}
     className="previews press flex max-w-full flex-wrap gap-1.5 rounded-[8px] active:opacity-75">
-    {previews.map((data, i) => <img key={i} alt={`Screenshot ${i + 1}`} draggable={false} src={jpeg(data)}
+    {previews.map((data, i) => !data
+      ? <span key={i} role="img" aria-label={`Screenshot ${i + 1} preview unavailable`}
+          className="grid h-9 w-[54px] place-items-center rounded-[8px] bg-fill text-soft">
+          <Image size={16} aria-hidden />
+        </span>
+      : <img key={i} alt={`Screenshot ${i + 1}`} draggable={false} src={jpeg(data)}
       className={cn('rounded-[8px] bg-fill shadow-[0_0_0_0.5px_var(--color-edge),0_1px_3px_#0a101a24]',
         large ? 'h-auto w-[300px] max-w-full' : 'h-9 w-[54px] object-cover object-top')} />)}
   </button>

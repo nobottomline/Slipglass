@@ -215,7 +215,7 @@ struct PanelCommandEnvelope: Decodable {
 
   func previewStrings(for images: [Data], retaining activeImages: Set<Data>) -> [String] {
     pruneThumbnails(retaining: activeImages)
-    return images.compactMap { cachedThumbnail(for: $0) }
+    return images.map { cachedThumbnail(for: $0) ?? "" }
   }
 
   private func pruneThumbnails(retaining activeImages: Set<Data>) {

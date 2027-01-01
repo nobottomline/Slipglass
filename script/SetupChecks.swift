@@ -1026,12 +1026,44 @@ extension Assistant {
       return answers[0] && !answers[1];
       """)
     try check(intact && slots[1].preview.isEmpty, "duplicate and unavailable previews retain separate slots")
+    try check(panelBridge.previewStrings(for: [Data()], retaining: []) == [""],
+      "an unavailable preview keeps the sent prompt visible")
     try check(single && pendingText == "First", "a repeated submit cannot turn into a clarification")
     completeSelection?([root.appendingPathComponent("setup.png")])
     try check(picker != nil && completeSelection != nil && !importing && busy && acceptsSteer,
       "a delayed Attach cannot replace an active reply")
     picker = nil
     clearChat()
+    path = "quick"
+    _ = clipboard.copyQuestion("", images: [sample])
+    _ = panel.pasteImages?()
+    await job?.value
+    try await wait("image-only draft ready") {
+      await quickJS("return !!document.querySelector('[data-pane=quick] [data-testid=draft-images] img')")
+    }
+    try check(await quickJS("""
+      document.querySelector('[data-pane=quick] [data-testid=send]').click();
+      return true;
+      """), "send an image without a caption through Quick")
+    try await wait("image-only question delivered") {
+      guard self.history.count == 1 && self.history[0].question.images.count == 1 else { return false }
+      return await quickJS("return !!document.querySelector('[data-pane=quick] .copyPrompt')")
+    }
+    try check(await quickJS("""
+      const field = document.querySelector('[data-pane=quick] textarea');
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(field, 'Old draft');
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+      return true;
+      """), "type after sending an image")
+    try await wait("draft synced before reset") { self.draft == "Old draft" }
+    clearChat()
+    try await wait("new chat drops the draft after an image-only submit") {
+      await quickJS("""
+        const q = document.querySelector('[data-pane=quick]');
+        return !!q.querySelector('[data-testid=tile-window]') && q.querySelector('textarea').value === '';
+        """) && self.draft.isEmpty
+    }
+    path = "hold"
     clipboard.clearContents()
     clipboard.setString("Text only", forType: .string)
     try check(panel.pasteImages?() == false, "plain text uses the native paste action")
@@ -1189,13 +1221,17 @@ extension Assistant {
       await quickJS("return document.querySelectorAll('[data-testid=draft-images] button').length === 2")
     }
     try check(await quickJS("""
-      const first = document.querySelector('[data-testid=draft-images] button');
-      first.click(); first.click(); return true;
-      """), "repeat the same remove action before the next render")
-    try await wait("a stale removal cannot remove the other page") {
-      self.draftImages == [sample] && !self.busy
+      const key = document.querySelector('[data-testid=draft-images] [data-attachment-id]').dataset.attachmentId;
+      const remove = () => webkit.messageHandlers.lumaPanel.postMessage({type: 'quick.removeDraftImage', key});
+      const results = await Promise.all([remove(), remove()]);
+      return results[0] && !results[1];
+      """) && draftImages == [sample], "a stale removal cannot remove the other page")
+    try await wait("remaining Quick page rendered") {
+      await quickJS("return document.querySelectorAll('[data-testid=draft-images] button').length === 1")
     }
-    removeDraftImage(at: 0)
+    try check(await quickJS("document.querySelector('[data-testid=draft-images] button').click();return true"),
+      "click remove in Quick")
+    try await wait("last draft page removed") { self.draftImages.isEmpty }
     try check(draftImages.isEmpty && !draft.isEmpty, "removing a screenshot keeps the draft")
     path = "hold"
     clearChat()
@@ -1257,17 +1293,26 @@ extension Assistant {
     try check(await js("return await webkit.messageHandlers.lumaPanel.postMessage({type:'quick.cancel'})")
       && self.research === side, "Quick Escape preserves the Research session")
     panel.present()
-    _ = clipboard.copyQuestion("", images: [sample])
+    _ = clipboard.copyQuestion("", images: [sample, sample])
     panel.makeFirstResponder(panelBridge.web)
     try check(
       await js("document.querySelector('[data-pane=\"research\"] textarea').focus(); return true"),
       "focus Research input")
     try check(try editShortcut(panel, "v", code: 9), "Command V into Research")
     try await wait("pasted page stays in Research only") {
-      !side.running && side.state.attachments.count == 1 && self.draftImages.isEmpty
+      !side.running && side.state.attachments.count == 2 && self.draftImages.isEmpty
     }
+    try await wait("Research has two independent attachment slots") {
+      await js("return document.querySelectorAll('[data-testid=attachments] [data-attachment-id]').length === 2")
+    }
+    try check(await js("""
+      const key = document.querySelector('[data-testid=attachments] [data-attachment-id]').dataset.attachmentId;
+      const remove = () => webkit.messageHandlers.lumaPanel.postMessage({type: 'research.detach', key});
+      const results = await Promise.all([remove(), remove()]);
+      return results[0] && !results[1];
+      """) && side.state.attachments.count == 1, "Research rejects a stale removal")
     try await wait("Research attachment has a remove button") {
-      await js("return !!document.querySelector('[data-testid=attachments] button')")
+      await js("return document.querySelectorAll('[data-testid=attachments] button').length === 1")
     }
     try check(await js("document.querySelector('[data-testid=attachments] button').click(); return true"),
       "click remove in Research")

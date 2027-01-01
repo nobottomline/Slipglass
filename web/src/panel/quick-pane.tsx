@@ -175,18 +175,11 @@ export function QuickPane({ quick, researchOpen, split }: { quick: QuickState; r
   const canSubmit = quick.acceptsSteer ? filled : !busy && (filled || quick.draftImages.length > 0)
   const empty = !messages.length && !live
 
-  const submitting = useRef(false)
-  async function submit() {
-    if (!canSubmit || submitting.current) return
-    submitting.current = true
-    const text = draft.value
-    draft.submitted(text)
-    try {
-      const accepted = await sendPanelBool({
-        type: 'quick.submit', text, revision: quick.revision, draftRevision: quick.draftRevision, steering: quick.acceptsSteer,
-      })
-      if (accepted) draft.cleared(text)
-    } finally { submitting.current = false }
+  function submit() {
+    if (!canSubmit) return
+    void draft.submit(text => sendPanelBool({
+      type: 'quick.submit', text, revision: quick.revision, draftRevision: quick.draftRevision, steering: quick.acceptsSteer,
+    }))
   }
 
   const turns = messages.map((message, index) => <Turn key={index} index={index} text={message.userText} previews={message.previews}
