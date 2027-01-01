@@ -1,7 +1,7 @@
 import CoreGraphics
 import Testing
 
-@testable import LumaCore
+@testable import SlipglassCore
 
 @Test func selectionUsesTopLeftOfSecondaryDisplay() throws {
   let frame = CGRect(x: -1440, y: 120, width: 1440, height: 900)

@@ -2,6 +2,14 @@
 
 All notable changes to Slipglass are documented in this file.
 
+## [0.7.1]
+
+- Web search stays in place when you switch back to Codex. The switch no longer animates as if you just turned it on.
+- While an answer is streaming, Stop replaces the Send button in place and switches back to Send as soon as you type a follow-up.
+- Settings shows a saved API key as soon as you open Your own API.
+- Switching tabs quickly keeps your latest selection and text edits on screen.
+- Renamed the internal modules, web bridge, and build scripts to match Slipglass.
+
 ## [0.7.0]
 
 - Rebranded the macOS overlay to Slipglass (`com.greatlove.slipglass`) with a native macOS app icon.

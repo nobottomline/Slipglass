@@ -1,5 +1,5 @@
 {
-  "name": "lumakey-renderer",
+  "name": "slipglass-renderer",
   "private": true,
   "scripts": {
     "typecheck": "tsc --noEmit -p web/tsconfig.json",

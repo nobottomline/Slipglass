@@ -1,5 +1,5 @@
 import AppKit
-import LumaCore
+import SlipglassCore
 import PDFKit
 import WebKit
 
@@ -74,7 +74,7 @@ extension Assistant {
         canResearch = true
         panel.appearance = NSAppearance(named: .aqua)
         panel.present()
-        let size = panel.frame.size
+        let quickWidth = panel.frame.width
         let query = "Find the Kestrel score for x = 5 and y = 4 using the revised rule."
         let baseline =
           "I need the revised scoring rule to calculate the result. Can you share the formula?"
@@ -100,7 +100,7 @@ extension Assistant {
         try await wait("index failure") { !side.running }
         guard side.state.phase == "blocked", !side.state.web,
           await js(
-            "return !await window.webkit.messageHandlers.lumaPanel.postMessage({type:'research.send',text:'test'})"
+            "return !await window.webkit.messageHandlers.slipglassPanel.postMessage({type:'research.send',text:'test'})"
           )
         else { throw failure }
         side.load(course)
@@ -126,6 +126,11 @@ extension Assistant {
         try await wait("read course before steering") {
           side.state.messages.first?.sources.contains(where: { $0.page == 2 }) == true
         }
+        try await wait("running Research shows Stop in place of Send") {
+          await js(
+            "return !!document.querySelector('[data-pane=\"research\"] [aria-label=\"Stop\"]:enabled') && !document.querySelector('[data-pane=\"research\"] [data-testid=\"send\"]')"
+          )
+        }
         let turnToken = side.turnToken
         let clarification =
           "Keep all requirements and include the exact label CHECK-007 in the answer."
@@ -138,9 +143,9 @@ extension Assistant {
             return true
             """)
         else { throw failure }
-        try await wait("live steer control") {
+        try await wait("live steer replaces Stop") {
           await js(
-            "return !!document.querySelector('[data-pane=\"research\"] [aria-label=\"Steer\"]:enabled') && !!document.querySelector('[data-pane=\"research\"] [aria-label=\"Stop\"]:enabled')"
+            "return !!document.querySelector('[data-pane=\"research\"] [aria-label=\"Steer\"]:enabled') && !document.querySelector('[data-pane=\"research\"] [aria-label=\"Stop\"]')"
           )
         }
         guard
@@ -228,7 +233,7 @@ extension Assistant {
         stage = "refuse unknown page"
         guard
           await js(
-            "return !await window.webkit.messageHandlers.lumaPanel.postMessage({type:'research.openPage',index:0,key:'D99:8'})"
+            "return !await window.webkit.messageHandlers.slipglassPanel.postMessage({type:'research.openPage',index:0,key:'D99:8'})"
           )
         else { throw failure }
         panel.appearance = NSAppearance(named: .darkAqua)
@@ -236,7 +241,8 @@ extension Assistant {
           await js("return matchMedia('(prefers-color-scheme: dark)').matches")
         }
         try await snapshot(directory.appendingPathComponent("research-dark.png"))
-        panel.setContentSize(NSSize(width: 333, height: 440))
+        let compactSize = NSSize(width: 333, height: 440)
+        panel.setContentSize(compactSize)
         try await wait("compact") {
           await js(
             "return innerWidth===333 && document.documentElement.scrollWidth<=333 && !!document.querySelector('[data-pane=\"research\"] .sources')"
@@ -278,10 +284,12 @@ extension Assistant {
         toggle()
         guard panel.isVisible,
           await js(
-            "document.querySelector('[aria-label=\"Close Research\"]')?.click() || (window.webkit.messageHandlers.lumaPanel.postMessage({type:'closeResearch'}), true); return true"
+            "document.querySelector('[aria-label=\"Close Research\"]')?.click() || (window.webkit.messageHandlers.slipglassPanel.postMessage({type:'closeResearch'}), true); return true"
           )
         else { throw failure }
-        try await wait("dismiss") { self.research == nil && self.panel.frame.size == size }
+        // Closing Research restores Quick's width and preserves the user's latest height.
+        let restoredSize = NSSize(width: quickWidth, height: compactSize.height)
+        try await wait("dismiss") { self.research == nil && self.panel.frame.size == restoredSize }
         guard draft == "Check the units" else { throw failure }
         stage =
           "PASS research, live steering after reading a page, Bash, Python, web, course tools, scanned PDF pixels, citations, formula, dark, narrow, blocked index, cancel, hide, restore\n"

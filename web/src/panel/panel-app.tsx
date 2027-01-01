@@ -2,7 +2,7 @@ import { Ellipsis, Minus, SlidersHorizontal, SquarePen, X } from 'lucide-react'
 import { useCallback, useEffect, useState, type CSSProperties, type KeyboardEvent as KeyPress, type PointerEvent, type RefObject, type SyntheticEvent } from 'react'
 import type { PaneId, PanelState } from '../bridge/types'
 import { IconButton } from '../components/icon-button'
-import { LumaMark } from '../components/luma-mark'
+import { SlipglassMark } from '../components/slipglass-mark'
 import { PaneBar } from '../components/pane-bar'
 import { Spinner } from '../components/spinner'
 import { Button } from '../components/ui/button'
@@ -37,7 +37,7 @@ function SwitcherHeader({ state, front, pinnedPane, onSwitch }: {
   const capturing = pinnedPane === 'quick' ? !!quick.audio?.recording : !!research?.mic?.ready
   const working = { quick: quick.busy, research: !!research && researchBusy(research) }
   return <PaneBar className="swap">
-    <LumaMark className="mr-2 shrink-0 text-accent" />
+    <SlipglassMark className="mr-2 shrink-0 text-accent" />
     <Tabs value={front} onValueChange={value => { if (!pinnedPane) onSwitch(value as PaneId) }} activationMode="manual">
       <TabsList aria-label="Pane" className="w-[184px]" count={2} index={front === 'quick' ? 0 : 1}>
         {(['quick', 'research'] as const).map(pane => {

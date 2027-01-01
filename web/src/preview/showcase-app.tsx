@@ -1,6 +1,6 @@
 import { Moon, RotateCcw, Sun } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { LumaMark } from '../components/luma-mark'
+import { SlipglassMark } from '../components/slipglass-mark'
 import { Button } from '../components/ui/button'
 import { Select } from '../components/ui/select'
 import { Tabs, TabsList, TabsTrigger } from '../components/ui/tabs'
@@ -139,7 +139,7 @@ export function ShowcaseApp() {
   return <div className="flex h-full flex-col bg-[light-dark(#dfe3e8,#26292e)]">
     <header className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-b border-line bg-sheet px-3 py-2">
       <div className="flex items-center gap-2 pr-1">
-        <LumaMark className="text-accent" />
+        <SlipglassMark className="text-accent" />
         <h1 className="font-semibold tracking-[-0.01em]">Slipglass</h1>
       </div>
       <Tabs value={mode} onValueChange={value => setMode(value as Mode)}>

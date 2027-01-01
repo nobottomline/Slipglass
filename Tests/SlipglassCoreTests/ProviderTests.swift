@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 
-@testable import LumaCore
+@testable import SlipglassCore
 
 private final class FixtureTransport: URLProtocol, @unchecked Sendable {
   override class func canInit(with request: URLRequest) -> Bool { true }

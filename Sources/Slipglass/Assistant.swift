@@ -1,6 +1,6 @@
 import AppKit
 import KeyboardShortcuts
-import LumaCore
+import SlipglassCore
 import UniformTypeIdentifiers
 
 @MainActor

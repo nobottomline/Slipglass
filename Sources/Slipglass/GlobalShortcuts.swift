@@ -12,7 +12,7 @@ final class GlobalShortcuts {
     let key: KeyboardShortcuts.Shortcut
     let reference: EventHotKeyRef
   }
-  nonisolated static let signature: UInt32 = 0x4c75_4b79  // LuKy
+  nonisolated static let signature: UInt32 = 0x536c_7047  // SlpG
   private var handler: EventHandlerRef?
   private var bindings: [Name: Binding] = [:]
   private var serial: UInt32 = 0

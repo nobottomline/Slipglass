@@ -1,9 +1,9 @@
 import AppKit
 import Testing
 
-@testable import LumaCore
+@testable import SlipglassCore
 
-@Test(.enabled(if: ProcessInfo.processInfo.environment["LUMA_CHECK_CODEX"] == "1"))
+@Test(.enabled(if: ProcessInfo.processInfo.environment["SLIPGLASS_CHECK_CODEX"] == "1"))
 @MainActor func steerDuringAnswer() async throws {
   let image = NSImage(size: NSSize(width: 600, height: 200), flipped: false) { rect in
     NSColor.white.setFill()

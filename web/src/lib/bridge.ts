@@ -2,12 +2,12 @@ import type { PageContent, PanelCommand, SettingsCommand } from '../bridge/types
 
 // A rejected message means the native side went away. Callers treat it as no reply.
 export function sendPanel(command: PanelCommand): Promise<unknown> {
-  const reply = window.webkit?.messageHandlers?.lumaPanel?.postMessage(command)
+  const reply = window.webkit?.messageHandlers?.slipglassPanel?.postMessage(command)
   return reply ? reply.catch(() => undefined) : Promise.resolve(undefined)
 }
 
 export function sendSettings(command: SettingsCommand): Promise<unknown> {
-  const reply = window.webkit?.messageHandlers?.lumaSettings?.postMessage(command)
+  const reply = window.webkit?.messageHandlers?.slipglassSettings?.postMessage(command)
   return reply ? reply.catch(() => undefined) : Promise.resolve(undefined)
 }
 

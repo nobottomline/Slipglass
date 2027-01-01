@@ -261,6 +261,7 @@ export type ResearchIndexStatus = 'idle' | 'indexing' | 'ready' | 'partial' | 'e
 
 export interface SettingsState {
   version: number;
+  appliedSeq?: number;
   mode: SettingsMode;
   onboardingStep: OnboardingStep;
   appVersion: string;
@@ -296,11 +297,11 @@ export type SettingsCommand =
   | { type: 'windowDrag' }
   | { type: 'setDragRegions'; regions: DragRect[]; excluded: DragRect[]; overlayOpen: boolean }
   | { type: 'close' }
-  | { type: 'setTab'; tab: SettingsTab }
-  | { type: 'setOnboardingStep'; step: OnboardingStep }
+  | { type: 'setTab'; seq?: number; tab: SettingsTab }
+  | { type: 'setOnboardingStep'; seq?: number; step: OnboardingStep }
   | { type: 'openFullSettings'; tab?: SettingsTab }
   | { type: 'completeOnboarding'; apiKeyInput: string }
-  | { type: 'updateDraft'; patch: SettingsDraftPatch }
+  | { type: 'updateDraft'; seq?: number; patch: SettingsDraftPatch }
   | { type: 'deleteApiKey' }
   | { type: 'addCourseFolders' }
   | { type: 'removeCourseFolder'; id: string }
@@ -327,19 +328,19 @@ export interface StreamDeltaPayload {
 declare global {
   interface Window {
     mathReady?: Promise<boolean>;
-    lumaPanel?: {
+    slipglassPanel?: {
       setState: (state: PanelState) => void;
       setStreamText: (payload: StreamDeltaPayload) => void;
     };
-    lumaSettings?: {
+    slipglassSettings?: {
       setState: (state: SettingsState) => void;
     };
     webkit?: {
       messageHandlers?: {
-        lumaPanel?: {
+        slipglassPanel?: {
           postMessage: (command: PanelCommand) => Promise<unknown>;
         };
-        lumaSettings?: {
+        slipglassSettings?: {
           postMessage: (command: SettingsCommand) => Promise<unknown>;
         };
       };

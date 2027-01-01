@@ -2,7 +2,7 @@ import { BookOpen, Keyboard, LayoutGrid, MessageSquareText, MonitorUp, TriangleA
 import { useEffect, useState } from 'react'
 import type { SettingsState, SettingsTab } from '../bridge/types'
 import { IconButton } from '../components/icon-button'
-import { LumaMark } from '../components/luma-mark'
+import { SlipglassMark } from '../components/slipglass-mark'
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent } from '../components/ui/alert-dialog'
 import { Button } from '../components/ui/button'
 import { Tabs, TabsContent, TabsPrimitiveList, TabsPrimitiveTrigger } from '../components/ui/tabs'
@@ -75,7 +75,7 @@ function Preferences({ state, apiKey, onApiKey: setApiKey }: { state: SettingsSt
     orientation={compact ? 'horizontal' : 'vertical'} className={cn('flex h-full', compact && 'flex-col')}>
     <aside data-drag-region onMouseDown={drag} className={cn('shrink-0 select-none', compact ? 'px-2 pt-2.5' : 'flex w-[158px] flex-col pt-3.5 pl-2.5')}>
       {!compact && <div className="flex h-[30px] items-center gap-2 px-2 pb-2.5 font-[620] tracking-[-0.006em]">
-        <LumaMark className="text-accent" />Slipglass
+        <SlipglassMark className="text-accent" />Slipglass
       </div>}
       <TabsPrimitiveList aria-label="Settings sections" className={compact ? 'flex rounded-full bg-hover p-0.5' : 'grid gap-0.5'}>
         {TABS.map(({ id, label, icon: Icon }) => <TabsPrimitiveTrigger key={id} value={id} data-testid={`tab-${id}`}

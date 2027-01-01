@@ -2,7 +2,7 @@ import { X } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import type { SettingsState, ShortcutName } from '../bridge/types'
 import { IconButton } from '../components/icon-button'
-import { LumaMark } from '../components/luma-mark'
+import { SlipglassMark } from '../components/slipglass-mark'
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent } from '../components/ui/alert-dialog'
 import { Button } from '../components/ui/button'
 import { Kbd } from '../components/ui/kbd'
@@ -105,7 +105,7 @@ export function Onboarding({ state, apiKey, onApiKey }: { state: SettingsState; 
 
   return <div ref={root} data-testid="onboarding" className="flex h-full flex-col">
     <header data-drag-region onMouseDown={drag} className="flex h-[46px] shrink-0 items-center gap-2 pt-1.5 pr-2 pl-4 select-none">
-      <LumaMark className="shrink-0 text-accent" />
+      <SlipglassMark className="shrink-0 text-accent" />
       <h1 className="text-[17px] leading-[22px] font-[640] tracking-[-0.014em] whitespace-nowrap">Set up Slipglass</h1>
       <Version state={state} className="pt-[3px]" />
       <span className="flex-1" />

@@ -1,6 +1,7 @@
 import AppKit
 import KeyboardShortcuts
-import LumaCore
+import LocalAuthentication
+import SlipglassCore
 import Security
 
 extension KeyboardShortcuts.Name {
@@ -390,12 +391,16 @@ enum Credentials {
 
   static func exists(_ base: String) -> Bool {
     guard var q = try? query(base, service: service) else { return false }
+    let context = LAContext()
+    context.interactionNotAllowed = true
+    q[kSecUseAuthenticationContext as String] = context
     q[kSecReturnAttributes as String] = false
     let primaryStatus = SecItemCopyMatching(q as CFDictionary, nil)
     if primaryStatus == errSecSuccess { return true }
     guard primaryStatus == errSecItemNotFound, isProductionBundle,
       var legacyQuery = try? query(base, service: legacyService)
     else { return false }
+    legacyQuery[kSecUseAuthenticationContext as String] = context
     legacyQuery[kSecReturnAttributes as String] = false
     return SecItemCopyMatching(legacyQuery as CFDictionary, nil) == errSecSuccess
   }

@@ -51,7 +51,7 @@ export class MockPanel {
   private push() {
     const now = this.state.research
     if (now) this.state = { ...this.state, research: { ...now, canEditFolders: !now.messages.length && ['ready', 'blocked'].includes(now.phase) } }
-    window.lumaPanel?.setState(structuredClone(this.state))
+    window.slipglassPanel?.setState(structuredClone(this.state))
     // An anchor belongs to a single push, as in the app.
     const { quick, research } = this.state
     this.state = { ...this.state, quick: { ...quick, anchorIndex: -1 }, research: research && { ...research, anchorIndex: -1 } }
@@ -78,7 +78,7 @@ export class MockPanel {
       this.push()
       this.stream(answer, pace, text => {
         this.quick({ streamingAnswer: text })
-        window.lumaPanel?.setStreamText({ target: 'quick', revision: this.state.quick.revision, text })
+        window.slipglassPanel?.setStreamText({ target: 'quick', revision: this.state.quick.revision, text })
       }, timer => { this.quickTimer = timer }, () => this.finishQuick(answer))
     }
     this.quickTimer = wait(900, () => {
@@ -343,7 +343,7 @@ export class MockPanel {
       this.stream(answer, 14, text => {
         const messages = this.state.research!.messages
         this.state.research!.messages = messages.map((item, i) => i === messages.length - 1 ? { ...item, answer: text } : item)
-        window.lumaPanel?.setStreamText({ target: 'research', revision: this.state.research!.version, text })
+        window.slipglassPanel?.setStreamText({ target: 'research', revision: this.state.research!.version, text })
       }, timer => { this.researchTimer = timer }, () => {
         this.research({ phase: 'done' })
         this.push()

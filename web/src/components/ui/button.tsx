@@ -10,6 +10,7 @@ const button = cva(
     variants: {
       variant: {
         primary: 'bg-solid text-on-solid hover:bg-solid-hover active:bg-solid-press disabled:bg-hover disabled:text-faint',
+        ink: 'bg-ink text-sheet hover:opacity-90 active:opacity-80 disabled:bg-hover disabled:text-faint',
         soft: 'bg-hover text-ink hover:bg-press active:bg-edge disabled:opacity-45',
         ghost: 'text-soft hover:bg-hover hover:text-ink active:bg-press active:text-ink disabled:opacity-40 ' +
           'aria-pressed:bg-accent-fill aria-pressed:text-accent-ink aria-expanded:bg-hover aria-expanded:text-ink',

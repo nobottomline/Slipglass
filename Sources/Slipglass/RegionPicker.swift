@@ -1,5 +1,5 @@
 import AppKit
-import LumaCore
+import SlipglassCore
 
 /// A single display owns the drag. No screenshot is taken until mouse-up.
 @MainActor final class RegionPicker: NSPanel {

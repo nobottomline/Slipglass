@@ -6,7 +6,7 @@ const host = (base: string) => { try { return new URL(base).host } catch { retur
 // Plays the Swift side of Settings, including the key monitor that records shortcuts.
 export class MockSettings {
   private state: SettingsState = structuredClone(settings)
-  private keys = new Set(['api.openai.com'])
+  private keys = new Set([settings.draft.base])
   private catalog?: ReturnType<typeof setTimeout>
   private indexer?: ReturnType<typeof setTimeout>
 
@@ -48,7 +48,7 @@ export class MockSettings {
       Object.assign(this.state, { statusMessage: 'Enter the key for this API endpoint.', statusIsError: true })
       return false
     }
-    if (key) this.keys.add(host(draft.base))
+    if (key) this.keys.add(draft.base.trim())
     Object.assign(this.state, { hasUnsavedChanges: false, statusMessage: null, statusIsError: false })
     return true
   }
@@ -61,10 +61,10 @@ export class MockSettings {
     const { draft, shortcuts } = this.state
     this.state.version++
     this.state.providerDisplay = draft.api ? host(draft.base) : 'Codex'
-    this.state.hasStoredApiKey = draft.api && this.keys.has(host(draft.base))
+    this.state.hasStoredApiKey = this.keys.has(draft.base.trim())
     this.summarize()
     this.state.hasUnavailableShortcuts = shortcuts.some(item => item.unavailable)
-    window.lumaSettings?.setState(structuredClone(this.state))
+    window.slipglassSettings?.setState(structuredClone(this.state))
   }
 
   private summarize() {
@@ -129,6 +129,7 @@ export class MockSettings {
   handle = async (command: SettingsCommand): Promise<unknown> => {
     await new Promise(resolve => setTimeout(resolve, 12))
     const { state } = this
+    if ('seq' in command && command.seq !== undefined) state.appliedSeq = command.seq
     switch (command.type) {
       case 'windowDrag':
       case 'setDragRegions': return true
@@ -146,7 +147,7 @@ export class MockSettings {
         break
       }
       case 'deleteApiKey':
-        this.keys.delete(host(state.draft.base))
+        this.keys.delete(state.draft.base.trim())
         Object.assign(state, { statusMessage: 'Key deleted.', statusIsError: false })
         break
       case 'addCourseFolders': {

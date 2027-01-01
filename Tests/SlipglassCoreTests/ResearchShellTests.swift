@@ -2,7 +2,7 @@ import Darwin
 import Foundation
 import Testing
 
-@testable import LumaCore
+@testable import SlipglassCore
 
 @Test func bashAndPython() async throws {
   let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -71,7 +71,7 @@ import Testing
   #expect(!FileManager.default.fileExists(atPath: root.path))
 }
 
-@Test(.enabled(if: ProcessInfo.processInfo.environment["LUMA_CHECK_COURSE"] == "1"))
+@Test(.enabled(if: ProcessInfo.processInfo.environment["SLIPGLASS_CHECK_COURSE"] == "1"))
 @MainActor func offlineToolsInCodex() async throws {
   var executed = false
   let tools = StudyTools { event in

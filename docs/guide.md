@@ -12,7 +12,7 @@ Run `./script/build_and_run.sh` from the project root. The first build downloads
 pinned dependencies and launches `dist/Slipglass.app`. It automatically signs
 with an available Apple Development identity when present (falling back to an
 ad hoc signature otherwise) so macOS keeps Screen Recording and Microphone
-grants across rebuilds. Set `LUMA_SIGN_IDENTITY` to choose a specific identity
+grants across rebuilds. Set `SLIPGLASS_SIGN_IDENTITY` to choose a specific identity
 or `-` for ad hoc signing.
 
 On first launch, Slipglass opens a brief two-step setup to grant **Screen & System Audio**

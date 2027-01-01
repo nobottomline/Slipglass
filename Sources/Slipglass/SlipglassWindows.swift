@@ -1,6 +1,6 @@
 import AppKit
 import ImageIO
-import LumaCore
+import SlipglassCore
 import QuartzCore
 import WebKit
 
@@ -149,7 +149,7 @@ extension NSTextView {
 /// WKWebView subclass that supports synchronous 0ms native window dragging on reported
 /// HTML drag regions (avoiding WebKit IPC races and scroll/selection conflicts), plus
 /// fallback `performWindowDrag()` for early clicks or previews.
-@MainActor final class LumaWebView: WKWebView {
+@MainActor final class SlipglassWebView: WKWebView {
   private(set) var lastMouseDownEvent: NSEvent?
   private var dragRegions = [CGRect]()
   private var excludedDragRects = [CGRect]()
@@ -210,7 +210,7 @@ extension NSTextView {
   var escape: (() -> Void)?
   var didHide: (() -> Void)?
   var willLiveResize: (() -> Void)?
-  private let webView: LumaWebView
+  private let webView: SlipglassWebView
   private var compactSize: NSSize?
   private(set) var researchOnLeft = false
   private var galleryWatch: Task<Void, Never>?
@@ -253,7 +253,7 @@ extension NSTextView {
     let willWiden: Bool
   }
 
-  init(webView: LumaWebView) {
+  init(webView: SlipglassWebView) {
     self.webView = webView
     super.init(
       contentRect: NSRect(x: 0, y: 0, width: 420, height: 500),
@@ -518,7 +518,7 @@ extension NSTextView {
   override var canBecomeMain: Bool { true }
   var isRecordingShortcut: (() -> Bool)?
   var cancelShortcutRecord: (() -> Void)?
-  weak var trackedWebView: LumaWebView?
+  weak var trackedWebView: SlipglassWebView?
 
   override func sendEvent(_ event: NSEvent) {
     if event.type == .leftMouseDown {

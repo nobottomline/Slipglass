@@ -1,5 +1,5 @@
 import AppKit
-import LumaCore
+import SlipglassCore
 import WebKit
 
 /// Encodes `nil` explicitly as JSON `null` so TypeScript nullable fields are always present.
@@ -170,7 +170,7 @@ struct PanelCommandEnvelope: Decodable {
 // MARK: - PanelBridge
 
 @MainActor final class PanelBridge: NSObject, WKNavigationDelegate, WKScriptMessageHandlerWithReply {
-  let web: LumaWebView
+  let web: SlipglassWebView
   private var ready = false
   private var latestState: PanelStatePayload?
   private var quickStreamPending: Task<Void, Never>?
@@ -196,10 +196,10 @@ struct PanelCommandEnvelope: Decodable {
   override init() {
     let config = WKWebViewConfiguration()
     config.websiteDataStore = .nonPersistent()
-    web = LumaWebView(frame: .zero, configuration: config)
+    web = SlipglassWebView(frame: .zero, configuration: config)
     super.init()
     config.userContentController.addScriptMessageHandler(
-      self, contentWorld: .page, name: "lumaPanel")
+      self, contentWorld: .page, name: "slipglassPanel")
     web.navigationDelegate = self
     web.setValue(false, forKey: "drawsBackground")
     if let file = Self.fileURL {
@@ -212,7 +212,7 @@ struct PanelCommandEnvelope: Decodable {
     researchStreamPending?.cancel()
     web.stopLoading()
     web.configuration.userContentController.removeScriptMessageHandler(
-      forName: "lumaPanel", contentWorld: .page)
+      forName: "slipglassPanel", contentWorld: .page)
   }
 
   // MARK: - Thumbnail cache (only small <=300px JPEGs ever cross into WebKit)
@@ -327,14 +327,14 @@ struct PanelCommandEnvelope: Decodable {
   private func pushState(_ state: PanelStatePayload) {
     guard let object = encodeToJSONObject(state) else { return }
     web.callAsyncJavaScript(
-      "await window.mathReady; window.lumaPanel?.setState(state)",
+      "await window.mathReady; window.slipglassPanel?.setState(state)",
       arguments: ["state": object], in: nil, in: .page, completionHandler: nil)
   }
 
   private func flushDelta(_ delta: StreamDeltaPayload) {
     guard let object = encodeToJSONObject(delta) else { return }
     web.callAsyncJavaScript(
-      "window.lumaPanel?.setStreamText(delta)",
+      "window.slipglassPanel?.setStreamText(delta)",
       arguments: ["delta": object], in: nil, in: .page, completionHandler: nil)
   }
 

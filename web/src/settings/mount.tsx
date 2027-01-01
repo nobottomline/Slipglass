@@ -5,6 +5,6 @@ import { setState } from './store'
 
 export function mountSettings(root: HTMLElement) {
   prepareWindow()
-  window.lumaSettings = { setState }
+  window.slipglassSettings = { setState }
   createRoot(root).render(<SettingsApp />)
 }

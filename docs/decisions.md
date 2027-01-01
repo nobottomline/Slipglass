@@ -415,7 +415,7 @@ interactive plots in SwiftUI would duplicate what WebKit already does well.
 Keep the native Swift host for everything macOS-specific — window management,
 `CaptureShield`, global shortcuts, capture, audio, Keychain, course indexing
 and sandboxed Bash — split into focused modules (`Assistant`, `PanelBridge`,
-`SettingsBridge`, `ResearchSession`, `AudioController`, `LumaWindows`,
+`SettingsBridge`, `ResearchSession`, `AudioController`, `SlipglassWindows`,
 `SettingsModel`, `StatusMenu`). Consolidate Quick, Research and Settings into
 one TypeScript + React + Tailwind + Radix UI layer rendered inside two local
 `WKWebView`s (`panel.html` and `settings.html`).
@@ -496,7 +496,7 @@ Preserve every trust boundary and desktop invariant:
   round-trip caused window drags to race with WebKit scrolling, heavy KaTeX
   re-renders, and `focusPane` updates when Research had solved answers. Both
   WebViews now publish header/tray drag rects, excluded interactive rects, and
-  open-overlay state (`setDragRegions`) to `LumaWebView`, which calls
+  open-overlay state (`setDragRegions`) to `SlipglassWebView`, which calls
   `window.performDrag(with: event)` synchronously inside `mouseDown(with:)` at
   0 ms latency while still routing button clicks and open-menu dismissals to
   WebKit.
@@ -508,7 +508,7 @@ Preserve every trust boundary and desktop invariant:
   Teams, Slack, FaceTime, and browser-based calls (Google Meet, Zoom Web,
   lectures) unusable with `⌥S`. `CallAudio` now defaults to `"system"`
   (`SCContentFilter(display:excludingApplications:exceptingWindows:)` excluding
-  only LumaKey itself, with `excludesCurrentProcessAudio = true`) so every app
+  only Slipglass itself, with `excludesCurrentProcessAudio = true`) so every app
   and browser tab works immediately. Users who want to isolate one specific app
   can still choose any running application by bundle identifier in
   **Settings → Sharing → Call audio from**; an explicitly selected app that is
@@ -521,7 +521,7 @@ Preserve every trust boundary and desktop invariant:
   macOS requires quitting and reopening the app after toggling Screen & System
   Audio Recording in System Settings. Previously, once Screen Recording became
   allowed after relaunch, `applicationDidFinishLaunching` skipped opening
-  Settings and left LumaKey silent in the menu bar. Requesting screen access now
+  Settings and left Slipglass silent in the menu bar. Requesting screen access now
   persists a one-shot `reopenAfterPermissionRestart` target (`"onboarding"` or
   the active Settings tab) in `UserDefaults` so relaunching returns directly to
   that window and activates it above System Settings. First-run onboarding
@@ -531,7 +531,7 @@ Preserve every trust boundary and desktop invariant:
 - **Version visibility:**
   `CFBundleShortVersionString` and `CFBundleVersion` are surfaced in the
   Settings sidebar, Onboarding header, and menu bar dropdown.
-- **Rebrand to Slipglass (`com.greatlove.slipglass`) and macOS app icon:**
+- **Rebrand from LumaKey to Slipglass (`com.greatlove.slipglass`) and macOS app icon:**
   Renamed the macOS app bundle, executable, UI copy, and bundle identifier to
   **Slipglass** (`com.greatlove.slipglass`, Keychain service
   `com.greatlove.slipglass.provider`, QA suites `com.greatlove.slipglass.qa.*`)
@@ -567,3 +567,16 @@ Preserve every trust boundary and desktop invariant:
   Universal (`arm64` + `x86_64`) `.dmg` installer (via `dmgbuild`), notarizes
   and staples both `Slipglass.app` and the `.dmg` when configured, signs the
   `.dmg` with EdDSA, and writes `appcast.xml` pointing directly to the `.dmg`.
+
+### Provider switches and pending settings edits (0.7.1)
+
+Settings sends the saved preference `webSearch` even while the API provider is
+selected. Requests still use `searchEnabled`, which restricts search to Codex.
+The controller caches `hasStoredApiKey` for the draft endpoint across provider
+switches. It checks Keychain without prompting when the endpoint changes, a
+write or deletion may have changed the key, or the app becomes active.
+
+Each optimistic edit or navigation command carries a sequence number (`seq`).
+Swift returns the last applied number (`appliedSeq`) with each snapshot. The
+renderer replays newer pending edits over that snapshot so a delayed reply
+cannot reopen a tab or restore old text when a field remounts.

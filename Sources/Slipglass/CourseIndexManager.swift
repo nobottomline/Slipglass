@@ -1,6 +1,6 @@
 import CoreServices
 import Foundation
-import LumaCore
+import SlipglassCore
 
 struct CourseFolderPayload: Encodable, Equatable {
   let id: String

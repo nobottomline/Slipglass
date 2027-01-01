@@ -2,7 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 mode=${1:-run}
-config=${LUMA_BUILD_CONFIG:-release}
+config=${SLIPGLASS_BUILD_CONFIG:-release}
 if [[ "$mode" == "--debug" ]]; then
   config="debug"
 fi
@@ -11,19 +11,19 @@ stage=$(mktemp -d "$PWD/dist/build.XXXXXXXX")
 trap 'rm -rf "$stage"' EXIT
 app="$stage/Slipglass.app"
 contents="$app/Contents"
-if [[ ! -e node_modules/.lumakey-lock ]] || ! cmp -s package-lock.json node_modules/.lumakey-lock; then
+if [[ ! -e node_modules/.slipglass-lock ]] || ! cmp -s package-lock.json node_modules/.slipglass-lock; then
   npm ci --ignore-scripts --no-audit --no-fund
-  cp package-lock.json node_modules/.lumakey-lock
+  cp package-lock.json node_modules/.slipglass-lock
 fi
 npm run build
 arch_flags=()
-if [[ "${LUMA_UNIVERSAL:-0}" == "1" ]]; then
+if [[ "${SLIPGLASS_UNIVERSAL:-0}" == "1" ]]; then
   arch_flags=(--arch arm64 --arch x86_64)
 fi
-swift build -c "$config" -j 4 ${arch_flags[@]+"${arch_flags[@]}"} --product LumaKey
+swift build -c "$config" -j 4 ${arch_flags[@]+"${arch_flags[@]}"} --product Slipglass
 bin=$(swift build -c "$config" ${arch_flags[@]+"${arch_flags[@]}"} --show-bin-path)
 mkdir -p "$contents"/{MacOS,Resources,Frameworks}
-cp "$bin/LumaKey" "$contents/MacOS/Slipglass"
+cp "$bin/Slipglass" "$contents/MacOS/Slipglass"
 while IFS= read -r rpath; do
   if [[ "$rpath" == /Applications/Xcode*.app/* ]]; then
     install_name_tool -delete_rpath "$rpath" "$contents/MacOS/Slipglass" 2>/dev/null || true
@@ -57,7 +57,7 @@ fi
 if [[ -f .build/artifacts/sparkle/Sparkle/LICENSE ]]; then
   cp .build/artifacts/sparkle/Sparkle/LICENSE "$contents/Resources/Sparkle-LICENSE"
 fi
-sign_identity="${LUMA_SIGN_IDENTITY:-}"
+sign_identity="${SLIPGLASS_SIGN_IDENTITY:-}"
 if [[ -z "$sign_identity" ]]; then
   sign_identity=$(security find-identity -v -p codesigning 2>/dev/null \
     | awk '/"Developer ID Application:/ { print $2; exit }')
@@ -68,7 +68,7 @@ if [[ -z "$sign_identity" ]]; then
 fi
 sign_identity="${sign_identity:--}"
 hardened_flag=()
-if [[ "${LUMA_HARDENED_RUNTIME:-0}" == "1" ]]; then
+if [[ "${SLIPGLASS_HARDENED_RUNTIME:-0}" == "1" ]]; then
   hardened_flag=(--hardened)
 elif [[ "$sign_identity" != "-" ]] && security find-identity -v -p codesigning 2>/dev/null \
   | grep -F "$sign_identity" | grep -q '"Developer ID Application:'; then

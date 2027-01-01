@@ -130,7 +130,7 @@ const parse = { ...marked.getDefaults(), breaks: true }
 // their nodes, which preserves text selection, graph state and math layout.
 export function renderAnswer(source: string, final: boolean, root: Element, options: RenderOptions = {}) {
   const before = rendered.get(root)
-  const prefix = before?.prefix ?? 'LumaFormula' + crypto.getRandomValues(new Uint32Array(1))[0] + 'N'
+  const prefix = before?.prefix ?? 'SlipglassFormula' + crypto.getRandomValues(new Uint32Array(1))[0] + 'N'
   const result = tokenize(source, final, prefix)
   const pattern = new RegExp(prefix + '(\\d+)Z', 'g')
   const lexed = marked.lexer(result.text, parse)
@@ -173,7 +173,7 @@ export function renderAnswer(source: string, final: boolean, root: Element, opti
 // One line that stands in for a whole answer: text and formulas, no blocks. Formulas
 // come out as MathML, which sits in running text without the KaTeX layout around it.
 export function summarize(source: string): ({ text: string } | { math: string })[] {
-  const prefix = 'LumaSummary' + crypto.getRandomValues(new Uint32Array(1))[0] + 'N'
+  const prefix = 'SlipglassSummary' + crypto.getRandomValues(new Uint32Array(1))[0] + 'N'
   const { text, formulas } = tokenize(source, true, prefix)
   const plain = text
     .replace(/```[\s\S]*?(```|$)/g, ' ')

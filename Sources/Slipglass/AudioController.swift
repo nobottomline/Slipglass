@@ -1,5 +1,5 @@
 import AppKit
-import LumaCore
+import SlipglassCore
 
 @MainActor protocol AudioRecording: AnyObject {
   func stop() async throws -> Data

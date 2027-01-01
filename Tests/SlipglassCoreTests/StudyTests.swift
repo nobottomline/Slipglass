@@ -2,7 +2,7 @@ import AppKit
 import PDFKit
 import Testing
 
-@testable import LumaCore
+@testable import SlipglassCore
 
 private func temporaryCourse() throws -> URL {
   let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -277,7 +277,7 @@ private func temporaryCourse() throws -> URL {
   #expect(try await combined.library.search("TailZMarker").count == 1)
 }
 
-@Test(.enabled(if: ProcessInfo.processInfo.environment["LUMA_CHECK_COURSE"] == "1"))
+@Test(.enabled(if: ProcessInfo.processInfo.environment["SLIPGLASS_CHECK_COURSE"] == "1"))
 @MainActor func liveCourse() async throws {
   let course = try temporaryCourse()
   defer { try? FileManager.default.removeItem(at: course) }

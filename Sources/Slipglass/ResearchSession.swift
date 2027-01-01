@@ -1,5 +1,5 @@
 import AppKit
-import LumaCore
+import SlipglassCore
 import UniformTypeIdentifiers
 
 /// Owns an independent Research conversation, multi-folder course index, tools, and dictation state.

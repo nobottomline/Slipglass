@@ -6,7 +6,7 @@ import { Composer, DraftImages } from '../components/composer'
 import { CopyButton } from '../components/copy-button'
 import { Capsule, Dock } from '../components/dock'
 import { IconButton } from '../components/icon-button'
-import { LumaMark } from '../components/luma-mark'
+import { SlipglassMark } from '../components/slipglass-mark'
 import { ErrorNotice } from '../components/notice'
 import { PaneBar } from '../components/pane-bar'
 import { Prompt } from '../components/prompt'
@@ -152,7 +152,7 @@ export const hasQuickContent = (quick: QuickState) =>
 export function QuickHeader({ quick, researchOpen, hasDraft }: { quick: QuickState; researchOpen: boolean; hasDraft: boolean }) {
   const audio = !!quick.audio?.active
   return <PaneBar className="swap">
-    <LumaMark className="mr-2 shrink-0 text-accent" />
+    <SlipglassMark className="mr-2 shrink-0 text-accent" />
     <h2 className="mr-1 shrink-0 font-[620] tracking-[-0.006em]">Quick</h2>
     <ModelMenu quick={quick} />
     <span className="min-w-1 flex-1" />

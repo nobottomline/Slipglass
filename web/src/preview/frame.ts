@@ -64,7 +64,7 @@ const mock = isSettings ? new MockSettings(step, notify) : new MockPanel(step, n
 Object.defineProperty(window, 'webkit', {
   configurable: true,
   value: {
-    messageHandlers: isSettings ? { lumaSettings: bridge((mock as MockSettings).handle) } : { lumaPanel: bridge((mock as MockPanel).handle) },
+    messageHandlers: isSettings ? { slipglassSettings: bridge((mock as MockSettings).handle) } : { slipglassPanel: bridge((mock as MockPanel).handle) },
   },
 })
 if (isSettings) {

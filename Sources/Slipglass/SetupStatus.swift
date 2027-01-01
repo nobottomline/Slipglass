@@ -1,7 +1,7 @@
 import AppKit
 import AVFoundation
 import KeyboardShortcuts
-import LumaCore
+import SlipglassCore
 
 @MainActor
 final class SetupStatus: ObservableObject {

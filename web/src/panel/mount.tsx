@@ -8,6 +8,6 @@ export function mountPanel(root: HTMLElement) {
   loadMathFonts()
   exposeRenderer()
   prepareWindow()
-  window.lumaPanel = { setState, setStreamText }
+  window.slipglassPanel = { setState, setStreamText }
   createRoot(root).render(<PanelApp />)
 }

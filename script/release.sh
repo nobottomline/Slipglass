@@ -52,7 +52,7 @@ if [[ -z "$version" || -z "$build_number" || -z "$public_key" ]]; then
   exit 1
 fi
 
-sign_identity="${LUMA_SIGN_IDENTITY:-}"
+sign_identity="${SLIPGLASS_SIGN_IDENTITY:-}"
 is_developer_id=0
 if [[ -z "$sign_identity" ]]; then
   sign_identity=$(security find-identity -v -p codesigning 2>/dev/null \
@@ -88,10 +88,10 @@ EOF
   echo "Warning: Building dry-run release signed with local development identity (not for public distribution)." >&2
 fi
 
-LUMA_BUILD_CONFIG=release \
-  LUMA_UNIVERSAL="$universal" \
-  LUMA_SIGN_IDENTITY="$sign_identity" \
-  LUMA_HARDENED_RUNTIME=1 \
+SLIPGLASS_BUILD_CONFIG=release \
+  SLIPGLASS_UNIVERSAL="$universal" \
+  SLIPGLASS_SIGN_IDENTITY="$sign_identity" \
+  SLIPGLASS_HARDENED_RUNTIME=1 \
   ./script/build_and_run.sh --build
 
 sign_update=".build/artifacts/sparkle/Sparkle/bin/sign_update"

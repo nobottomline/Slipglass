@@ -2,22 +2,26 @@
 import PackageDescription
 
 let package = Package(
-  name: "LumaKey",
+  name: "Slipglass",
   platforms: [.macOS(.v15)],
+  products: [
+    .library(name: "SlipglassCore", targets: ["SlipglassCore"]),
+    .executable(name: "Slipglass", targets: ["Slipglass"]),
+  ],
   dependencies: [
     .package(url: "https://github.com/sindresorhus/KeyboardShortcuts", exact: "3.1.0"),
     .package(url: "https://github.com/sparkle-project/Sparkle", exact: "2.11.2"),
   ],
   targets: [
-    .target(name: "LumaCore"),
+    .target(name: "SlipglassCore"),
     .executableTarget(
-      name: "LumaKey",
+      name: "Slipglass",
       dependencies: [
-        "LumaCore",
+        "SlipglassCore",
         "KeyboardShortcuts",
         .product(name: "Sparkle", package: "Sparkle"),
       ]
     ),
-    .testTarget(name: "LumaCoreTests", dependencies: ["LumaCore"]),
+    .testTarget(name: "SlipglassCoreTests", dependencies: ["SlipglassCore"]),
   ]
 )

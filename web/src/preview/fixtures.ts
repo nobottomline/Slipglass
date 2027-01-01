@@ -252,7 +252,7 @@ export const PANELS: Record<string, () => PanelState> = {
 }
 
 export const settings: SettingsState = {
-  version: 1, mode: 'settings', onboardingStep: 'permissions', appVersion: '0.7.0', appBuild: '23', activeTab: 'overview',
+  version: 1, appliedSeq: 0, mode: 'settings', onboardingStep: 'permissions', appVersion: '0.7.1', appBuild: '28', activeTab: 'overview',
   draft: {
     api: false, base: 'https://api.openai.com/v1', codexModel: 'gpt-6.3-astra', codexEffort: 'high', webSearch: true,
     apiModel: 'gpt-6.3-astra', source: 'system', display: false, sharingMode: 'zoom', menuIcon: 'always',
@@ -260,7 +260,7 @@ export const settings: SettingsState = {
     instructions: 'Reply in the language of the question. Give a short answer first. Solve all tasks in order and show the necessary ' +
       'calculations for math problems.',
   },
-  hasUnsavedChanges: false, hasStoredApiKey: false, codexInstalled: true, providerDisplay: 'Codex', screenAllowed: true,
+  hasUnsavedChanges: false, hasStoredApiKey: true, codexInstalled: true, providerDisplay: 'Codex', screenAllowed: true,
   screenRequested: false, screenCaptureStatus: 'verified', micStatus: 'allowed',
   updatesConfigured: true, canCheckForUpdates: true, automaticUpdateChecks: true,
   audioSources: [

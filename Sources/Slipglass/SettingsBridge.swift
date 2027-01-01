@@ -1,7 +1,7 @@
 import AppKit
 import Carbon.HIToolbox
 import KeyboardShortcuts
-import LumaCore
+import SlipglassCore
 import UniformTypeIdentifiers
 import WebKit
 
@@ -39,6 +39,7 @@ struct SettingsDraftPayload: Encodable {
 
 struct SettingsStatePayload: Encodable {
   let version: Int
+  let appliedSeq: Int
   let mode: String
   let onboardingStep: String
   let appVersion: String
@@ -84,6 +85,7 @@ struct SettingsDraftPatch: Decodable {
 
 struct SettingsCommandEnvelope: Decodable {
   let type: String
+  let seq: Int?
   let tab: String?
   let step: String?
   let patch: SettingsDraftPatch?
@@ -102,16 +104,19 @@ struct SettingsCommandEnvelope: Decodable {
   WKScriptMessageHandlerWithReply
 {
   let window: SettingsWindow
-  let web: LumaWebView
+  let web: SlipglassWebView
   private let setup: SetupStatus
   private let updater: AppUpdater
   private let indexManager: CourseIndexManager
   private var draft: Settings
+  private var storedApiKeyBase = ""
+  private var cachedHasStoredApiKey = false
   private let baseline: Settings
   private var mode = "settings"
   private var onboardingStep = "permissions"
   private var activeTab = "overview"
   private var version = 0
+  private var appliedSeq = 0
   private var ready = false
   private var pendingBringToFront = false
   private var availableEfforts: [ReasoningEffort] = []
@@ -130,6 +135,7 @@ struct SettingsCommandEnvelope: Decodable {
   private var statusMessage: String?
   private var statusIsError = false
   private var recordingShortcut: KeyboardShortcuts.Name?
+  private var stoppingShortcutRecording = false
   private var shortcutValidationError: String?
   private var keyMonitor: Any?
   private var folderPanel: NSOpenPanel?
@@ -173,14 +179,15 @@ struct SettingsCommandEnvelope: Decodable {
 
     let config = WKWebViewConfiguration()
     config.websiteDataStore = .nonPersistent()
-    web = LumaWebView(frame: .zero, configuration: config)
+    web = SlipglassWebView(frame: .zero, configuration: config)
     window = SettingsWindow(
       contentRect: NSRect(x: 0, y: 0, width: 580, height: 540),
       styleMask: [.borderless], backing: .buffered, defer: false)
     super.init()
+    refreshStoredApiKey(force: true)
 
     config.userContentController.addScriptMessageHandler(
-      self, contentWorld: .page, name: "lumaSettings")
+      self, contentWorld: .page, name: "slipglassSettings")
     web.navigationDelegate = self
     web.setValue(false, forKey: "drawsBackground")
 
@@ -401,6 +408,8 @@ struct SettingsCommandEnvelope: Decodable {
   }
 
   func refresh() {
+    // Re-registering shortcuts synchronously calls back through SetupStatus.changed.
+    guard !stoppingShortcutRecording else { return }
     publish()
   }
 
@@ -422,7 +431,7 @@ struct SettingsCommandEnvelope: Decodable {
     NotificationCenter.default.removeObserver(self)
     web.stopLoading()
     web.configuration.userContentController.removeScriptMessageHandler(
-      forName: "lumaSettings", contentWorld: .page)
+      forName: "slipglassSettings", contentWorld: .page)
   }
 
   private func startPermissionPollIfNeeded() {
@@ -451,6 +460,7 @@ struct SettingsCommandEnvelope: Decodable {
   }
 
   @objc private func appDidBecomeActive() {
+    refreshStoredApiKey(force: true)
     syncPermissions(keepFrontOnAdvance: false)
     setup.refreshKeys()
     startPermissionPollIfNeeded()
@@ -533,7 +543,7 @@ struct SettingsCommandEnvelope: Decodable {
     publish()
   }
 
-  private func stopShortcutRecording() {
+  private func stopShortcutRecording(publish shouldPublish: Bool = true) {
     if let monitor = keyMonitor {
       NSEvent.removeMonitor(monitor)
       keyMonitor = nil
@@ -542,8 +552,10 @@ struct SettingsCommandEnvelope: Decodable {
     recordingShortcut = nil
     shortcutValidationError = nil
     if wasRecording {
+      stoppingShortcutRecording = true
       setup.editShortcut(false)
-      publish()
+      stoppingShortcutRecording = false
+      if shouldPublish { publish() }
     }
   }
 
@@ -646,6 +658,12 @@ struct SettingsCommandEnvelope: Decodable {
 
   // MARK: - State Serialization
 
+  private func refreshStoredApiKey(force: Bool = false) {
+    guard force || draft.base != storedApiKeyBase else { return }
+    storedApiKeyBase = draft.base
+    cachedHasStoredApiKey = Credentials.exists(draft.base)
+  }
+
   private func makeStatePayload() -> SettingsStatePayload {
     version += 1
     let slots = SetupStatus.names.map { name -> ShortcutSlotPayload in
@@ -668,7 +686,7 @@ struct SettingsCommandEnvelope: Decodable {
       currentSource: draft.source, storedName: draft.sourceName
     ).map { AudioSourceOptionPayload(id: $0.id, label: $0.label) }
     let appVersion =
-      Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.7.0"
+      Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.7.1"
     let appBuild =
       Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""
 
@@ -677,7 +695,7 @@ struct SettingsCommandEnvelope: Decodable {
       base: draft.base,
       codexModel: draft.codexModel,
       codexEffort: draft.effort.rawValue,
-      webSearch: draft.searchEnabled,
+      webSearch: draft.webSearch == true,
       apiModel: draft.apiModel,
       source: draft.source,
       display: draft.display,
@@ -703,6 +721,7 @@ struct SettingsCommandEnvelope: Decodable {
 
     return SettingsStatePayload(
       version: version,
+      appliedSeq: appliedSeq,
       mode: mode,
       onboardingStep: onboardingStep,
       appVersion: appVersion,
@@ -711,7 +730,7 @@ struct SettingsCommandEnvelope: Decodable {
       draft: draftPayload,
       audioSources: audioSources,
       hasUnsavedChanges: draft != baseline,
-      hasStoredApiKey: draft.api && Credentials.exists(draft.base),
+      hasStoredApiKey: cachedHasStoredApiKey,
       codexInstalled: CodexSession.installed != nil,
       providerDisplay: draft.provider,
       screenAllowed: setup.screenAllowed,
@@ -740,7 +759,7 @@ struct SettingsCommandEnvelope: Decodable {
       let object = try? JSONSerialization.jsonObject(with: bytes)
     else { return }
     web.callAsyncJavaScript(
-      "window.lumaSettings?.setState(state)",
+      "window.slipglassSettings?.setState(state)",
       arguments: ["state": object], in: nil, in: .page, completionHandler: nil)
   }
 
@@ -762,36 +781,40 @@ struct SettingsCommandEnvelope: Decodable {
       window.close()
       return true
     case "setTab":
-      if let tab = command.tab, ["overview", "answers", "research", "shortcuts", "sharing"].contains(tab) {
-        if activeTab == "shortcuts" && tab != "shortcuts" { setup.tested = nil }
-        stopShortcutRecording()
-        activeTab = tab
-        if tab == "overview" { setup.refreshAccess() }
-        if tab == "answers" { loadCatalogIfNeeded() }
-        if tab == "research", !draft.researchFolders.isEmpty {
-          indexManager.warmDraftFolders(draft.researchFolders)
-        }
-        startPermissionPollIfNeeded()
-        publish()
+      guard let tab = command.tab, ["overview", "answers", "research", "shortcuts", "sharing"].contains(tab) else {
+        return false
       }
+      if let seq = command.seq { appliedSeq = seq }
+      if activeTab == "shortcuts" && tab != "shortcuts" { setup.tested = nil }
+      stopShortcutRecording(publish: false)
+      activeTab = tab
+      if tab == "overview" { setup.refreshAccess() }
+      if tab == "answers" { loadCatalogIfNeeded() }
+      if tab == "research", !draft.researchFolders.isEmpty {
+        indexManager.warmDraftFolders(draft.researchFolders)
+      }
+      startPermissionPollIfNeeded()
+      publish()
       return true
     case "setOnboardingStep":
-      if let step = command.step, ["permissions", "provider"].contains(step) {
-        cancelAutoAdvance()
-        cancelScreenProbe()
-        onboardingStep = step
-        statusMessage = nil
-        statusIsError = false
-        if step == "provider" { loadCatalogIfNeeded() }
-        if step == "permissions" {
-          setup.refreshAccess()
-          lastScreenAllowed = setup.screenAllowed
-          lastCaptureStatus = setup.screenCaptureStatus
-          lastMicStatus = setup.micStatus
-        }
-        startPermissionPollIfNeeded()
-        publish()
+      guard let step = command.step, ["permissions", "provider"].contains(step) else {
+        return false
       }
+      if let seq = command.seq { appliedSeq = seq }
+      cancelAutoAdvance()
+      cancelScreenProbe()
+      onboardingStep = step
+      statusMessage = nil
+      statusIsError = false
+      if step == "provider" { loadCatalogIfNeeded() }
+      if step == "permissions" {
+        setup.refreshAccess()
+        lastScreenAllowed = setup.screenAllowed
+        lastCaptureStatus = setup.screenCaptureStatus
+        lastMicStatus = setup.micStatus
+      }
+      startPermissionPollIfNeeded()
+      publish()
       return true
     case "openFullSettings":
       cancelAutoAdvance()
@@ -824,6 +847,7 @@ struct SettingsCommandEnvelope: Decodable {
         return true
       } catch {
         saved = false
+        refreshStoredApiKey(force: true)
         onboardingStep = "provider"
         statusMessage = error.localizedDescription
         statusIsError = true
@@ -831,7 +855,9 @@ struct SettingsCommandEnvelope: Decodable {
         return false
       }
     case "updateDraft":
-      if let patch = command.patch { applyPatch(patch) }
+      guard let patch = command.patch else { return false }
+      if let seq = command.seq { appliedSeq = seq }
+      applyPatch(patch)
       return true
     case "deleteApiKey":
       do {
@@ -842,6 +868,7 @@ struct SettingsCommandEnvelope: Decodable {
         statusMessage = error.localizedDescription
         statusIsError = true
       }
+      refreshStoredApiKey(force: true)
       publish()
       return true
     case "addCourseFolders":
@@ -943,6 +970,7 @@ struct SettingsCommandEnvelope: Decodable {
         return true
       } catch {
         saved = false
+        refreshStoredApiKey(force: true)
         activeTab = "answers"
         statusMessage = error.localizedDescription
         statusIsError = true
@@ -961,7 +989,10 @@ struct SettingsCommandEnvelope: Decodable {
     let previousCodexModel = draft.codexModel
     let wasAPI = draft.api
     if let api = patch.api { draft.api = api }
-    if let base = patch.base { draft.base = base }
+    if let base = patch.base {
+      draft.base = base
+      refreshStoredApiKey()
+    }
     if let codexModel = patch.codexModel { draft.codexModel = codexModel }
     if let effortRaw = patch.codexEffort, let effort = ReasoningEffort(rawValue: effortRaw) {
       draft.codexEffort = effort

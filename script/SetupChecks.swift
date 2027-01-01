@@ -1,7 +1,7 @@
 import AppKit
 import Carbon
 import KeyboardShortcuts
-import LumaCore
+import SlipglassCore
 import WebKit
 
 @MainActor private func findWebView(_ view: NSView?) -> WKWebView? {
@@ -82,7 +82,7 @@ import WebKit
     var ref: EventHotKeyRef?
     let status = RegisterEventHotKey(
       UInt32(code), UInt32(flags),
-      EventHotKeyID(signature: 0x4c55_4d41, id: UInt32(code + 1)), GetApplicationEventTarget(),
+      EventHotKeyID(signature: 0x534c_5047, id: UInt32(code + 1)), GetApplicationEventTarget(),
       UInt32(kEventHotKeyExclusive), &ref)
     if let ref { UnregisterEventHotKey(ref) }
     guard status == eventHotKeyExistsErr else { exit(1) }
@@ -178,7 +178,7 @@ extension Assistant {
     for flags in [UInt32(0), UInt32(optionKey)] {
       var ref: EventHotKeyRef?
       let result = RegisterEventHotKey(
-        UInt32(kVK_Escape), flags, EventHotKeyID(signature: 0x4c55_4d41, id: 33),
+        UInt32(kVK_Escape), flags, EventHotKeyID(signature: 0x534c_5047, id: 33),
         GetApplicationEventTarget(), UInt32(kEventHotKeyExclusive), &ref)
       guard result == noErr, let ref else { throw invalid }
       defer { UnregisterEventHotKey(ref) }
@@ -246,8 +246,192 @@ extension Assistant {
       "unexpected panel dismissal cancels microphone capture without uploading")
   }
 
+  private func checkProviderSwitches(check: (Bool, String) throws -> Void) async throws {
+    var draft = Settings()
+    draft.api = false
+    draft.webSearch = true
+    draft.base = "https://example.org/v1"
+    let secondBase = "https://example.org/v2"
+    try Credentials.write("fixture", base: draft.base)
+    try Credentials.write("fixture-2", base: secondBase)
+    defer {
+      try? Credentials.delete(draft.base)
+      try? Credentials.delete(secondBase)
+    }
+
+    let controller = SettingsController(
+      settings: draft, setup: setup, zoomCompatible: false, initialTab: "answers")
+    controller.window.orderFrontRegardless()
+    defer {
+      controller.window.close()
+      controller.shutdown()
+    }
+    try await waitWeb(controller.web, "return document.querySelector('#web-search')?.dataset.state === 'checked'")
+    let script = """
+      const find = selector => document.querySelector(selector);
+      const tab = label => [...document.querySelectorAll('[aria-label="Provider"] [role="tab"]')]
+        .find(button => button.textContent.trim() === label);
+      const api = tab('Your own API'), codex = tab('Codex subscription');
+      const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
+      const setInput = (input, value) => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, value);
+        input.dispatchEvent(new Event('input', {bubbles: true}));
+      };
+      async function mounted(selector) {
+        const deadline = performance.now() + 3000;
+        while (!find(selector)) {
+          if (performance.now() > deadline) throw Error('Missing ' + selector);
+          await delay(10);
+        }
+      }
+
+      let lastSentSeq = 0, lastAppliedSeq = 0;
+      const handler = webkit.messageHandlers.slipglassSettings;
+      const origPost = handler.postMessage.bind(handler);
+      handler.postMessage = message => {
+        if (message && typeof message.seq === 'number' && message.seq > lastSentSeq) lastSentSeq = message.seq;
+        return origPost(message);
+      };
+      const origSetState = window.slipglassSettings.setState;
+      window.slipglassSettings.setState = state => {
+        if (state && typeof state.appliedSeq === 'number' && state.appliedSeq > lastAppliedSeq)
+          lastAppliedSeq = state.appliedSeq;
+        return origSetState(state);
+      };
+      async function settled() {
+        const target = lastSentSeq;
+        const deadline = performance.now() + 3000;
+        while (lastAppliedSeq < target) {
+          if (performance.now() > deadline) throw Error('Unacknowledged seq ' + target + ' (got ' + lastAppliedSeq + ')');
+          await delay(10);
+        }
+        await Promise.resolve();
+      }
+
+      // Observe the parent document because switching providers replaces both sets of controls.
+      let unchecked = false, transitions = 0, keyFlashed = false, watchKey = true, watchBounce = false, bounced = false;
+      const saved = () => find('#api-key')?.placeholder === 'Saved in Keychain'
+        && find('[aria-label="Delete key"]')?.disabled === false;
+      const unsaved = () => find('#api-key')?.placeholder === 'Enter key'
+        && find('[aria-label="Delete key"]')?.disabled === true;
+      const observer = new MutationObserver(records => {
+        if (find('#web-search')?.dataset.state === 'unchecked') unchecked = true;
+        if (watchKey && find('#api-key') && !saved()) keyFlashed = true;
+        if (watchBounce && find('#web-search')) bounced = true;
+        for (const {target, attributeName, oldValue} of records) {
+          if (target.id === 'web-search' && oldValue === 'unchecked') unchecked = true;
+          if (watchKey && target.id === 'api-key' && oldValue === 'Enter key') keyFlashed = true;
+          if (watchKey && target.matches('[aria-label="Delete key"]') && attributeName === 'disabled'
+              && oldValue !== null) keyFlashed = true;
+          if (watchBounce && target === codex && oldValue === 'active') bounced = true;
+        }
+      });
+      observer.observe(document.body, { subtree: true, childList: true, attributeOldValue: true,
+        attributeFilter: ['data-state', 'placeholder', 'disabled'] });
+      document.addEventListener('transitionrun', event => {
+        if (event.target.closest('#web-search')) transitions++;
+      }, true);
+
+      try {
+        api.click();
+        await mounted('#api-base');
+        const keyReady = saved();
+        await settled();
+        codex.click();
+        await mounted('#web-search');
+        await settled();
+        await delay(40);
+        const checked = find('#web-search')?.dataset.state === 'checked' && !unchecked;
+        const still = transitions === 0;
+
+        // Flush each React click in a microtask, without yielding to WebKit's native replies.
+        api.click();
+        await Promise.resolve();
+        const firstAPI = !!find('#api-base');
+        setInput(find('#api-model'), 'qa-model');
+        codex.click();
+        await Promise.resolve();
+        const middleCodex = !!find('#web-search');
+        api.click();
+        await Promise.resolve();
+        const remountedText = find('#api-model')?.value;
+        // Drain observer records for our own clicks before waiting for Swift's final seq acknowledgement.
+        observer.takeRecords();
+        watchBounce = true;
+        await settled();
+        await delay(30);
+        const stable = firstAPI && middleCodex && !bounced && !!find('#api-base')
+          && api.getAttribute('aria-selected') === 'true' && lastAppliedSeq >= lastSentSeq && lastSentSeq > 0;
+        const text = remountedText === 'qa-model' && find('#api-model')?.value === 'qa-model';
+        const key = keyReady && !keyFlashed && saved();
+        watchBounce = false;
+        watchKey = false;
+
+        // Base URL edits: warm v2 so both v1 and v2 are known saved, then edit v1 -> v (unsaved) -> v2
+        // and switch providers rapidly before Swift confirms the intermediate /v reply.
+        setInput(find('#api-base'), 'https://example.org/v2');
+        await settled();
+        const v2Saved = saved();
+        setInput(find('#api-base'), 'https://example.org/v1');
+        await settled();
+        let baseKeyFlashed = false;
+        const baseObserver = new MutationObserver(() => {
+          if (find('#api-base')?.value === 'https://example.org/v2' && !saved()) baseKeyFlashed = true;
+        });
+        baseObserver.observe(document.body, { subtree: true, childList: true,
+          attributeFilter: ['placeholder', 'disabled'] });
+        setInput(find('#api-base'), 'https://example.org/v');
+        await Promise.resolve();
+        setInput(find('#api-base'), 'https://example.org/v2');
+        await Promise.resolve();
+        codex.click();
+        await Promise.resolve();
+        api.click();
+        await Promise.resolve();
+        const immediateV2 = find('#api-base')?.value === 'https://example.org/v2' && saved();
+        await settled();
+        await delay(30);
+        baseObserver.disconnect();
+        const finalV2 = find('#api-base')?.value === 'https://example.org/v2' && saved();
+
+        // Switching to an unseen endpoint with no saved key must not borrow the previous endpoint's key state.
+        setInput(find('#api-base'), 'https://example.org/v3');
+        await Promise.resolve();
+        const immediateV3Unsaved = unsaved();
+        await settled();
+        const finalV3Unsaved = unsaved();
+
+        return {
+          checked,
+          still,
+          text,
+          key: key && v2Saved,
+          stable,
+          baseKey: immediateV2 && finalV2 && !baseKeyFlashed && immediateV3Unsaved && finalV3Unsaved
+        };
+      } finally {
+        observer.disconnect();
+        handler.postMessage = origPost;
+        window.slipglassSettings.setState = origSetState;
+      }
+      """
+    let result: [String: Bool] = try await withCheckedThrowingContinuation { continuation in
+      controller.web.callAsyncJavaScript(script, arguments: [:], in: nil, in: .page) { result in
+        continuation.resume(with: result.map { $0 as? [String: Bool] ?? [:] })
+      }
+    }
+    try check(result["checked"] == true, "Web search stays checked across provider switches")
+    try check(result["still"] == true, "Web search switch and thumb never animate on remount")
+    try check(result["key"] == true, "API key and Delete button show saved state from first mount")
+    try check(result["text"] == true, "typing before a provider switch survives the field remount")
+    try check(result["stable"] == true, "rapid API, Codex, API switches never bounce back to Codex")
+    try check(result["baseKey"] == true, "API key status tracks each Base URL without flashing across rapid edits")
+  }
+
   func runSetupChecks() {
     precondition(Bundle.main.bundleIdentifier == "com.greatlove.slipglass.qa.setup")
+    let expectedVersion =
+      Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.7.1"
     let directory = Bundle.main.bundleURL.deletingLastPathComponent()
     UserDefaults.standard.removePersistentDomain(forName: "com.greatlove.slipglass.qa.setup")
     settings = Settings()
@@ -277,7 +461,7 @@ extension Assistant {
           try await waitWeb(settingsWeb, "return !!document.querySelector('[data-testid=\"settings-body\"]')")
           try await export(editor, "setup")
           try await waitWeb(settingsWeb, """
-            return await webkit.messageHandlers.lumaSettings.postMessage({type:'setTab',tab:'shortcuts'});
+            return await webkit.messageHandlers.slipglassSettings.postMessage({type:'setTab',tab:'shortcuts'});
             """)
           try await waitWeb(settingsWeb, "return !!document.querySelector('[data-recorder=askRegion]')")
           try await export(editor, "page-shortcuts")
@@ -290,7 +474,7 @@ extension Assistant {
           var savedInstructions: String?
           settingsController?.onSave = { options, _, _, _ in savedInstructions = options.instructions }
           try await waitWeb(settingsWeb, """
-            return await webkit.messageHandlers.lumaSettings.postMessage({type:'setTab',tab:'answers'});
+            return await webkit.messageHandlers.slipglassSettings.postMessage({type:'setTab',tab:'answers'});
             """)
           try await waitWeb(settingsWeb, "return !!document.querySelector('#instructions')")
           try check(editor.makeFirstResponder(settingsWeb), "Settings WebKit can take focus")
@@ -337,7 +521,7 @@ extension Assistant {
         }
         var ref: EventHotKeyRef?
         let status = RegisterEventHotKey(
-          UInt32(kVK_ANSI_A), UInt32(optionKey), EventHotKeyID(signature: 0x4c55_4d41, id: 1),
+          UInt32(kVK_ANSI_A), UInt32(optionKey), EventHotKeyID(signature: 0x534c_5047, id: 1),
           GetApplicationEventTarget(), UInt32(kEventHotKeyExclusive), &ref)
         try check(status == noErr, "reserve Option A")
         observeZoom()
@@ -408,6 +592,7 @@ extension Assistant {
         try await export(answersPreview.window, "answers-dark")
         answersPreview.window.close()
         answersPreview.shutdown()
+        try await checkProviderSwitches(check: check)
 
         var apiDraft = settingsDraft
         apiDraft.api = true
@@ -483,7 +668,7 @@ extension Assistant {
           decodedTelegram.source == "ru.keepcoder.Telegram" && decodedTelegram.call == "Telegram",
           "v2 specific app audio source persists across round-trip")
         try check(
-          item?.menu?.items.contains(where: { $0.title.contains("Slipglass 0.7.0") }) == true,
+          item?.menu?.items.contains(where: { $0.title.contains("Slipglass \(expectedVersion)") }) == true,
           "menu bar displays app version")
 
         // Verify Onboarding UI, upfront Screen + Microphone permissions, version, and relaunch flag.
@@ -526,7 +711,7 @@ extension Assistant {
           onboardingWeb,
           """
           return !!document.querySelector('[data-testid="onboarding"]')
-            && (document.querySelector('[data-testid="app-version"]')?.textContent ?? '').includes('0.7.0')
+            && (document.querySelector('[data-testid="app-version"]')?.textContent ?? '').includes('\(expectedVersion)')
             && !!document.querySelector('[data-testid="screen-access"]')
             && !!document.querySelector('[data-testid="mic-access"]');
           """)
@@ -539,18 +724,18 @@ extension Assistant {
         onboardingWin.appearance = NSAppearance(named: .aqua)
         try await waitWeb(
           onboardingWeb,
-          "return await webkit.messageHandlers.lumaSettings.postMessage({type:'requestScreenAccess'});")
+          "return await webkit.messageHandlers.slipglassSettings.postMessage({type:'requestScreenAccess'});")
         try check(
           setup.requested
             && UserDefaults.standard.string(forKey: Self.reopenAfterPermissionKey) == "onboarding",
           "onboarding screen request records relaunch target")
         try await waitWeb(
           onboardingWeb,
-          "return await webkit.messageHandlers.lumaSettings.postMessage({type:'requestScreenAccess'});")
+          "return await webkit.messageHandlers.slipglassSettings.postMessage({type:'requestScreenAccess'});")
         try check(openedScreenPrefs, "second screen request opens System Settings")
         try await waitWeb(
           onboardingWeb,
-          "return await webkit.messageHandlers.lumaSettings.postMessage({type:'relaunchApp'});")
+          "return await webkit.messageHandlers.slipglassSettings.postMessage({type:'relaunchApp'});")
         try check(
           relaunched
             && UserDefaults.standard.string(forKey: Self.reopenAfterPermissionKey) == "onboarding",
@@ -558,7 +743,7 @@ extension Assistant {
         let frontBeforeMic = settingsController?.bringToFrontCount ?? 0
         try await waitWeb(
           onboardingWeb,
-          "return await webkit.messageHandlers.lumaSettings.postMessage({type:'requestMicAccess'});")
+          "return await webkit.messageHandlers.slipglassSettings.postMessage({type:'requestMicAccess'});")
         try await waitWeb(
           onboardingWeb,
           "return (document.querySelector('[data-testid=\"mic-access\"]')?.textContent ?? '').includes('Allowed');")
@@ -607,7 +792,7 @@ extension Assistant {
         mockProbeResult = true
         try await waitWeb(
           onboardingWeb2,
-          "return await webkit.messageHandlers.lumaSettings.postMessage({type:'requestScreenAccess'});")
+          "return await webkit.messageHandlers.slipglassSettings.postMessage({type:'requestScreenAccess'});")
         try await waitWeb(
           onboardingWeb2,
           "return (document.querySelector('[data-testid=\"screen-access\"]')?.textContent ?? '').includes('Allowed');")
@@ -619,7 +804,7 @@ extension Assistant {
         let frontBeforeFinalMic = onboardingCtrl2.bringToFrontCount
         try await waitWeb(
           onboardingWeb2,
-          "return await webkit.messageHandlers.lumaSettings.postMessage({type:'requestMicAccess'});")
+          "return await webkit.messageHandlers.slipglassSettings.postMessage({type:'requestMicAccess'});")
         try await waitWeb(
           onboardingWeb2,
           "return (document.querySelector('[data-testid=\"onboarding-step\"]')?.textContent ?? '').includes('2 of 2');")
@@ -629,7 +814,7 @@ extension Assistant {
         // Clicking Back to step 1 when both permissions are already verified must stay on step 1.
         try await waitWeb(
           onboardingWeb2,
-          "return await webkit.messageHandlers.lumaSettings.postMessage({type:'setOnboardingStep',step:'permissions'});")
+          "return await webkit.messageHandlers.slipglassSettings.postMessage({type:'setOnboardingStep',step:'permissions'});")
         try await Task.sleep(for: .milliseconds(160))
         try await waitWeb(
           onboardingWeb2,
@@ -646,7 +831,7 @@ extension Assistant {
         // Reopening onboarding from settings mode switches back to onboarding step 2.
         try await waitWeb(
           onboardingWeb2,
-          "return await webkit.messageHandlers.lumaSettings.postMessage({type:'openFullSettings'});")
+          "return await webkit.messageHandlers.slipglassSettings.postMessage({type:'openFullSettings'});")
         try await waitWeb(onboardingWeb2, "return !document.querySelector('[data-testid=\"onboarding\"]');")
         openSettingsWindow(
           mode: "onboarding", initialTab: "overview", onboardingStep: "provider",
@@ -710,10 +895,10 @@ extension Assistant {
           "return (document.querySelector('[data-testid=\"onboarding-step\"]')?.textContent ?? '').includes('2 of 2');")
         try await waitWeb(
           onboardingWeb3,
-          "return await webkit.messageHandlers.lumaSettings.postMessage({type:'updateDraft',patch:{api:true,base:'https://example.org/v1',apiModel:'fixture'}});")
+          "return await webkit.messageHandlers.slipglassSettings.postMessage({type:'updateDraft',patch:{api:true,base:'https://example.org/v1',apiModel:'fixture'}});")
         try await waitWeb(
           onboardingWeb3,
-          "return await webkit.messageHandlers.lumaSettings.postMessage({type:'completeOnboarding',apiKeyInput:'fixture'});")
+          "return await webkit.messageHandlers.slipglassSettings.postMessage({type:'completeOnboarding',apiKeyInput:'fixture'});")
         try check(
           UserDefaults.standard.bool(forKey: Self.onboardingCompletedKey)
             && UserDefaults.standard.string(forKey: Self.reopenAfterPermissionKey) == nil
@@ -739,26 +924,26 @@ extension Assistant {
         try await waitWeb(
           settingsWeb2,
           """
-          return (document.querySelector('[data-testid="app-version"]')?.textContent ?? '').includes('0.7.0')
+          return (document.querySelector('[data-testid="app-version"]')?.textContent ?? '').includes('\(expectedVersion)')
             && !!document.querySelector('[data-testid="mic-access"]')
             && !!document.querySelector('[data-testid="updates"]');
           """)
         try await waitWeb(
           settingsWeb2,
-          "return await webkit.messageHandlers.lumaSettings.postMessage({type:'checkForUpdates'});")
+          "return await webkit.messageHandlers.slipglassSettings.postMessage({type:'checkForUpdates'});")
         try check(updateCheckCount == 1, "Settings updates row triggers Check for Updates")
         updater.onCheckForUpdates = nil
         let frontBeforeDeniedMic = settingsCtrl2.bringToFrontCount
         try await waitWeb(
           settingsWeb2,
-          "return await webkit.messageHandlers.lumaSettings.postMessage({type:'requestMicAccess'});")
+          "return await webkit.messageHandlers.slipglassSettings.postMessage({type:'requestMicAccess'});")
         try check(
           UserDefaults.standard.string(forKey: Self.reopenAfterPermissionKey) == "overview"
             && settingsCtrl2.bringToFrontCount == frontBeforeDeniedMic,
           "denied mic settings request records overview relaunch target without stealing System Settings focus")
         try await waitWeb(
           settingsWeb2,
-          "return await webkit.messageHandlers.lumaSettings.postMessage({type:'setTab',tab:'sharing'});")
+          "return await webkit.messageHandlers.slipglassSettings.postMessage({type:'setTab',tab:'sharing'});")
         try await waitWeb(
           settingsWeb2,
           "return (document.querySelector('[data-testid=\"call-source\"]')?.textContent ?? '').includes('All system audio');")
@@ -901,7 +1086,7 @@ extension Assistant {
         var collision: EventHotKeyRef?
         let collisionStatus = RegisterEventHotKey(
           UInt32(kVK_ANSI_A), UInt32(optionKey),
-          EventHotKeyID(signature: 0x4c55_4d41, id: 2), GetApplicationEventTarget(),
+          EventHotKeyID(signature: 0x534c_5047, id: 2), GetApplicationEventTarget(),
           UInt32(kEventHotKeyExclusive), &collision)
         center.post(name: NSMenu.didEndTrackingNotification, object: item?.menu)
         if let collision { UnregisterEventHotKey(collision) }
@@ -1124,7 +1309,7 @@ extension Assistant {
           "copy only one answer through WebKit")
         let stale = await evaluate(
           """
-          return !await webkit.messageHandlers.lumaPanel.postMessage({type:'quick.messageAction',revision:\(quickRevision - 1),index:0,action:'retry'});
+          return !await webkit.messageHandlers.slipglassPanel.postMessage({type:'quick.messageAction',revision:\(quickRevision - 1),index:0,action:'retry'});
           """)
         try check(stale && !busy, "stale action rejected")
         try check(
@@ -1736,7 +1921,7 @@ extension Assistant {
     let single = await quickJS("""
       const request = { type: 'quick.submit', text: 'First', revision: \(quickRevision),
                         draftRevision: \(quickDraftRevision), steering: false };
-      const channel = webkit.messageHandlers.lumaPanel;
+      const channel = webkit.messageHandlers.slipglassPanel;
       const answers = await Promise.all([channel.postMessage(request), channel.postMessage(request)]);
       return answers[0] && !answers[1];
       """)
@@ -1822,12 +2007,14 @@ extension Assistant {
     try await wait("next screenshot in progress with a typed draft") {
       await quickJS("""
         const q = document.querySelector('[data-pane=quick]');
-        return !!q.querySelector('[aria-label=Stop]') && q.querySelector('textarea').value === 'Variant 2';
+        return !!q.querySelector('[aria-label=Steer]:enabled')
+          && !q.querySelector('[aria-label=Stop]')
+          && q.querySelector('textarea').value === 'Variant 2';
         """)
     }
     let ready = await quickJS("""
       const q = document.querySelector('[data-pane=quick]');
-      if (!q.querySelector('[aria-label=Steer]:enabled')) return false;
+      if (!q.querySelector('[aria-label=Steer]:enabled') || q.querySelector('[aria-label=Stop]')) return false;
       const field = q.querySelector('textarea');
       for (let i = 0; i < 2; i++)
         field.dispatchEvent(new KeyboardEvent('keydown', {key:'Enter', bubbles:true}));
@@ -1946,7 +2133,7 @@ extension Assistant {
     try await wait("steer pending screenshot") { self.acceptsSteer && self.draftImages == [sample] }
     path = "quick"
     try check(await quickJS("""
-      return await webkit.messageHandlers.lumaPanel.postMessage({
+      return await webkit.messageHandlers.slipglassPanel.postMessage({
         type:'quick.submit', text:'2', steering:true,
         revision:\(captureRevision), draftRevision:\(draftAtCapture)
       });
@@ -2021,7 +2208,7 @@ extension Assistant {
     }
     try check(await quickJS("""
       const key = document.querySelector('[data-testid=draft-images] [data-attachment-id]').dataset.attachmentId;
-      const remove = () => webkit.messageHandlers.lumaPanel.postMessage({type: 'quick.removeDraftImage', key});
+      const remove = () => webkit.messageHandlers.slipglassPanel.postMessage({type: 'quick.removeDraftImage', key});
       const results = await Promise.all([remove(), remove()]);
       return results[0] && !results[1];
       """) && draftImages == [sample], "a stale removal cannot remove the other page")
@@ -2089,7 +2276,7 @@ extension Assistant {
     try await wait("Research composer rendered") {
       await js("return !!document.querySelector('[data-pane=\"research\"] textarea')")
     }
-    try check(await js("return await webkit.messageHandlers.lumaPanel.postMessage({type:'quick.cancel'})")
+    try check(await js("return await webkit.messageHandlers.slipglassPanel.postMessage({type:'quick.cancel'})")
       && self.research === side, "Quick Escape preserves the Research session")
     panel.present()
     panel.makeFirstResponder(panelBridge.web)
@@ -2126,7 +2313,7 @@ extension Assistant {
     }
     try check(await js("""
       const key = document.querySelector('[data-testid=attachments] [data-attachment-id]').dataset.attachmentId;
-      const remove = () => webkit.messageHandlers.lumaPanel.postMessage({type: 'research.detach', key});
+      const remove = () => webkit.messageHandlers.slipglassPanel.postMessage({type: 'research.detach', key});
       const results = await Promise.all([remove(), remove()]);
       return results[0] && !results[1];
       """) && side.state.attachments.count == 1, "Research rejects a stale removal")
@@ -2149,7 +2336,7 @@ extension Assistant {
       mic.stops == 0 && !side.dictating && setup.shortcuts.escapeIDs.isEmpty,
       "Escape discards Research audio")
     try check(
-      await js("return await webkit.messageHandlers.lumaPanel.postMessage({type:'research.micStart'})"),
+      await js("return await webkit.messageHandlers.slipglassPanel.postMessage({type:'research.micStart'})"),
       "Research mic restart")
     try await wait("Research can transcribe") {
       await js("return [...document.querySelectorAll('[data-pane=\"research\"] [data-testid=\"recording\"] button')].some(b => b.textContent.includes('Transcribe') && !b.disabled)")
@@ -2199,7 +2386,7 @@ extension Assistant {
     }
     try check(
       await js(
-        "return await webkit.messageHandlers.lumaPanel.postMessage({type:'research.send',text:'Another'})"),
+        "return await webkit.messageHandlers.slipglassPanel.postMessage({type:'research.send',text:'Another'})"),
       "Research follow-up")
     try await wait("two answers") {
       guard side.state.messages.count == 2 && !side.running else { return false }
@@ -2224,14 +2411,16 @@ extension Assistant {
     path = "steering"
     try check(
       await js(
-        "return await webkit.messageHandlers.lumaPanel.postMessage({type:'research.send',text:'Variants'})"),
+        "return await webkit.messageHandlers.slipglassPanel.postMessage({type:'research.send',text:'Variants'})"),
       "start pending Research reply")
     try await wait("running Research controls") {
-      await js("return !!document.querySelector('[data-pane=\"research\"] footer [aria-label=\"Stop\"]')")
+      await js(
+        "return !!document.querySelector('[data-pane=\"research\"] footer [aria-label=\"Stop\"]:enabled') && !document.querySelector('[data-pane=\"research\"] footer [data-testid=\"send\"]')"
+      )
     }
     try check(
-      await js("return !!document.querySelector('[data-pane=\"research\"] footer [aria-label=\"Steer\"]:disabled')"),
-      "empty Research clarification cannot be submitted")
+      await js("return !document.querySelector('[data-pane=\"research\"] footer [aria-label=\"Steer\"]')"),
+      "Stop replaces Send while Research composer is empty")
     let enterClarification = """
       const field = document.querySelector('[data-pane="research"] textarea')
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(field,'Focus on 2')
@@ -2239,9 +2428,9 @@ extension Assistant {
       return true
       """
     try check(await js(enterClarification), "type Research clarification")
-    try await wait("Research Steer and Stop enabled together") {
+    try await wait("Research Steer replaces Stop when draft is non-empty") {
       await js(
-        "return !!document.querySelector('[data-pane=\"research\"] footer [aria-label=\"Steer\"]:enabled') && !!document.querySelector('[data-pane=\"research\"] footer [aria-label=\"Stop\"]:enabled')"
+        "return !!document.querySelector('[data-pane=\"research\"] footer [aria-label=\"Steer\"]:enabled') && !document.querySelector('[data-pane=\"research\"] footer [aria-label=\"Stop\"]')"
       )
     }
     try await snapshot(root.appendingPathComponent("research-steer.png"))
@@ -2258,14 +2447,14 @@ extension Assistant {
     let staleID = side.state.messages.last!.id.uuidString
     path = "hold"
     try check(
-      await js("return await webkit.messageHandlers.lumaPanel.postMessage({type:'research.messageAction',action:'retry',index:0})"),
+      await js("return await webkit.messageHandlers.slipglassPanel.postMessage({type:'research.messageAction',action:'retry',index:0})"),
       "retry with pending history")
     try await wait("regeneration pending") { side.running && side.state.messages.count == 1 }
     let retryID = side.state.messages[0].id.uuidString
     try check(
       await js(
         """
-        return await webkit.messageHandlers.lumaPanel.postMessage({type:'research.steer',text:'Keep the units',messageId:'\(retryID)'})
+        return await webkit.messageHandlers.slipglassPanel.postMessage({type:'research.steer',text:'Keep the units',messageId:'\(retryID)'})
         """), "clarify a regeneration")
     side.stop(keepPrompt: true)
     try await wait("cancelled regeneration recovers its clarification and original branch") {
@@ -2285,25 +2474,34 @@ extension Assistant {
         """), "clear recovered clarification")
     try check(
       await js(
-        "return await webkit.messageHandlers.lumaPanel.postMessage({type:'research.send',text:'Stop me'})"),
+        "return await webkit.messageHandlers.slipglassPanel.postMessage({type:'research.send',text:'Stop me'})"),
       "start second pending Research reply")
-    try await wait("second Research reply ready to steer") {
-      await js("return !!document.querySelector('[data-pane=\"research\"] footer [aria-label=\"Steer\"]:disabled')")
+    try await wait("second Research reply shows Stop in place of Send") {
+      await js(
+        "return !!document.querySelector('[data-pane=\"research\"] footer [aria-label=\"Stop\"]:enabled') && !document.querySelector('[data-pane=\"research\"] footer [data-testid=\"send\"]')"
+      )
     }
     try check(
       await js(
         """
-        return !await webkit.messageHandlers.lumaPanel.postMessage({type:'research.steer',text:'Stale',messageId:'\(staleID)'})
+        return !await webkit.messageHandlers.slipglassPanel.postMessage({type:'research.steer',text:'Stale',messageId:'\(staleID)'})
         """) && side.state.messages.last?.question == "Stop me", "stale steer rejected")
     try check(await js(enterClarification), "enter second clarification")
-    try await wait("second steer enabled") {
-      await js("return !!document.querySelector('[data-pane=\"research\"] footer [aria-label=\"Steer\"]:enabled')")
+    try await wait("second steer replaces Stop") {
+      await js(
+        "return !!document.querySelector('[data-pane=\"research\"] footer [aria-label=\"Steer\"]:enabled') && !document.querySelector('[data-pane=\"research\"] footer [aria-label=\"Stop\"]')"
+      )
     }
     try check(
       await js("document.querySelector('[data-pane=\"research\"] footer [aria-label=\"Steer\"]').click();return true"),
       "click Research Steer")
     try await wait("second clarification added") {
       side.state.messages.last?.question == "Stop me\nFocus on 2" && side.running
+    }
+    try await wait("Stop returns after Steer clears draft") {
+      await js(
+        "return !!document.querySelector('[data-pane=\"research\"] footer [aria-label=\"Stop\"]:enabled') && !document.querySelector('[data-pane=\"research\"] footer [data-testid=\"send\"]')"
+      )
     }
     try check(
       await js("document.querySelector('[data-pane=\"research\"] footer [aria-label=\"Stop\"]').click();return true"), "stop Research"

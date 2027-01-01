@@ -39,11 +39,11 @@ are generated for the tests. The web checks make real public searches.
 
 | Command | What it checks |
 | --- | --- |
-| `LUMA_CHECK_CODEX=1 swift test --filter steerDuringAnswer` | Send a variant number while Codex answers a screenshot |
-| `LUMA_CHECK_CODEX=1 swift test --filter syntheticVoice` | Send a generated speech clip |
-| `LUMA_CHECK_SEARCH=1 swift test --filter liveSearchAndEffort` | Search and follow up at another reasoning level |
-| `LUMA_CHECK_COURSE=1 swift test --filter liveCourse` | Read a scanned lecture, check a calculation in Python and cite a page |
+| `SLIPGLASS_CHECK_CODEX=1 swift test --filter steerDuringAnswer` | Send a variant number while Codex answers a screenshot |
+| `SLIPGLASS_CHECK_CODEX=1 swift test --filter syntheticVoice` | Send a generated speech clip |
+| `SLIPGLASS_CHECK_SEARCH=1 swift test --filter liveSearchAndEffort` | Search and follow up at another reasoning level |
+| `SLIPGLASS_CHECK_COURSE=1 swift test --filter liveCourse` | Read a scanned lecture, check a calculation in Python and cite a page |
 | `./script/verify_research.sh` | Steer after opening a PDF page in the same turn, check the answer and graph, open a citation and cancel a follow-up |
 
 To include all live cases in the Swift suite, run
-`LUMA_CHECK_CODEX=1 LUMA_CHECK_SEARCH=1 LUMA_CHECK_COURSE=1 swift test`.
+`SLIPGLASS_CHECK_CODEX=1 SLIPGLASS_CHECK_SEARCH=1 SLIPGLASS_CHECK_COURSE=1 swift test`.

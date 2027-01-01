@@ -2,7 +2,7 @@ import AppKit
 import Foundation
 import Testing
 
-@testable import LumaCore
+@testable import SlipglassCore
 
 @Test func waveEncoding() throws {
   var b = VoiceBuffer()
@@ -84,7 +84,7 @@ import Testing
   await #expect(throws: (any Error).self) { try await client.answer(.png(Data())) { _ in } }
 }
 
-@Test(.enabled(if: ProcessInfo.processInfo.environment["LUMA_CHECK_CODEX"] == "1"))
+@Test(.enabled(if: ProcessInfo.processInfo.environment["SLIPGLASS_CHECK_CODEX"] == "1"))
 @MainActor func syntheticVoice() async throws {
   let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
   try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -109,7 +109,7 @@ import Testing
   #expect(answer.trimmingCharacters(in: .whitespacesAndNewlines) == "300")
 }
 
-@Test(.enabled(if: ProcessInfo.processInfo.environment["LUMA_CHECK_CODEX"] == "1"))
+@Test(.enabled(if: ProcessInfo.processInfo.environment["SLIPGLASS_CHECK_CODEX"] == "1"))
 @MainActor func syntheticScreen() async throws {
   let image = NSImage(size: NSSize(width: 480, height: 150), flipped: false) { rect in
     NSColor.white.setFill()
@@ -181,7 +181,7 @@ import Testing
   #expect(!Exchange.select(in: &history, at: 2, newAnswer: "ignored"))
 }
 
-@Test(.enabled(if: ProcessInfo.processInfo.environment["LUMA_CHECK_SEARCH"] == "1"))
+@Test(.enabled(if: ProcessInfo.processInfo.environment["SLIPGLASS_CHECK_SEARCH"] == "1"))
 @MainActor func liveSearchAndEffort() async throws {
   let model = "gpt-6.3-astra"
   let choices = try await CodexSession.supportedEfforts(for: model)
@@ -219,7 +219,7 @@ import Testing
   }
 }
 
-@Test(.enabled(if: ProcessInfo.processInfo.environment["LUMA_CHECK_CODEX"] == "1"))
+@Test(.enabled(if: ProcessInfo.processInfo.environment["SLIPGLASS_CHECK_CODEX"] == "1"))
 @MainActor func splitImageQuestion() async throws {
   func page(_ label: String) throws -> Data {
     let image = NSImage(size: NSSize(width: 540, height: 140), flipped: false) { rect in

@@ -1,5 +1,5 @@
 import AppKit
-import LumaCore
+import SlipglassCore
 import WebKit
 
 extension Assistant {
@@ -147,14 +147,14 @@ extension Assistant {
             const body = 'A long paragraph with a formula $x^2+1$ and a line of explanation.\\n\\n'.repeat(28);
             const end = () => thread.scrollHeight - thread.clientHeight - thread.scrollTop;
             base.quick.streamingAnswer = body;
-            window.lumaPanel.setState(structuredClone(base));
+            window.slipglassPanel.setState(structuredClone(base));
             if (thread.scrollHeight <= thread.clientHeight * 1.5) return false;
             thread.scrollTop = thread.scrollHeight;
-            window.lumaPanel.setStreamText({ target: 'quick', revision: 100, text: body + body });
+            window.slipglassPanel.setStreamText({ target: 'quick', revision: 100, text: body + body });
             if (Math.abs(end()) > 1) return false;
             thread.scrollTop -= 24;
             const place = thread.scrollTop;
-            window.lumaPanel.setStreamText({ target: 'quick', revision: 100, text: body + body + body });
+            window.slipglassPanel.setStreamText({ target: 'quick', revision: 100, text: body + body + body });
             if (Math.abs(thread.scrollTop - place) > 1) return false;
             const topBeforeFinish = document.querySelector('[data-testid="answer"]').getBoundingClientRect().top;
             base.quick.revision = 101;
@@ -163,7 +163,7 @@ extension Assistant {
             base.quick.pendingUserText = '';
             base.quick.streamingAnswer = '';
             base.quick.messages = [{ id: 'quick-0', userText: 'Why?', previews: [], answer: body + body + body, selected: 0, count: 1 }];
-            window.lumaPanel.setState(structuredClone(base));
+            window.slipglassPanel.setState(structuredClone(base));
             return Math.abs(document.querySelector('[data-testid="answer"]').getBoundingClientRect().top - topBeforeFinish) <= 1;
             """)
 
