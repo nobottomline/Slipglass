@@ -160,6 +160,8 @@
     --surface: var(--color-tray);
     --inset: var(--color-sheet);
     --inset-shadow: var(--shadow-lift);
+    --bubble: light-dark(#ffffff, #22262e);
+    --bubble-shadow: var(--shadow-thumb);
     position: absolute;
     inset: 0;
     isolation: isolate;
@@ -171,6 +173,12 @@
     --surface: var(--color-sheet);
     --inset: var(--color-well);
     --inset-shadow: inset 0 0 0 0.5px var(--color-line);
+    --bubble: light-dark(#eef1f4, #252a32);
+    --bubble-shadow: inset 0 0 0 0.5px var(--color-line);
+  }
+  .bubble {
+    background: var(--bubble);
+    box-shadow: var(--bubble-shadow);
   }
 
   /* The sheet under a pane. Side by side it belongs to the pane in front. */

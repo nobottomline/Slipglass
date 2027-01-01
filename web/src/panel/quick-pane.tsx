@@ -97,7 +97,7 @@ const Turn = memo(function Turn(props: TurnProps) {
       <div className="pt-2.5 pb-1.5">
         <Prompt text={text} previews={previews} locked={locked} label={shots(previews.length)}
           onCopy={live ? undefined : () => act(index, 'copyPrompt')} onEdit={() => act(index, 'edit')} />
-        <div className={cn((text || previews.length > 0) && 'mt-2')}>
+        <div className={cn((text || previews.length > 0) && 'mt-3')}>
           <Answer text={answer} live={live ? streams.quick : undefined} />
         </div>
         {/* One row for both the live status and the finished controls, so the last chunk moves nothing. */}

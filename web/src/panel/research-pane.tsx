@@ -78,7 +78,7 @@ const Turn = memo(function Turn({ message, index, running, locked, courseOnly, o
   return <section data-turn={index} data-testid="turn" className="mt-7 flex-none first:mt-0">
     <Prompt size="report" text={question} files={attachmentNames} locked={locked}
       onCopy={running ? undefined : () => act(index, 'copyPrompt')} onEdit={() => act(index, 'edit')} />
-    <div className={cn(asked && 'mt-1')}>
+    <div className={cn(asked && 'mt-3')}>
       <Work steps={steps} running={running} />
       <div className="h-1.5" />
       <Answer text={answer} live={running ? streams.research : undefined} citations={citations} onSource={open} />
