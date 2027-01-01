@@ -26,7 +26,13 @@ cp -R web/dist/* "$contents/Resources/"
 if [[ -f .build/checkouts/KeyboardShortcuts/license ]]; then
   cp .build/checkouts/KeyboardShortcuts/license "$contents/Resources/KeyboardShortcuts-LICENSE"
 fi
-codesign --force --sign "${LUMA_SIGN_IDENTITY:--}" "$app"
+sign_identity="${LUMA_SIGN_IDENTITY:-}"
+if [[ -z "$sign_identity" ]]; then
+  sign_identity=$(security find-identity -v -p codesigning 2>/dev/null \
+    | awk '/"Apple Development:/ { print $2; exit }')
+fi
+sign_identity="${sign_identity:--}"
+codesign --force --sign "$sign_identity" "$app"
 codesign --verify --strict "$app"
 target="$PWD/dist/LumaKey.app"
 if [[ -d "$target" ]]; then mv "$target" "$stage/previous.app"; fi

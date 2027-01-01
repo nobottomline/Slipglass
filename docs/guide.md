@@ -9,9 +9,11 @@
 Use macOS 15 or later, the macOS SDK, Swift 6.2 or later, Node.js 22+ and npm.
 The pinned KeyboardShortcuts package requires Swift 6.2.
 Run `./script/build_and_run.sh` from the project root. The first build downloads
-pinned dependencies and launches `dist/LumaKey.app`. This is a release build
-with an ad hoc signature by default. Set
-`LUMA_SIGN_IDENTITY` to a local signing identity for stable permission grants across rebuilds.
+pinned dependencies and launches `dist/LumaKey.app`. It automatically signs
+with an available Apple Development identity when present (falling back to an
+ad hoc signature otherwise) so macOS keeps Screen Recording and Microphone
+grants across rebuilds. Set `LUMA_SIGN_IDENTITY` to choose a specific identity
+or `-` for ad hoc signing.
 
 On first launch, LumaKey opens a brief two-step setup to grant **Screen & System Audio**
 and **Microphone** access upfront and confirm your provider. If macOS asks you to
