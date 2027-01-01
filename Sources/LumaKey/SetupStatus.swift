@@ -88,13 +88,17 @@ final class SetupStatus: ObservableObject {
     }
   }
 
-  func requestMicPermission() {
+  func requestMicPermission(completion: (@MainActor () -> Void)? = nil) {
     refreshAccess()
-    guard micStatus != .allowed else { return }
+    guard micStatus != .allowed else {
+      completion?()
+      return
+    }
     requestMicAccess { [weak self] _ in
       guard let self else { return }
       self.refreshAccess()
       self.changed?()
+      completion?()
     }
   }
 

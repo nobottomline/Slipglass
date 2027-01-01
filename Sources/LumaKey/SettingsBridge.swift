@@ -114,6 +114,10 @@ struct SettingsCommandEnvelope: Decodable {
   private var catalogError: String?
   private var catalogTask: Task<Void, Never>?
   private var permissionPollTask: Task<Void, Never>?
+  private var bringToFrontTask: Task<Void, Never>?
+  private var autoAdvanceTask: Task<Void, Never>?
+  private var lastScreenAllowed: Bool
+  private var lastMicStatus: SetupStatus.MicAccess
   private var loadedModelForCatalog = ""
   private var statusMessage: String?
   private var statusIsError = false
@@ -123,6 +127,9 @@ struct SettingsCommandEnvelope: Decodable {
   private var folderPanel: NSOpenPanel?
   private var isShutDown = false
   private var saved = false
+
+  var onboardingAutoAdvanceDelayMs = 450
+  private(set) var bringToFrontCount = 0
 
   var isOnboarding: Bool { mode == "onboarding" }
 
@@ -148,6 +155,8 @@ struct SettingsCommandEnvelope: Decodable {
     self.mode = mode
     self.onboardingStep = onboardingStep
     self.activeTab = initialTab
+    self.lastScreenAllowed = setup.screenAllowed
+    self.lastMicStatus = setup.micStatus
 
     let config = WKWebViewConfiguration()
     config.websiteDataStore = .nonPersistent()
@@ -187,17 +196,102 @@ struct SettingsCommandEnvelope: Decodable {
   }
 
   func present(forceActivate: Bool = false) {
-    setup.refreshAccess()
     setup.retry()
     NSApp.activate(ignoringOtherApps: true)
     (window.contentView as? CaptureShield)?.refresh()
     if forceActivate {
       window.orderFrontRegardless()
-      pendingBringToFront = true
+      if ready {
+        bringToFront(reassert: true)
+      } else {
+        pendingBringToFront = true
+      }
     }
     window.makeKeyAndOrderFront(nil)
+    syncPermissions(keepFrontOnAdvance: forceActivate)
     startPermissionPollIfNeeded()
     publish()
+  }
+
+  @discardableResult
+  private func syncPermissions(keepFrontOnAdvance: Bool) -> Bool {
+    let prevScreen = lastScreenAllowed
+    let prevMic = lastMicStatus
+    let wasBothAllowed = prevScreen && prevMic == .allowed
+    setup.refreshAccess()
+    let nowScreen = setup.screenAllowed
+    let nowMic = setup.micStatus
+    lastScreenAllowed = nowScreen
+    lastMicStatus = nowMic
+    let changed = nowScreen != prevScreen || nowMic != prevMic
+    let nowBothAllowed = nowScreen && nowMic == .allowed
+    if !wasBothAllowed && nowBothAllowed {
+      scheduleOnboardingAutoAdvance(keepFront: keepFrontOnAdvance)
+    }
+    return changed
+  }
+
+  private func activateWindowNow() {
+    guard !isShutDown, window.isVisible else { return }
+    NSApp.activate(ignoringOtherApps: true)
+    window.orderFrontRegardless()
+    window.makeKeyAndOrderFront(nil)
+  }
+
+  func bringToFront(reassert: Bool = true) {
+    guard !isShutDown, window.isVisible else { return }
+    bringToFrontCount += 1
+    activateWindowNow()
+    bringToFrontTask?.cancel()
+    bringToFrontTask = nil
+    guard reassert else { return }
+    bringToFrontTask = Task { @MainActor [weak self] in
+      // macOS finishes dismissing system alerts (e.g. CoreServicesUIAgent TCC prompts)
+      // slightly after the completion callback and tends to activate the previous regular
+      // app over accessory windows. Reassert briefly if we lost frontmost status.
+      for delay in [120, 220] {
+        try? await Task.sleep(for: .milliseconds(delay))
+        guard let self, !Task.isCancelled, !self.isShutDown, self.window.isVisible else {
+          return
+        }
+        if !NSApp.isActive || !self.window.isKeyWindow {
+          self.activateWindowNow()
+        }
+      }
+      self?.bringToFrontTask = nil
+    }
+  }
+
+  private func cancelAutoAdvance() {
+    autoAdvanceTask?.cancel()
+    autoAdvanceTask = nil
+  }
+
+  private func scheduleOnboardingAutoAdvance(keepFront: Bool) {
+    guard !isShutDown, window.isVisible, mode == "onboarding", onboardingStep == "permissions",
+      setup.screenAllowed, setup.micStatus == .allowed
+    else { return }
+    cancelAutoAdvance()
+    let delay = onboardingAutoAdvanceDelayMs
+    autoAdvanceTask = Task { @MainActor [weak self] in
+      if delay > 0 {
+        try? await Task.sleep(for: .milliseconds(delay))
+      }
+      guard let self, !Task.isCancelled, !self.isShutDown, self.window.isVisible,
+        self.mode == "onboarding", self.onboardingStep == "permissions",
+        self.setup.screenAllowed, self.setup.micStatus == .allowed
+      else { return }
+      self.autoAdvanceTask = nil
+      self.onboardingStep = "provider"
+      self.statusMessage = nil
+      self.statusIsError = false
+      self.loadCatalogIfNeeded()
+      self.startPermissionPollIfNeeded()
+      self.publish()
+      if keepFront && (!NSApp.isActive || !self.window.isKeyWindow) {
+        self.activateWindowNow()
+      }
+    }
   }
 
   func setZoomCompatibility(_ enabled: Bool) {
@@ -211,13 +305,28 @@ struct SettingsCommandEnvelope: Decodable {
     publish()
   }
 
-  func switchMode(_ nextMode: String, tab: String? = nil) {
+  func switchMode(_ nextMode: String, tab: String? = nil, onboardingStep nextStep: String? = nil) {
+    cancelAutoAdvance()
     mode = nextMode
     window.title = mode == "onboarding" ? "Set up Slipglass" : "Slipglass Settings"
     if let tab { activeTab = tab }
-    if mode == "settings" && activeTab == "answers" { loadCatalogIfNeeded() }
+    if let nextStep, ["permissions", "provider"].contains(nextStep) {
+      onboardingStep = nextStep
+    }
+    statusMessage = nil
+    statusIsError = false
+    if (mode == "settings" && activeTab == "answers")
+      || (mode == "onboarding" && onboardingStep == "provider")
+    {
+      loadCatalogIfNeeded()
+    }
     if mode == "settings" && activeTab == "research", !draft.researchFolders.isEmpty {
       indexManager.warmDraftFolders(draft.researchFolders)
+    }
+    if mode == "onboarding" && onboardingStep == "permissions" {
+      setup.refreshAccess()
+      lastScreenAllowed = setup.screenAllowed
+      lastMicStatus = setup.micStatus
     }
     startPermissionPollIfNeeded()
     publish()
@@ -235,6 +344,9 @@ struct SettingsCommandEnvelope: Decodable {
     catalogTask = nil
     permissionPollTask?.cancel()
     permissionPollTask = nil
+    bringToFrontTask?.cancel()
+    bringToFrontTask = nil
+    cancelAutoAdvance()
     folderPanel?.cancel(nil)
     folderPanel = nil
     if !saved { indexManager.discardDraftWarmup() }
@@ -247,7 +359,8 @@ struct SettingsCommandEnvelope: Decodable {
   private func startPermissionPollIfNeeded() {
     let watching =
       !isShutDown && window.isVisible
-      && (mode == "onboarding" || activeTab == "overview")
+      && ((mode == "onboarding" && onboardingStep == "permissions")
+        || (mode == "settings" && activeTab == "overview"))
       && (!setup.screenAllowed || setup.micStatus != .allowed)
     guard watching else {
       permissionPollTask?.cancel()
@@ -257,12 +370,9 @@ struct SettingsCommandEnvelope: Decodable {
     guard permissionPollTask == nil else { return }
     permissionPollTask = Task { [weak self] in
       while !Task.isCancelled {
-        try? await Task.sleep(for: .milliseconds(1500))
+        try? await Task.sleep(for: .milliseconds(750))
         guard let self, !Task.isCancelled, !self.isShutDown, self.window.isVisible else { break }
-        let prevScreen = self.setup.screenAllowed
-        let prevMic = self.setup.micStatus
-        self.setup.refreshAccess()
-        if self.setup.screenAllowed != prevScreen || self.setup.micStatus != prevMic {
+        if self.syncPermissions(keepFrontOnAdvance: false) {
           self.publish()
         }
         if self.setup.screenAllowed && self.setup.micStatus == .allowed { break }
@@ -272,7 +382,7 @@ struct SettingsCommandEnvelope: Decodable {
   }
 
   @objc private func appDidBecomeActive() {
-    setup.refreshAccess()
+    syncPermissions(keepFrontOnAdvance: false)
     setup.refreshKeys()
     startPermissionPollIfNeeded()
     publish()
@@ -285,6 +395,9 @@ struct SettingsCommandEnvelope: Decodable {
     catalogTask?.cancel()
     permissionPollTask?.cancel()
     permissionPollTask = nil
+    bringToFrontTask?.cancel()
+    bringToFrontTask = nil
+    cancelAutoAdvance()
     if !saved { indexManager.discardDraftWarmup() }
     onClose?()
   }
@@ -411,11 +524,16 @@ struct SettingsCommandEnvelope: Decodable {
       "Choose one or more folders. Slipglass pre-indexes PDF, Markdown and text files in the background on this Mac."
     panel.level = NSWindow.Level(rawValue: window.level.rawValue + 1)
     folderPanel = panel
+    bringToFrontTask?.cancel()
+    bringToFrontTask = nil
     NSApp.activate(ignoringOtherApps: true)
     panel.begin { [weak self, weak panel] response in
       guard let self, let panel, self.folderPanel === panel else { return }
       self.folderPanel = nil
-      guard response == .OK, !panel.urls.isEmpty else { return }
+      guard response == .OK, !panel.urls.isEmpty else {
+        self.bringToFront(reassert: true)
+        return
+      }
       var added = 0
       var firstError: Error?
       for url in panel.urls {
@@ -447,6 +565,7 @@ struct SettingsCommandEnvelope: Decodable {
         self.indexManager.warmDraftFolders(self.draft.researchFolders)
       }
       self.publish()
+      self.bringToFront(reassert: true)
     }
   }
 
@@ -565,18 +684,22 @@ struct SettingsCommandEnvelope: Decodable {
       return true
     case "setOnboardingStep":
       if let step = command.step, ["permissions", "provider"].contains(step) {
+        cancelAutoAdvance()
         onboardingStep = step
         statusMessage = nil
         statusIsError = false
         if step == "provider" { loadCatalogIfNeeded() }
         if step == "permissions" {
           setup.refreshAccess()
-          startPermissionPollIfNeeded()
+          lastScreenAllowed = setup.screenAllowed
+          lastMicStatus = setup.micStatus
         }
+        startPermissionPollIfNeeded()
         publish()
       }
       return true
     case "openFullSettings":
+      cancelAutoAdvance()
       mode = "settings"
       window.title = "Slipglass Settings"
       if let tab = command.tab, ["overview", "answers", "research", "shortcuts", "sharing"].contains(tab) {
@@ -595,6 +718,7 @@ struct SettingsCommandEnvelope: Decodable {
       publish()
       return true
     case "completeOnboarding":
+      cancelAutoAdvance()
       stopShortcutRecording()
       let key = command.apiKeyInput ?? ""
       do {
@@ -672,16 +796,31 @@ struct SettingsCommandEnvelope: Decodable {
       publish()
       return true
     case "requestScreenAccess":
+      bringToFrontTask?.cancel()
+      bringToFrontTask = nil
       onMarkPermissionRelaunch?(mode == "onboarding" ? "onboarding" : activeTab)
       setup.requestAccess()
+      syncPermissions(keepFrontOnAdvance: false)
       startPermissionPollIfNeeded()
       publish()
       return true
     case "requestMicAccess":
+      syncPermissions(keepFrontOnAdvance: true)
+      let wasNotDetermined = setup.micStatus == .notDetermined
       if setup.micStatus == .denied {
+        bringToFrontTask?.cancel()
+        bringToFrontTask = nil
         onMarkPermissionRelaunch?(mode == "onboarding" ? "onboarding" : activeTab)
       }
-      setup.requestMicPermission()
+      setup.requestMicPermission { [weak self] in
+        guard let self, !self.isShutDown, self.window.isVisible else { return }
+        self.syncPermissions(keepFrontOnAdvance: wasNotDetermined)
+        if wasNotDetermined {
+          self.bringToFront(reassert: true)
+        }
+        self.startPermissionPollIfNeeded()
+        self.publish()
+      }
       startPermissionPollIfNeeded()
       publish()
       return true
@@ -773,13 +912,7 @@ struct SettingsCommandEnvelope: Decodable {
     publish()
     if pendingBringToFront {
       pendingBringToFront = false
-      Task { @MainActor [weak self] in
-        try? await Task.sleep(for: .milliseconds(120))
-        guard let self, !self.isShutDown, self.window.isVisible else { return }
-        NSApp.activate(ignoringOtherApps: true)
-        self.window.orderFrontRegardless()
-        self.window.makeKeyAndOrderFront(nil)
-      }
+      bringToFront(reassert: true)
     }
   }
 

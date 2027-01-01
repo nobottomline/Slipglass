@@ -279,19 +279,21 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if reopenTarget != nil {
           defaults.removeObject(forKey: Self.reopenAfterPermissionKey)
         }
-        var onboardingDone = defaults.bool(forKey: Self.onboardingCompletedKey)
-        if !onboardingDone && configured && setup.screenAllowed && setup.micStatus == .allowed {
-          onboardingDone = true
-          defaults.set(true, forKey: Self.onboardingCompletedKey)
-        }
+        let onboardingDone = defaults.bool(forKey: Self.onboardingCompletedKey)
+        let onboardingStep =
+          (setup.screenAllowed && setup.micStatus == .allowed) ? "provider" : "permissions"
         if let target = reopenTarget {
           if target == "onboarding" {
-            openSettingsWindow(mode: "onboarding", initialTab: "overview", forceActivate: true)
+            openSettingsWindow(
+              mode: "onboarding", initialTab: "overview", onboardingStep: onboardingStep,
+              forceActivate: true)
           } else {
             openSettingsWindow(mode: "settings", initialTab: target, forceActivate: true)
           }
         } else if !onboardingDone {
-          openSettingsWindow(mode: "onboarding", initialTab: "overview", forceActivate: true)
+          openSettingsWindow(
+            mode: "onboarding", initialTab: "overview", onboardingStep: onboardingStep,
+            forceActivate: true)
         } else if !configured || !setup.screenAllowed || !setup.unavailable.isEmpty {
           openSettingsWindow(mode: "settings", initialTab: "overview", forceActivate: true)
         }
@@ -359,11 +361,14 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
   func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool
   {
+    setup.refreshAccess()
     let onboardingDone = UserDefaults.standard.bool(forKey: Self.onboardingCompletedKey)
-    if !onboardingDone && (!configured || !setup.screenAllowed || setup.micStatus != .allowed) {
-      openSettingsWindow(mode: "onboarding", initialTab: "overview", forceActivate: true)
+    if !onboardingDone {
+      let step = (setup.screenAllowed && setup.micStatus == .allowed) ? "provider" : "permissions"
+      openSettingsWindow(
+        mode: "onboarding", initialTab: "overview", onboardingStep: step, forceActivate: true)
     } else {
-      preferences()
+      openSettingsWindow(mode: "settings", initialTab: "overview", forceActivate: true)
     }
     return false
   }
@@ -667,7 +672,10 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
     openSettingsWindow(mode: "settings", initialTab: "overview", forceActivate: false)
   }
 
-  func openSettingsWindow(mode: String, initialTab: String = "overview", forceActivate: Bool = false) {
+  func openSettingsWindow(
+    mode: String, initialTab: String = "overview", onboardingStep: String = "permissions",
+    forceActivate: Bool = false
+  ) {
     cancelSelectionAndPages()
     guard !audioActive && research?.dictating != true else {
       panel.present()
@@ -678,13 +686,15 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
     setup.tested = nil
     if !busy { panel.orderOut(nil) }
     if let existing = settingsController {
-      if mode == "settings" && existing.isOnboarding {
+      if mode == "onboarding" {
+        existing.switchMode("onboarding", onboardingStep: onboardingStep)
+      } else if existing.isOnboarding {
         existing.switchMode("settings", tab: initialTab)
       }
     } else {
       let controller = SettingsController(
         settings: settings, setup: setup, zoomCompatible: compatible, initialTab: initialTab,
-        mode: mode, onboardingStep: "permissions", indexManager: courseIndex)
+        mode: mode, onboardingStep: onboardingStep, indexManager: courseIndex)
       controller.onSave = { [weak self] newValue, key, requestAccess, tab in
         try self?.commit(newValue, key: key, requestAccess: requestAccess, returnTab: tab)
       }

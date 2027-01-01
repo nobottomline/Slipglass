@@ -487,7 +487,7 @@ extension Assistant {
           "menu bar displays app version")
 
         // Verify Onboarding UI, upfront Screen + Microphone permissions, version, and relaunch flag.
-        let mockScreen = false
+        var mockScreen = false
         var mockMic: SetupStatus.MicAccess = .notDetermined
         var openedScreenPrefs = false
         var relaunched = false
@@ -547,24 +547,110 @@ extension Assistant {
           relaunched
             && UserDefaults.standard.string(forKey: Self.reopenAfterPermissionKey) == "onboarding",
           "restart button preserves onboarding relaunch target")
+        let frontBeforeMic = settingsController?.bringToFrontCount ?? 0
         try await waitWeb(
           onboardingWeb,
           "return await webkit.messageHandlers.lumaSettings.postMessage({type:'requestMicAccess'});")
         try await waitWeb(
           onboardingWeb,
           "return (document.querySelector('[data-testid=\"mic-access\"]')?.textContent ?? '').includes('Allowed');")
-        try check(setup.micStatus == .allowed, "onboarding microphone request grants access live")
+        try check(
+          setup.micStatus == .allowed
+            && (settingsController?.bringToFrontCount ?? 0) > frontBeforeMic,
+          "onboarding microphone request grants access live and restores window focus")
+        // With Screen still missing, onboarding stays on step 1.
         try await waitWeb(
           onboardingWeb,
-          "return await webkit.messageHandlers.lumaSettings.postMessage({type:'setOnboardingStep',step:'provider'});")
+          "return (document.querySelector('[data-testid=\"onboarding-step\"]')?.textContent ?? '').includes('1 of 2');")
+        // Now simulate the post-relaunch onboarding state: Screen already allowed, Mic notDetermined.
+        onboardingWin.close()
+        mockScreen = true
+        mockMic = .notDetermined
+        openSettingsWindow(mode: "onboarding", initialTab: "overview", forceActivate: false)
+        guard let onboardingWin2 = prefs, let onboardingCtrl2 = settingsController else {
+          throw CocoaError(.coderInvalidValue)
+        }
+        onboardingCtrl2.onboardingAutoAdvanceDelayMs = 80
+        let onboardingWeb2 = onboardingCtrl2.web
         try await waitWeb(
-          onboardingWeb,
+          onboardingWeb2,
+          "return (document.querySelector('[data-testid=\"onboarding-step\"]')?.textContent ?? '').includes('1 of 2');")
+        let frontBeforeFinalMic = onboardingCtrl2.bringToFrontCount
+        try await waitWeb(
+          onboardingWeb2,
+          "return await webkit.messageHandlers.lumaSettings.postMessage({type:'requestMicAccess'});")
+        try await waitWeb(
+          onboardingWeb2,
+          "return (document.querySelector('[data-testid=\"onboarding-step\"]')?.textContent ?? '').includes('2 of 2');")
+        try check(
+          onboardingWin2.isVisible && onboardingCtrl2.bringToFrontCount > frontBeforeFinalMic,
+          "granting final microphone permission keeps onboarding in front and advances to step 2")
+        // Clicking Back to step 1 when both permissions are already allowed must stay on step 1.
+        try await waitWeb(
+          onboardingWeb2,
+          "return await webkit.messageHandlers.lumaSettings.postMessage({type:'setOnboardingStep',step:'permissions'});")
+        try await Task.sleep(for: .milliseconds(160))
+        try await waitWeb(
+          onboardingWeb2,
+          "return (document.querySelector('[data-testid=\"onboarding-step\"]')?.textContent ?? '').includes('1 of 2');")
+        try check(true, "going back to permissions step does not auto-bounce to step 2")
+        // Reopening existing onboarding window with onboardingStep: provider switches straight to step 2.
+        openSettingsWindow(
+          mode: "onboarding", initialTab: "overview", onboardingStep: "provider",
+          forceActivate: false)
+        try await waitWeb(
+          onboardingWeb2,
+          "return (document.querySelector('[data-testid=\"onboarding-step\"]')?.textContent ?? '').includes('2 of 2');")
+        try check(true, "reopening existing onboarding window honors requested provider step")
+        // Reopening onboarding from settings mode switches back to onboarding step 2.
+        try await waitWeb(
+          onboardingWeb2,
+          "return await webkit.messageHandlers.lumaSettings.postMessage({type:'openFullSettings'});")
+        try await waitWeb(onboardingWeb2, "return !document.querySelector('[data-testid=\"onboarding\"]');")
+        openSettingsWindow(
+          mode: "onboarding", initialTab: "overview", onboardingStep: "provider",
+          forceActivate: false)
+        try await waitWeb(
+          onboardingWeb2,
+          "return (document.querySelector('[data-testid=\"onboarding-step\"]')?.textContent ?? '').includes('2 of 2');")
+        try check(true, "reopening onboarding while in settings mode switches back to onboarding")
+        // Polling a System Settings permission grant updates step 2 without stealing focus.
+        onboardingWin2.close()
+        mockScreen = true
+        mockMic = .denied
+        openSettingsWindow(mode: "onboarding", initialTab: "overview", forceActivate: false)
+        guard let onboardingWinPoll = prefs, let onboardingCtrlPoll = settingsController else {
+          throw CocoaError(.coderInvalidValue)
+        }
+        onboardingCtrlPoll.onboardingAutoAdvanceDelayMs = 40
+        let onboardingWebPoll = onboardingCtrlPoll.web
+        try await waitWeb(
+          onboardingWebPoll,
+          "return (document.querySelector('[data-testid=\"onboarding-step\"]')?.textContent ?? '').includes('1 of 2');")
+        let frontBeforePollGrant = onboardingCtrlPoll.bringToFrontCount
+        mockMic = .allowed
+        try await waitWeb(
+          onboardingWebPoll,
+          "return (document.querySelector('[data-testid=\"onboarding-step\"]')?.textContent ?? '').includes('2 of 2');")
+        try check(
+          onboardingCtrlPoll.bringToFrontCount == frontBeforePollGrant,
+          "permission poll advances to step 2 without stealing focus from System Settings")
+        // Opening onboarding when both permissions are already allowed starts directly on step 2.
+        onboardingWinPoll.close()
+        openSettingsWindow(
+          mode: "onboarding", initialTab: "overview", onboardingStep: "provider",
+          forceActivate: false)
+        guard let onboardingWeb3 = settingsController?.web else {
+          throw CocoaError(.coderInvalidValue)
+        }
+        try await waitWeb(
+          onboardingWeb3,
           "return (document.querySelector('[data-testid=\"onboarding-step\"]')?.textContent ?? '').includes('2 of 2');")
         try await waitWeb(
-          onboardingWeb,
+          onboardingWeb3,
           "return await webkit.messageHandlers.lumaSettings.postMessage({type:'updateDraft',patch:{api:true,base:'https://example.org/v1',apiModel:'fixture'}});")
         try await waitWeb(
-          onboardingWeb,
+          onboardingWeb3,
           "return await webkit.messageHandlers.lumaSettings.postMessage({type:'completeOnboarding',apiKeyInput:'fixture'});")
         try check(
           UserDefaults.standard.bool(forKey: Self.onboardingCompletedKey)
@@ -574,24 +660,28 @@ extension Assistant {
         panel.orderOut(nil)
 
         // Verify Settings mode displays version, mic row, and universal All system audio source.
+        mockScreen = false
         mockMic = .denied
         setup.requestMicAccess = { completion in completion(false) }
         preferences()
-        guard let settingsWin2 = prefs, let settingsWeb2 = settingsController?.web else {
+        guard let settingsWin2 = prefs, let settingsCtrl2 = settingsController else {
           throw CocoaError(.coderInvalidValue)
         }
+        let settingsWeb2 = settingsCtrl2.web
         try await waitWeb(
           settingsWeb2,
           """
           return (document.querySelector('[data-testid="app-version"]')?.textContent ?? '').includes('0.7.0')
             && !!document.querySelector('[data-testid="mic-access"]');
           """)
+        let frontBeforeDeniedMic = settingsCtrl2.bringToFrontCount
         try await waitWeb(
           settingsWeb2,
           "return await webkit.messageHandlers.lumaSettings.postMessage({type:'requestMicAccess'});")
         try check(
-          UserDefaults.standard.string(forKey: Self.reopenAfterPermissionKey) == "overview",
-          "denied mic settings request records overview relaunch target")
+          UserDefaults.standard.string(forKey: Self.reopenAfterPermissionKey) == "overview"
+            && settingsCtrl2.bringToFrontCount == frontBeforeDeniedMic,
+          "denied mic settings request records overview relaunch target without stealing System Settings focus")
         try await waitWeb(
           settingsWeb2,
           "return await webkit.messageHandlers.lumaSettings.postMessage({type:'setTab',tab:'sharing'});")
