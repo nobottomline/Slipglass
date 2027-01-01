@@ -52,6 +52,7 @@ struct SettingsStatePayload: Encodable {
   let providerDisplay: String
   let screenAllowed: Bool
   let screenRequested: Bool
+  let screenCaptureStatus: String
   let micStatus: String
   let availableEfforts: [String]
   let effortsLoading: Bool
@@ -116,7 +117,10 @@ struct SettingsCommandEnvelope: Decodable {
   private var permissionPollTask: Task<Void, Never>?
   private var bringToFrontTask: Task<Void, Never>?
   private var autoAdvanceTask: Task<Void, Never>?
+  private var screenProbeTask: Task<Void, Never>?
+  private var probeScreenCaptureOnAppear: Bool
   private var lastScreenAllowed: Bool
+  private var lastCaptureStatus: SetupStatus.ScreenCaptureStatus
   private var lastMicStatus: SetupStatus.MicAccess
   private var loadedModelForCatalog = ""
   private var statusMessage: String?
@@ -129,6 +133,7 @@ struct SettingsCommandEnvelope: Decodable {
   private var saved = false
 
   var onboardingAutoAdvanceDelayMs = 450
+  var screenCaptureProbeDelayMs = 200
   private(set) var bringToFrontCount = 0
 
   var isOnboarding: Bool { mode == "onboarding" }
@@ -146,7 +151,7 @@ struct SettingsCommandEnvelope: Decodable {
   init(
     settings: Settings, setup: SetupStatus, zoomCompatible: Bool, initialTab: String = "overview",
     mode: String = "settings", onboardingStep: String = "permissions",
-    indexManager: CourseIndexManager = CourseIndexManager()
+    probeScreenCaptureOnAppear: Bool = false, indexManager: CourseIndexManager = CourseIndexManager()
   ) {
     self.draft = settings
     self.baseline = settings
@@ -155,7 +160,9 @@ struct SettingsCommandEnvelope: Decodable {
     self.mode = mode
     self.onboardingStep = onboardingStep
     self.activeTab = initialTab
+    self.probeScreenCaptureOnAppear = probeScreenCaptureOnAppear
     self.lastScreenAllowed = setup.screenAllowed
+    self.lastCaptureStatus = setup.screenCaptureStatus
     self.lastMicStatus = setup.micStatus
 
     let config = WKWebViewConfiguration()
@@ -216,19 +223,72 @@ struct SettingsCommandEnvelope: Decodable {
   @discardableResult
   private func syncPermissions(keepFrontOnAdvance: Bool) -> Bool {
     let prevScreen = lastScreenAllowed
+    let prevCapture = lastCaptureStatus
     let prevMic = lastMicStatus
-    let wasBothAllowed = prevScreen && prevMic == .allowed
+    let wasComplete = prevScreen && prevCapture == .verified && prevMic == .allowed
     setup.refreshAccess()
     let nowScreen = setup.screenAllowed
+    let nowCapture = setup.screenCaptureStatus
     let nowMic = setup.micStatus
     lastScreenAllowed = nowScreen
+    lastCaptureStatus = nowCapture
     lastMicStatus = nowMic
-    let changed = nowScreen != prevScreen || nowMic != prevMic
-    let nowBothAllowed = nowScreen && nowMic == .allowed
-    if !wasBothAllowed && nowBothAllowed {
+    let changed = nowScreen != prevScreen || nowCapture != prevCapture || nowMic != prevMic
+    let nowComplete = nowScreen && nowCapture == .verified && nowMic == .allowed
+    if !wasComplete && nowComplete {
       scheduleOnboardingAutoAdvance(keepFront: keepFrontOnAdvance)
     }
     return changed
+  }
+
+  private func cancelScreenProbe() {
+    screenProbeTask?.cancel()
+    screenProbeTask = nil
+  }
+
+  private func startScreenCaptureProbe(auto: Bool) {
+    guard !isShutDown, window.isVisible, screenProbeTask == nil,
+      setup.screenAllowed,
+      auto ? setup.screenCaptureStatus == .idle : setup.screenCaptureStatus != .verified
+    else { return }
+    if auto { probeScreenCaptureOnAppear = false }
+    let delay = auto ? screenCaptureProbeDelayMs : 0
+    screenProbeTask = Task { @MainActor [weak self] in
+      if delay > 0 {
+        try? await Task.sleep(for: .milliseconds(delay))
+      }
+      guard let self, !Task.isCancelled else { return }
+      guard !self.isShutDown, self.window.isVisible,
+        self.setup.screenAllowed,
+        auto
+          ? self.setup.screenCaptureStatus == .idle
+          : self.setup.screenCaptureStatus != .verified
+      else {
+        self.screenProbeTask = nil
+        return
+      }
+      self.bringToFrontTask?.cancel()
+      self.bringToFrontTask = nil
+      let allowed = await self.setup.verifyScreenCapture()
+      guard !Task.isCancelled else { return }
+      self.screenProbeTask = nil
+      guard !self.isShutDown, self.window.isVisible else { return }
+      self.syncPermissions(keepFrontOnAdvance: allowed)
+      if allowed {
+        self.bringToFront(reassert: true)
+      }
+      self.startPermissionPollIfNeeded()
+      self.publish()
+    }
+    publish()
+  }
+
+  func scheduleScreenCaptureProbeOnAppear() {
+    guard setup.screenCaptureStatus == .idle else { return }
+    probeScreenCaptureOnAppear = true
+    if ready && window.isVisible {
+      startScreenCaptureProbe(auto: true)
+    }
   }
 
   private func activateWindowNow() {
@@ -269,7 +329,7 @@ struct SettingsCommandEnvelope: Decodable {
 
   private func scheduleOnboardingAutoAdvance(keepFront: Bool) {
     guard !isShutDown, window.isVisible, mode == "onboarding", onboardingStep == "permissions",
-      setup.screenAllowed, setup.micStatus == .allowed
+      setup.screenReadyForOnboarding, setup.micStatus == .allowed
     else { return }
     cancelAutoAdvance()
     let delay = onboardingAutoAdvanceDelayMs
@@ -279,7 +339,7 @@ struct SettingsCommandEnvelope: Decodable {
       }
       guard let self, !Task.isCancelled, !self.isShutDown, self.window.isVisible,
         self.mode == "onboarding", self.onboardingStep == "permissions",
-        self.setup.screenAllowed, self.setup.micStatus == .allowed
+        self.setup.screenReadyForOnboarding, self.setup.micStatus == .allowed
       else { return }
       self.autoAdvanceTask = nil
       self.onboardingStep = "provider"
@@ -307,6 +367,7 @@ struct SettingsCommandEnvelope: Decodable {
 
   func switchMode(_ nextMode: String, tab: String? = nil, onboardingStep nextStep: String? = nil) {
     cancelAutoAdvance()
+    cancelScreenProbe()
     mode = nextMode
     window.title = mode == "onboarding" ? "Set up Slipglass" : "Slipglass Settings"
     if let tab { activeTab = tab }
@@ -326,6 +387,7 @@ struct SettingsCommandEnvelope: Decodable {
     if mode == "onboarding" && onboardingStep == "permissions" {
       setup.refreshAccess()
       lastScreenAllowed = setup.screenAllowed
+      lastCaptureStatus = setup.screenCaptureStatus
       lastMicStatus = setup.micStatus
     }
     startPermissionPollIfNeeded()
@@ -346,6 +408,7 @@ struct SettingsCommandEnvelope: Decodable {
     permissionPollTask = nil
     bringToFrontTask?.cancel()
     bringToFrontTask = nil
+    cancelScreenProbe()
     cancelAutoAdvance()
     folderPanel?.cancel(nil)
     folderPanel = nil
@@ -386,6 +449,11 @@ struct SettingsCommandEnvelope: Decodable {
     setup.refreshKeys()
     startPermissionPollIfNeeded()
     publish()
+    if ready && window.isVisible && mode == "onboarding" && onboardingStep == "permissions"
+      && setup.screenAllowed && setup.screenCaptureStatus == .idle
+    {
+      startScreenCaptureProbe(auto: true)
+    }
   }
 
   // MARK: - NSWindowDelegate
@@ -397,6 +465,7 @@ struct SettingsCommandEnvelope: Decodable {
     permissionPollTask = nil
     bringToFrontTask?.cancel()
     bringToFrontTask = nil
+    cancelScreenProbe()
     cancelAutoAdvance()
     if !saved { indexManager.discardDraftWarmup() }
     onClose?()
@@ -612,6 +681,20 @@ struct SettingsCommandEnvelope: Decodable {
       researchFolders: folderPresentation.items
     )
 
+    let effectiveCaptureStatus: String
+    if !setup.screenAllowed {
+      effectiveCaptureStatus = "idle"
+    } else if mode == "onboarding" || probeScreenCaptureOnAppear {
+      effectiveCaptureStatus =
+        setup.screenCaptureStatus == .idle
+        ? ((screenProbeTask != nil || probeScreenCaptureOnAppear)
+          ? "confirming" : "needsConfirmation")
+        : setup.screenCaptureStatus.rawValue
+    } else {
+      effectiveCaptureStatus =
+        setup.screenCaptureStatus == .idle ? "verified" : setup.screenCaptureStatus.rawValue
+    }
+
     return SettingsStatePayload(
       version: version,
       mode: mode,
@@ -627,6 +710,7 @@ struct SettingsCommandEnvelope: Decodable {
       providerDisplay: draft.provider,
       screenAllowed: setup.screenAllowed,
       screenRequested: setup.requested,
+      screenCaptureStatus: effectiveCaptureStatus,
       micStatus: setup.micStatus.rawValue,
       availableEfforts: availableEfforts.map(\.rawValue),
       effortsLoading: effortsLoading,
@@ -685,6 +769,7 @@ struct SettingsCommandEnvelope: Decodable {
     case "setOnboardingStep":
       if let step = command.step, ["permissions", "provider"].contains(step) {
         cancelAutoAdvance()
+        cancelScreenProbe()
         onboardingStep = step
         statusMessage = nil
         statusIsError = false
@@ -692,6 +777,7 @@ struct SettingsCommandEnvelope: Decodable {
         if step == "permissions" {
           setup.refreshAccess()
           lastScreenAllowed = setup.screenAllowed
+          lastCaptureStatus = setup.screenCaptureStatus
           lastMicStatus = setup.micStatus
         }
         startPermissionPollIfNeeded()
@@ -700,6 +786,7 @@ struct SettingsCommandEnvelope: Decodable {
       return true
     case "openFullSettings":
       cancelAutoAdvance()
+      cancelScreenProbe()
       mode = "settings"
       window.title = "Slipglass Settings"
       if let tab = command.tab, ["overview", "answers", "research", "shortcuts", "sharing"].contains(tab) {
@@ -719,6 +806,7 @@ struct SettingsCommandEnvelope: Decodable {
       return true
     case "completeOnboarding":
       cancelAutoAdvance()
+      cancelScreenProbe()
       stopShortcutRecording()
       let key = command.apiKeyInput ?? ""
       do {
@@ -798,11 +886,16 @@ struct SettingsCommandEnvelope: Decodable {
     case "requestScreenAccess":
       bringToFrontTask?.cancel()
       bringToFrontTask = nil
-      onMarkPermissionRelaunch?(mode == "onboarding" ? "onboarding" : activeTab)
-      setup.requestAccess()
       syncPermissions(keepFrontOnAdvance: false)
-      startPermissionPollIfNeeded()
-      publish()
+      if setup.screenAllowed {
+        startScreenCaptureProbe(auto: false)
+      } else {
+        onMarkPermissionRelaunch?(mode == "onboarding" ? "onboarding" : activeTab)
+        setup.requestAccess()
+        syncPermissions(keepFrontOnAdvance: false)
+        startPermissionPollIfNeeded()
+        publish()
+      }
       return true
     case "requestMicAccess":
       syncPermissions(keepFrontOnAdvance: true)
@@ -909,10 +1002,15 @@ struct SettingsCommandEnvelope: Decodable {
 
   func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
     ready = true
-    publish()
     if pendingBringToFront {
       pendingBringToFront = false
       bringToFront(reassert: true)
+    }
+    if probeScreenCaptureOnAppear && setup.screenAllowed && setup.screenCaptureStatus == .idle {
+      startScreenCaptureProbe(auto: true)
+    } else {
+      probeScreenCaptureOnAppear = false
+      publish()
     }
   }
 

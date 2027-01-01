@@ -28,6 +28,11 @@ function Restart({ unsaved }: { unsaved: boolean }) {
 
 export interface ScreenCopy { allowed: string; waiting: string; ask: string }
 
+const SCREEN_CONFIRM = {
+  confirming: 'Click Allow in the macOS prompt to finish direct screen and audio access.',
+  needsConfirmation: 'macOS needs one more confirmation for direct screen and audio capture.',
+}
+
 export function ScreenAccess({ state, copy, unsaved, primary, onRequest }: {
   state: SettingsState
   copy: ScreenCopy
@@ -36,14 +41,27 @@ export function ScreenAccess({ state, copy, unsaved, primary, onRequest }: {
   onRequest: () => void
 }) {
   const waiting = state.screenRequested && !state.screenAllowed
+  const confirming = state.screenAllowed && state.screenCaptureStatus === 'confirming'
+  const needsConfirm = state.screenAllowed && state.screenCaptureStatus === 'needsConfirmation'
+  const ready = state.screenAllowed && !confirming && !needsConfirm
+  const detail = ready ? copy.allowed
+    : confirming ? SCREEN_CONFIRM.confirming
+    : needsConfirm ? SCREEN_CONFIRM.needsConfirmation
+    : waiting ? copy.waiting
+    : copy.ask
   return <Row testId="screen-access" icon={AppWindow} title="Screen & System Audio" stack={waiting}
-    detail={<span role="status">{state.screenAllowed ? copy.allowed : waiting ? copy.waiting : copy.ask}</span>}>
-    {state.screenAllowed ? <Allowed /> : waiting ? <>
-      <Button aria-label="System Settings for Screen & System Audio" onClick={onRequest}>System Settings</Button>
-      <Restart unsaved={unsaved} />
-    </> : <Button variant={primary ? 'primary' : undefined} aria-label="Allow Access to Screen & System Audio" onClick={onRequest}>
-      Allow Access
-    </Button>}
+    detail={<span role="status">{detail}</span>}>
+    {ready ? <Allowed />
+      : confirming ? <Button disabled aria-label="Confirming Screen & System Audio access">Confirming…</Button>
+      : needsConfirm ? <Button variant={primary ? 'primary' : undefined}
+        aria-label="Confirm Screen & System Audio access" onClick={onRequest}>Confirm Access</Button>
+      : waiting ? <>
+        <Button aria-label="System Settings for Screen & System Audio" onClick={onRequest}>System Settings</Button>
+        <Restart unsaved={unsaved} />
+      </>
+      : <Button variant={primary ? 'primary' : undefined} aria-label="Allow Access to Screen & System Audio" onClick={onRequest}>
+        Allow Access
+      </Button>}
   </Row>
 }
 

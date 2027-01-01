@@ -281,19 +281,22 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         let onboardingDone = defaults.bool(forKey: Self.onboardingCompletedKey)
         let onboardingStep =
-          (setup.screenAllowed && setup.micStatus == .allowed) ? "provider" : "permissions"
+          (setup.screenReadyForOnboarding && setup.micStatus == .allowed)
+          ? "provider" : "permissions"
         if let target = reopenTarget {
           if target == "onboarding" {
             openSettingsWindow(
               mode: "onboarding", initialTab: "overview", onboardingStep: onboardingStep,
-              forceActivate: true)
+              forceActivate: true, probeScreenCapture: true)
           } else {
-            openSettingsWindow(mode: "settings", initialTab: target, forceActivate: true)
+            openSettingsWindow(
+              mode: "settings", initialTab: target, forceActivate: true,
+              probeScreenCapture: true)
           }
         } else if !onboardingDone {
           openSettingsWindow(
             mode: "onboarding", initialTab: "overview", onboardingStep: onboardingStep,
-            forceActivate: true)
+            forceActivate: true, probeScreenCapture: true)
         } else if !configured || !setup.screenAllowed || !setup.unavailable.isEmpty {
           openSettingsWindow(mode: "settings", initialTab: "overview", forceActivate: true)
         }
@@ -364,9 +367,12 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
     setup.refreshAccess()
     let onboardingDone = UserDefaults.standard.bool(forKey: Self.onboardingCompletedKey)
     if !onboardingDone {
-      let step = (setup.screenAllowed && setup.micStatus == .allowed) ? "provider" : "permissions"
+      let step =
+        (setup.screenReadyForOnboarding && setup.micStatus == .allowed)
+        ? "provider" : "permissions"
       openSettingsWindow(
-        mode: "onboarding", initialTab: "overview", onboardingStep: step, forceActivate: true)
+        mode: "onboarding", initialTab: "overview", onboardingStep: step, forceActivate: true,
+        probeScreenCapture: step == "permissions")
     } else {
       openSettingsWindow(mode: "settings", initialTab: "overview", forceActivate: true)
     }
@@ -674,7 +680,7 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
   func openSettingsWindow(
     mode: String, initialTab: String = "overview", onboardingStep: String = "permissions",
-    forceActivate: Bool = false
+    forceActivate: Bool = false, probeScreenCapture: Bool = false
   ) {
     cancelSelectionAndPages()
     guard !audioActive && research?.dictating != true else {
@@ -691,10 +697,14 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
       } else if existing.isOnboarding {
         existing.switchMode("settings", tab: initialTab)
       }
+      if probeScreenCapture {
+        existing.scheduleScreenCaptureProbeOnAppear()
+      }
     } else {
       let controller = SettingsController(
         settings: settings, setup: setup, zoomCompatible: compatible, initialTab: initialTab,
-        mode: mode, onboardingStep: onboardingStep, indexManager: courseIndex)
+        mode: mode, onboardingStep: onboardingStep,
+        probeScreenCaptureOnAppear: probeScreenCapture, indexManager: courseIndex)
       controller.onSave = { [weak self] newValue, key, requestAccess, tab in
         try self?.commit(newValue, key: key, requestAccess: requestAccess, returnTab: tab)
       }
@@ -1194,8 +1204,14 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
     let display = settings.display
     return Task {
       try Task.checkCancellation()
-      if let region { return try await regionCapture(region) }
-      return try await capture(display)
+      let data: Data
+      if let region {
+        data = try await regionCapture(region)
+      } else {
+        data = try await capture(display)
+      }
+      setup.markScreenCaptureVerified()
+      return data
     }
   }
 
@@ -1570,7 +1586,10 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
       let call = makeRecorder(interrupted)
       let source = settings.source
       audio = call
-      start = { try await call.start(bundleID: source) }
+      start = { [weak self] in
+        try await call.start(bundleID: source)
+        self?.setup.markScreenCaptureVerified()
+      }
     }
     panel.present()
     menu()

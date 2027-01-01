@@ -261,7 +261,7 @@ export const settings: SettingsState = {
       'calculations for math problems.',
   },
   hasUnsavedChanges: false, hasStoredApiKey: false, codexInstalled: true, providerDisplay: 'Codex', screenAllowed: true,
-  screenRequested: false, micStatus: 'allowed',
+  screenRequested: false, screenCaptureStatus: 'verified', micStatus: 'allowed',
   audioSources: [
     { id: 'system', label: 'All system audio' }, { id: 'ru.keepcoder.Telegram', label: 'Telegram' },
     { id: 'com.microsoft.teams2', label: 'Microsoft Teams' }, { id: 'com.google.Chrome', label: 'Google Chrome' },

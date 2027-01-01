@@ -488,18 +488,25 @@ extension Assistant {
 
         // Verify Onboarding UI, upfront Screen + Microphone permissions, version, and relaunch flag.
         var mockScreen = false
+        var mockProbeResult = true
+        var probeCallCount = 0
         var mockMic: SetupStatus.MicAccess = .notDetermined
         var openedScreenPrefs = false
         var relaunched = false
         let savedCheckAccess = setup.checkAccess
         let savedPromptAccess = setup.promptForAccess
         let savedOpenScreen = setup.openScreenSettings
+        let savedProbeCapture = setup.probeCaptureAccess
         let savedCheckMic = setup.checkMicStatus
         let savedReqMic = setup.requestMicAccess
         let savedRelaunch = relaunchHandler
         setup.checkAccess = { mockScreen }
         setup.promptForAccess = {}
         setup.openScreenSettings = { openedScreenPrefs = true }
+        setup.probeCaptureAccess = {
+          probeCallCount += 1
+          return mockProbeResult
+        }
         setup.checkMicStatus = { mockMic }
         setup.requestMicAccess = { completion in
           mockMic = .allowed
@@ -507,6 +514,7 @@ extension Assistant {
         }
         relaunchHandler = { relaunched = true }
         setup.requested = false
+        setup.screenCaptureStatus = .idle
         UserDefaults.standard.removeObject(forKey: Self.onboardingCompletedKey)
         UserDefaults.standard.removeObject(forKey: Self.reopenAfterPermissionKey)
         prefs?.close()
@@ -562,19 +570,52 @@ extension Assistant {
         try await waitWeb(
           onboardingWeb,
           "return (document.querySelector('[data-testid=\"onboarding-step\"]')?.textContent ?? '').includes('1 of 2');")
-        // Now simulate the post-relaunch onboarding state: Screen already allowed, Mic notDetermined.
+        // Simulate post-relaunch onboarding: Screen TCC enabled, macOS 15 direct-capture probe runs automatically.
         onboardingWin.close()
         mockScreen = true
+        mockProbeResult = false
+        probeCallCount = 0
         mockMic = .notDetermined
-        openSettingsWindow(mode: "onboarding", initialTab: "overview", forceActivate: false)
+        setup.screenCaptureStatus = .idle
+        openSettingsWindow(
+          mode: "onboarding", initialTab: "overview", forceActivate: false,
+          probeScreenCapture: true)
         guard let onboardingWin2 = prefs, let onboardingCtrl2 = settingsController else {
           throw CocoaError(.coderInvalidValue)
         }
         onboardingCtrl2.onboardingAutoAdvanceDelayMs = 80
+        onboardingCtrl2.screenCaptureProbeDelayMs = 20
         let onboardingWeb2 = onboardingCtrl2.web
+        let frontBeforeDeclinedProbe = onboardingCtrl2.bringToFrontCount
+        // When user declines the macOS 15 direct-capture prompt (Open System Settings), show Confirm Access without stealing focus.
         try await waitWeb(
           onboardingWeb2,
-          "return (document.querySelector('[data-testid=\"onboarding-step\"]')?.textContent ?? '').includes('1 of 2');")
+          "return (document.querySelector('[data-testid=\"screen-access\"]')?.textContent ?? '').includes('Confirm Access');")
+        try check(
+          probeCallCount == 1 && setup.screenCaptureStatus == .needsConfirmation
+            && onboardingCtrl2.bringToFrontCount == frontBeforeDeclinedProbe,
+          "declined ScreenCaptureKit probe shows Confirm Access without stealing System Settings focus")
+        // Reopening the existing onboarding window after decline must not auto-reprompt.
+        openSettingsWindow(
+          mode: "onboarding", initialTab: "overview", onboardingStep: "permissions",
+          forceActivate: false, probeScreenCapture: true)
+        try await Task.sleep(for: .milliseconds(80))
+        try check(
+          probeCallCount == 1 && setup.screenCaptureStatus == .needsConfirmation,
+          "reopening existing onboarding window after decline does not auto-reprompt")
+        // Clicking Confirm Access retries the probe; when allowed, it restores focus and marks Screen Allowed.
+        mockProbeResult = true
+        try await waitWeb(
+          onboardingWeb2,
+          "return await webkit.messageHandlers.lumaSettings.postMessage({type:'requestScreenAccess'});")
+        try await waitWeb(
+          onboardingWeb2,
+          "return (document.querySelector('[data-testid=\"screen-access\"]')?.textContent ?? '').includes('Allowed');")
+        try check(
+          probeCallCount == 2 && setup.screenCaptureStatus == .verified
+            && onboardingCtrl2.bringToFrontCount > frontBeforeDeclinedProbe,
+          "Confirm Access verifies direct screen capture and restores window focus")
+        // Now granting Microphone completes onboarding permissions and auto-advances to step 2.
         let frontBeforeFinalMic = onboardingCtrl2.bringToFrontCount
         try await waitWeb(
           onboardingWeb2,
@@ -585,7 +626,7 @@ extension Assistant {
         try check(
           onboardingWin2.isVisible && onboardingCtrl2.bringToFrontCount > frontBeforeFinalMic,
           "granting final microphone permission keeps onboarding in front and advances to step 2")
-        // Clicking Back to step 1 when both permissions are already allowed must stay on step 1.
+        // Clicking Back to step 1 when both permissions are already verified must stay on step 1.
         try await waitWeb(
           onboardingWeb2,
           "return await webkit.messageHandlers.lumaSettings.postMessage({type:'setOnboardingStep',step:'permissions'});")
@@ -614,8 +655,29 @@ extension Assistant {
           onboardingWeb2,
           "return (document.querySelector('[data-testid=\"onboarding-step\"]')?.textContent ?? '').includes('2 of 2');")
         try check(true, "reopening onboarding while in settings mode switches back to onboarding")
-        // Polling a System Settings permission grant updates step 2 without stealing focus.
+        // Post-relaunch when Mic is already allowed and Screen TCC is granted: auto-probe verifies ScreenCaptureKit and advances straight to step 2.
         onboardingWin2.close()
+        setup.screenCaptureStatus = .idle
+        mockScreen = true
+        mockMic = .allowed
+        mockProbeResult = true
+        let probesBeforeAutoAdvance = probeCallCount
+        openSettingsWindow(
+          mode: "onboarding", initialTab: "overview", forceActivate: false,
+          probeScreenCapture: true)
+        guard let onboardingWinAuto = prefs, let onboardingCtrlAuto = settingsController else {
+          throw CocoaError(.coderInvalidValue)
+        }
+        onboardingCtrlAuto.onboardingAutoAdvanceDelayMs = 40
+        onboardingCtrlAuto.screenCaptureProbeDelayMs = 20
+        try await waitWeb(
+          onboardingCtrlAuto.web,
+          "return (document.querySelector('[data-testid=\"onboarding-step\"]')?.textContent ?? '').includes('2 of 2');")
+        try check(
+          probeCallCount == probesBeforeAutoAdvance + 1 && setup.screenCaptureStatus == .verified,
+          "post-relaunch ScreenCaptureKit auto-probe advances straight to step 2 when mic is already allowed")
+        // Polling a System Settings permission grant updates step 2 without stealing focus.
+        onboardingWinAuto.close()
         mockScreen = true
         mockMic = .denied
         openSettingsWindow(mode: "onboarding", initialTab: "overview", forceActivate: false)
@@ -635,7 +697,7 @@ extension Assistant {
         try check(
           onboardingCtrlPoll.bringToFrontCount == frontBeforePollGrant,
           "permission poll advances to step 2 without stealing focus from System Settings")
-        // Opening onboarding when both permissions are already allowed starts directly on step 2.
+        // Opening onboarding when both permissions are already verified starts directly on step 2.
         onboardingWinPoll.close()
         openSettingsWindow(
           mode: "onboarding", initialTab: "overview", onboardingStep: "provider",
@@ -693,10 +755,12 @@ extension Assistant {
         setup.checkAccess = savedCheckAccess
         setup.promptForAccess = savedPromptAccess
         setup.openScreenSettings = savedOpenScreen
+        setup.probeCaptureAccess = savedProbeCapture
         setup.checkMicStatus = savedCheckMic
         setup.requestMicAccess = savedReqMic
         relaunchHandler = savedRelaunch
         setup.requested = false
+        setup.screenCaptureStatus = .idle
         setup.refreshAccess()
         UserDefaults.standard.removeObject(forKey: Self.reopenAfterPermissionKey)
         try? Credentials.delete("https://example.org/v1")

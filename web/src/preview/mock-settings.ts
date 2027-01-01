@@ -18,7 +18,7 @@ export class MockSettings {
       'folders-empty': 'research', 'folders-indexing': 'research', 'folders-partial': 'research' } as const
     this.state.activeTab = tabs[this.step as keyof typeof tabs] ?? 'overview'
     if (this.step === 'api') Object.assign(this.state.draft, { api: true })
-    if (this.step === 'access') Object.assign(this.state, { screenAllowed: false, micStatus: 'notDetermined' })
+    if (this.step === 'access') Object.assign(this.state, { screenAllowed: false, screenCaptureStatus: 'idle', micStatus: 'notDetermined' })
     if (this.step.startsWith('setup')) this.setup()
     if (this.step === 'conflict') this.slot('askScreen', { unavailable: true })
     if (this.step === 'shortcuts') this.slot('askScreen', { tested: true })
@@ -32,11 +32,11 @@ export class MockSettings {
   }
 
   private setup() {
-    Object.assign(this.state, { mode: 'onboarding', screenAllowed: false, micStatus: 'notDetermined' })
+    Object.assign(this.state, { mode: 'onboarding', screenAllowed: false, screenCaptureStatus: 'idle', micStatus: 'notDetermined' })
     if (this.step === 'setup-waiting') this.state.screenRequested = true
-    if (this.step === 'setup-mic') Object.assign(this.state, { screenAllowed: true, micStatus: 'denied' })
+    if (this.step === 'setup-mic') Object.assign(this.state, { screenAllowed: true, screenCaptureStatus: 'verified', micStatus: 'denied' })
     if (this.step === 'setup-provider' || this.step === 'setup-api') {
-      Object.assign(this.state, { onboardingStep: 'provider', screenAllowed: true, micStatus: 'allowed' })
+      Object.assign(this.state, { onboardingStep: 'provider', screenAllowed: true, screenCaptureStatus: 'verified', micStatus: 'allowed' })
     }
     if (this.step === 'setup-api') Object.assign(this.state.draft, { api: true, base: 'https://llm.example.com/v1' })
   }
@@ -172,10 +172,19 @@ export class MockSettings {
         break
       }
       case 'retryShortcuts': state.shortcuts = state.shortcuts.map(item => ({ ...item, unavailable: false })); break
-      case 'requestScreenAccess': Object.assign(state, state.screenRequested ? { screenAllowed: true } : { screenRequested: true }); break
+      case 'requestScreenAccess':
+        Object.assign(
+          state,
+          state.screenAllowed
+            ? { screenCaptureStatus: 'verified' }
+            : state.screenRequested
+              ? { screenAllowed: true, screenCaptureStatus: 'verified' }
+              : { screenRequested: true },
+        )
+        break
       case 'requestMicAccess': state.micStatus = 'allowed'; break
       case 'relaunchApp':
-        Object.assign(state, { screenAllowed: true })
+        Object.assign(state, { screenAllowed: true, screenCaptureStatus: 'verified' })
         this.notify('Slipglass restarted and opened here again.')
         break
       case 'setOnboardingStep': Object.assign(state, { onboardingStep: command.step, statusMessage: null, statusIsError: false }); break

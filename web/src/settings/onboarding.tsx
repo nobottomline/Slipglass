@@ -30,13 +30,14 @@ const Lead = ({ children }: { children: string }) => <p className="px-3.5 text-s
 function Permissions({ state, unsaved }: { state: SettingsState; unsaved: boolean }) {
   const [confirmScreen, setConfirmScreen] = useState(false)
   const requestScreen = () => { void sendSettings({ type: 'requestScreenAccess' }) }
+  const screenReady = state.screenAllowed && state.screenCaptureStatus === 'verified'
   return <>
     <Lead>Grant access once so shortcuts work right away.</Lead>
     {/* Tall enough for the longest text, so a granted permission does not move the next row. */}
     <Group className="[&>*]:min-h-[68px]">
       <ScreenAccess state={state} copy={SCREEN} primary unsaved={unsaved}
-        onRequest={() => { if (unsaved) setConfirmScreen(true); else requestScreen() }} />
-      <MicAccess state={state} unsaved={unsaved} primary={state.screenAllowed} />
+        onRequest={() => { if (!state.screenAllowed && unsaved) setConfirmScreen(true); else requestScreen() }} />
+      <MicAccess state={state} unsaved={unsaved} primary={screenReady} />
     </Group>
     <Note>Nothing is captured in the background. Screenshots and audio are only sent when you capture, send, or transcribe.</Note>
     <AlertDialog open={confirmScreen} onOpenChange={setConfirmScreen}>

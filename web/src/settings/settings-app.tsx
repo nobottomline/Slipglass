@@ -52,7 +52,7 @@ function Preferences({ state, apiKey, onApiKey: setApiKey }: { state: SettingsSt
   const save = () => { if (state.screenAllowed) void commit(false); else setAsking(true) }
   // Leaving for System Settings can restart the app, so unsaved edits go first.
   const access = () => {
-    if (state.hasUnsavedChanges || apiKey) setAsking(true)
+    if (!state.screenAllowed && (state.hasUnsavedChanges || apiKey)) setAsking(true)
     else void sendSettings({ type: 'requestScreenAccess' })
   }
 

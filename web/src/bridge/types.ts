@@ -219,6 +219,7 @@ export type PanelCommand =
 export type SettingsTab = 'overview' | 'answers' | 'research' | 'shortcuts' | 'sharing';
 export type SettingsMode = 'onboarding' | 'settings';
 export type OnboardingStep = 'permissions' | 'provider';
+export type ScreenCaptureStatus = 'idle' | 'confirming' | 'needsConfirmation' | 'verified';
 export type MicAccessStatus = 'allowed' | 'notDetermined' | 'denied';
 export type ReasoningEffort = 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 export type SharingMode = 'manual' | 'zoom' | 'always';
@@ -273,6 +274,7 @@ export interface SettingsState {
   providerDisplay: string;
   screenAllowed: boolean;
   screenRequested: boolean;
+  screenCaptureStatus: ScreenCaptureStatus;
   micStatus: MicAccessStatus;
   availableEfforts: ReasoningEffort[];
   effortsLoading: boolean;

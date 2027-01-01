@@ -543,3 +543,14 @@ Preserve every trust boundary and desktop invariant:
   Keychain entries while writing new entries to `com.greatlove.slipglass.provider`.
   `script/build_and_run.sh` automatically selects an installed `Apple Development`
   certificate so macOS TCC permissions persist across rebuilds.
+- **macOS 15 ScreenCaptureKit onboarding probe and focus recovery:**
+  macOS 15 Sequoia splits screen and system audio permission into two prompts:
+  the System Settings TCC switch (`CGRequestScreenCaptureAccess`) and a second
+  `replayd` direct-capture confirmation ("bypass the system private window
+  picker") triggered on the first `ScreenCaptureKit` capture. Once TCC screen
+  access is enabled during onboarding (or post-restart permission recovery),
+  `ScreenInput.probeCaptureAccess()` performs a discarded 2×2 local
+  `SCScreenshotManager.captureImage` probe so the user approves direct capture
+  during setup rather than on their first shortcut press. Accessory windows are
+  explicitly brought back to the front after modal TCC/`replayd` alerts dismiss,
+  while background permission polling never steals focus from System Settings.

@@ -1,6 +1,7 @@
 import AppKit
 import AVFoundation
 import KeyboardShortcuts
+import LumaCore
 
 @MainActor
 final class SetupStatus: ObservableObject {
@@ -13,8 +14,16 @@ final class SetupStatus: ObservableObject {
     case denied
   }
 
+  enum ScreenCaptureStatus: String {
+    case idle
+    case confirming
+    case needsConfirmation
+    case verified
+  }
+
   let shortcuts = GlobalShortcuts()
   private var editing = false
+  private var activeCaptureProbe: Task<Bool, Never>?
   private(set) var lastPress: String?
   func received(_ name: Name) {
     guard let label = labels[name] else { return }
@@ -29,12 +38,18 @@ final class SetupStatus: ObservableObject {
 
   @Published var screenAllowed = false
   @Published var requested = false
+  @Published var screenCaptureStatus: ScreenCaptureStatus = .idle
   @Published var micStatus: MicAccess = .notDetermined
   @Published var tested: Name?
   @Published private(set) var unavailable = Set<Name>()
   @Published private(set) var labels = [Name: String]()
   var checkAccess: () -> Bool = { CGPreflightScreenCaptureAccess() }
   var promptForAccess: () -> Void = { _ = CGRequestScreenCaptureAccess() }
+  var probeCaptureAccess: () async -> Bool = { await ScreenInput.probeCaptureAccess() }
+
+  var screenReadyForOnboarding: Bool {
+    screenAllowed && screenCaptureStatus == .verified
+  }
   var openScreenSettings: () -> Void = {
     if let url = URL(
       string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")
@@ -73,7 +88,42 @@ final class SetupStatus: ObservableObject {
 
   func refreshAccess() {
     screenAllowed = checkAccess()
+    if !screenAllowed {
+      screenCaptureStatus = .idle
+    }
     micStatus = checkMicStatus()
+  }
+
+  func markScreenCaptureVerified() {
+    guard screenAllowed, screenCaptureStatus != .verified else { return }
+    screenCaptureStatus = .verified
+    changed?()
+  }
+
+  func verifyScreenCapture() async -> Bool {
+    refreshAccess()
+    guard screenAllowed else { return false }
+    if screenCaptureStatus == .verified { return true }
+    if let activeCaptureProbe {
+      return await activeCaptureProbe.value
+    }
+    screenCaptureStatus = .confirming
+    changed?()
+    let task = Task<Bool, Never> { @MainActor [weak self] in
+      guard let self else { return false }
+      let allowed = await self.probeCaptureAccess()
+      self.activeCaptureProbe = nil
+      self.refreshAccess()
+      if !self.screenAllowed {
+        self.screenCaptureStatus = .idle
+      } else {
+        self.screenCaptureStatus = allowed ? .verified : .needsConfirmation
+      }
+      self.changed?()
+      return allowed && self.screenAllowed
+    }
+    activeCaptureProbe = task
+    return await task.value
   }
 
   func requestAccess() {

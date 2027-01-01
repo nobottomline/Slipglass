@@ -117,6 +117,34 @@ import AudioToolbox
     try await capture(display: true, region: region)
   }
 
+  /// Triggers macOS 15's ScreenCaptureKit direct-access confirmation ("bypass the
+  /// system private window picker") using a minimal 2x2 frame that is immediately
+  /// discarded and never stored or transmitted.
+  public static func probeCaptureAccess() async -> Bool {
+    guard CGPreflightScreenCaptureAccess() else { return false }
+    do {
+      let content = try await SCShareableContent.excludingDesktopWindows(
+        true, onScreenWindowsOnly: true)
+      try Task.checkCancellation()
+      guard let display = content.displays.first else { return false }
+      let own = content.applications.filter {
+        $0.processID == getpid() || $0.bundleIdentifier == Bundle.main.bundleIdentifier
+      }
+      let filter = SCContentFilter(display: display, excludingApplications: own, exceptingWindows: [])
+      let width = min(2, max(1, Int(display.width)))
+      let height = min(2, max(1, Int(display.height)))
+      let config = SCStreamConfiguration()
+      config.sourceRect = CGRect(x: 0, y: 0, width: width, height: height)
+      config.width = width
+      config.height = height
+      config.showsCursor = false
+      _ = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+      return true
+    } catch {
+      return false
+    }
+  }
+
   private static func capture(display: Bool, region: Region?) async throws -> Data {
     guard CGPreflightScreenCaptureAccess() else {
       throw AssistantError("Allow screen recording for Slipglass in System Settings.")
@@ -128,8 +156,14 @@ import AudioToolbox
     let screenID = region?.displayID ??
       (pointerDisplay?.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID)
     guard display || windowID != nil else { throw unavailable }
-    let content = try await SCShareableContent.excludingDesktopWindows(
-      false, onScreenWindowsOnly: true)
+    let content: SCShareableContent
+    do {
+      content = try await SCShareableContent.excludingDesktopWindows(
+        false, onScreenWindowsOnly: true)
+    } catch let error as SCStreamError where error.code == .userDeclined {
+      throw AssistantError(
+        "Allow Slipglass to access your screen and system audio when prompted by macOS.")
+    }
     try Task.checkCancellation()
     let filter: SCContentFilter
     if let windowID {
@@ -152,8 +186,14 @@ import AudioToolbox
     if let region, !region.isCurrent { throw unavailable }
     let config = try configuration(size: filter.contentRect.size,
       pixelScale: CGFloat(filter.pointPixelScale), region: region)
-    let image = try await SCScreenshotManager.captureImage(
-      contentFilter: filter, configuration: config)
+    let image: CGImage
+    do {
+      image = try await SCScreenshotManager.captureImage(
+        contentFilter: filter, configuration: config)
+    } catch let error as SCStreamError where error.code == .userDeclined {
+      throw AssistantError(
+        "Allow Slipglass to access your screen and system audio when prompted by macOS.")
+    }
     try Task.checkCancellation()
     if let region, !region.isCurrent { throw unavailable }
     if let windowID, target() != windowID { throw unavailable }
@@ -320,8 +360,14 @@ private final class AudioOutput: NSObject, SCStreamOutput, SCStreamDelegate,
       isSystem
         ? "Could not capture system audio. Allow Screen & System Audio Recording in System Settings."
         : "Open the selected app or switch Call audio to All system audio in Settings.")
-    let content = try await SCShareableContent.excludingDesktopWindows(
-      true, onScreenWindowsOnly: false)
+    let content: SCShareableContent
+    do {
+      content = try await SCShareableContent.excludingDesktopWindows(
+        true, onScreenWindowsOnly: false)
+    } catch let error as SCStreamError where error.code == .userDeclined {
+      throw AssistantError(
+        "Allow Slipglass to access your screen and system audio when prompted by macOS.")
+    }
     guard !cancelled, !Task.isCancelled else { throw CancellationError() }
     guard let display = content.displays.first else { throw unavailable }
     let filter: SCContentFilter
@@ -358,6 +404,10 @@ private final class AudioOutput: NSObject, SCStreamOutput, SCStreamDelegate,
       try await source.startCapture()
       guard !cancelled, !Task.isCancelled else { throw CancellationError() }
       stream = source
+    } catch let error as SCStreamError where error.code == .userDeclined {
+      try? await source.stopCapture()
+      throw AssistantError(
+        "Allow Slipglass to access your screen and system audio when prompted by macOS.")
     } catch {
       try? await source.stopCapture()
       throw error
