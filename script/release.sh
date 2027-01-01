@@ -21,7 +21,7 @@ while [[ $# -gt 0 ]]; do
       cat <<'EOF'
 Usage: ./script/release.sh [options]
 
-Builds a signed release archive (.zip), installer (.dmg), and Sparkle 2 appcast.xml
+Builds a signed, styled macOS installer (.dmg) and Sparkle 2 appcast.xml
 under dist/release/.
 
 Options:
@@ -110,16 +110,10 @@ trap 'rm -rf "$stage"' EXIT
 app="$stage/Slipglass.app"
 ditto dist/Slipglass.app "$app"
 
-zip_name="Slipglass-${version}.zip"
 dmg_name="Slipglass-${version}.dmg"
-zip_path="$out_dir/$zip_name"
 dmg_path="$out_dir/$dmg_name"
+notary_zip="$stage/Slipglass-notary.zip"
 appcast_path="$out_dir/appcast.xml"
-
-build_zip() {
-  rm -f "$zip_path"
-  ditto -c -k --sequesterRsrc --keepParent "$app" "$zip_path"
-}
 
 build_dmg() {
   rm -f "$dmg_path"
@@ -147,18 +141,17 @@ build_dmg() {
   fi
 }
 
-build_zip
-
 if [[ -n "$notary_profile" ]]; then
   if [[ "$is_developer_id" -ne 1 ]]; then
     echo "Error: Notarization requires a Developer ID Application certificate." >&2
     exit 1
   fi
-  echo "Submitting $zip_name for Apple notarization..."
-  xcrun notarytool submit "$zip_path" --keychain-profile "$notary_profile" --wait
+  echo "Submitting Slipglass.app for Apple notarization..."
+  ditto -c -k --sequesterRsrc --keepParent "$app" "$notary_zip"
+  xcrun notarytool submit "$notary_zip" --keychain-profile "$notary_profile" --wait
   xcrun stapler staple "$app"
   xcrun stapler validate "$app"
-  build_zip
+  rm -f "$notary_zip"
 fi
 
 build_dmg
@@ -183,9 +176,9 @@ if [[ -n "$sparkle_key_file" ]]; then
   sign_args=(--ed-key-file "$sparkle_key_file")
 fi
 
-ed_sig=$("$sign_update" "${sign_args[@]}" -p "$zip_path")
-"$sign_update" "${sign_args[@]}" --verify "$zip_path" "$ed_sig" >/dev/null
-swift - "$public_key" "$ed_sig" "$zip_path" <<'SWIFT'
+ed_sig=$("$sign_update" "${sign_args[@]}" -p "$dmg_path")
+"$sign_update" "${sign_args[@]}" --verify "$dmg_path" "$ed_sig" >/dev/null
+swift - "$public_key" "$ed_sig" "$dmg_path" <<'SWIFT'
 import CryptoKit
 import Foundation
 
@@ -200,12 +193,12 @@ else {
   exit(1)
 }
 SWIFT
-zip_length=$(stat -f%z "$zip_path")
+dmg_length=$(stat -f%z "$dmg_path")
 pub_date=$(LC_ALL=C date -u "+%a, %d %b %Y %H:%M:%S +0000")
-download_url="https://github.com/${repo}/releases/download/v${version}/${zip_name}"
+download_url="https://github.com/${repo}/releases/download/v${version}/${dmg_name}"
 notes_url="https://github.com/${repo}/releases/tag/v${version}"
 
-python3 - "$version" "$build_number" "$min_os" "$pub_date" "$download_url" "$notes_url" "$ed_sig" "$zip_length" "$appcast_path" <<'PY'
+python3 - "$version" "$build_number" "$min_os" "$pub_date" "$download_url" "$notes_url" "$ed_sig" "$dmg_length" "$appcast_path" <<'PY'
 import html, os, re, sys
 
 version, build, min_os, pub_date, download_url, notes_url, ed_sig, length, out_path = sys.argv[1:]
@@ -257,9 +250,9 @@ PY
 
 echo ""
 echo "Release artifacts ready in dist/release/:"
-ls -lh "$zip_path" "$dmg_path" "$appcast_path"
+ls -lh "$dmg_path" "$appcast_path"
 echo "Binary architectures: $(lipo -archs "$app/Contents/MacOS/Slipglass")"
 echo "EdDSA signature verified: OK"
 echo ""
 echo "Next step (when ready to publish):"
-echo "  gh release create v${version} dist/release/${dmg_name} dist/release/${zip_name} dist/release/appcast.xml --title \"Slipglass ${version}\" --generate-notes"
+echo "  gh release create v${version} dist/release/${dmg_name} dist/release/appcast.xml --title \"Slipglass ${version}\" --generate-notes"

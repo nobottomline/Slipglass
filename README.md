@@ -68,7 +68,7 @@ You’ll need macOS 15 or later, Swift 6.2 or later with the macOS SDK, Node.js 
 ./script/build_and_run.sh
 ```
 
-To package a Universal signed release (`.dmg`, `.zip`, and Sparkle `appcast.xml`):
+To package a Universal signed release (`.dmg` and Sparkle `appcast.xml`):
 
 ```sh
 ./script/release.sh --notary-profile <notarytool-keychain-profile>

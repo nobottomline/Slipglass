@@ -563,7 +563,7 @@ Preserve every trust boundary and desktop invariant:
   alongside GitHub Releases (`nobottomline/Slipglass`). Background update checks
   are deferred while onboarding, screen-sharing compatibility, or audio
   recording is active, and manual checks activate the accessory app cleanly so
-  Sparkle's update sheet appears in front. `script/release.sh` packages
-  Universal (`arm64` + `x86_64`) `.zip` and `.dmg` artifacts, notarizes and
-  staples them when configured, signs the archive with EdDSA, and writes
-  `appcast.xml`.
+  Sparkle's update sheet appears in front. `script/release.sh` packages a
+  Universal (`arm64` + `x86_64`) `.dmg` installer (via `dmgbuild`), notarizes
+  and staples both `Slipglass.app` and the `.dmg` when configured, signs the
+  `.dmg` with EdDSA, and writes `appcast.xml` pointing directly to the `.dmg`.
