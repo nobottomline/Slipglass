@@ -112,7 +112,8 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
     let activePages: [Data] =
       isStreamingQuick ? (pendingQuestion?.images ?? draftImages) : []
     let retainedImages = Set(
-      history.flatMap { $0.question.images } + activePages + draftImages)
+      history.flatMap { $0.question.images } + activePages + draftImages
+        + (research?.retainedImages ?? []))
 
     let quickMessages = history.enumerated().map { idx, exchange in
       QuickMessagePayload(
@@ -186,7 +187,7 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
       PanelStatePayload(
         layout: layout,
         quick: quickPayload,
-        research: research?.payload()
+        research: research?.payload(retaining: retainedImages)
       )
     )
   }

@@ -71,14 +71,14 @@ interface TurnProps {
 }
 
 const Turn = memo(function Turn({ message, index, running, locked, courseOnly, onOpen }: TurnProps) {
-  const { question, attachmentNames, answer, steps, sources } = message
+  const { question, previews, attachmentNames, answer, steps, sources } = message
   const citations = useMemo(() => ({ sources, courseOnly }), [sources, courseOnly])
   const open = (at: number, from: HTMLElement) => { if (sources[at]) onOpen(selectPage(sources[at], index, from)) }
-  const asked = !!question || attachmentNames.length > 0
-  return <section data-turn={index} data-testid="turn" className="mt-7 flex-none first:mt-0">
-    <Prompt size="report" text={question} files={attachmentNames} locked={locked}
+  const asked = !!question || previews.length > 0 || attachmentNames.length > 0
+  return <section data-turn={index} data-testid="turn" className="mt-6 flex-none first:mt-0">
+    <Prompt size="report" text={question} previews={previews} files={previews.length ? [] : attachmentNames} locked={locked}
       onCopy={running ? undefined : () => act(index, 'copyPrompt')} onEdit={() => act(index, 'edit')} />
-    <div className={cn(asked && 'mt-3')}>
+    <div className={cn(asked && 'mt-2')}>
       <Work steps={steps} running={running} />
       <div className="h-1.5" />
       <Answer text={answer} live={running ? streams.research : undefined} citations={citations} onSource={open} />
@@ -169,7 +169,7 @@ export function ResearchPane({ research, split, viewer, closing, onView, onBack,
   const field = useRef<HTMLTextAreaElement>(null) as RefObject<HTMLTextAreaElement | null>
   const draft = useDraft(research.draft, research.draftRevision, pushDraft, field)
   const submitting = useRef(false)
-  const { messages, phase, folderName, subject, mic, attachments } = research
+  const { messages, phase, folderName, subject, mic, attachments, attachmentPreviews } = research
 
   const first = !messages.length
   const recording = !!mic?.active
@@ -202,7 +202,7 @@ export function ResearchPane({ research, split, viewer, closing, onView, onBack,
   return <>
     <div className="absolute inset-0" inert={!!viewer && !closing}>
       <main ref={scroll} data-testid="research-thread" className="thread">
-        <div className="thread-inner pr-[9px] pl-[18px]">
+        <div className="thread-inner">
           {(subject || folderName) && <div className="mb-4 shrink-0 rounded-[12px] bg-hover py-0.5 pr-1.5 pl-3">
             {subject && <div className="context flex h-[34px] items-center gap-2 text-soft" data-testid="context">
               <MessageSquareText size={15} strokeWidth={1.75} className="shrink-0 text-faint" aria-hidden />
@@ -233,14 +233,23 @@ export function ResearchPane({ research, split, viewer, closing, onView, onBack,
             attachLabel={first && !folderName ? 'Attach images or documents' : 'Attach images'} attachDisabled={busy}
             onAttach={() => sendPanel({ type: 'research.attach' })}
             attachments={attachments.length > 0 && <div data-testid="attachments"
-              className="attachments flex gap-1.5 overflow-x-auto px-1.5 pt-1.5 pb-1.5 [scrollbar-width:none]">
-              {attachments.map((name, index) => <span key={index}
-                className="flex h-[26px] max-w-[200px] shrink-0 items-center gap-1.5 rounded-[9px] bg-hover pr-1 pl-2 text-sm text-ink">
-                <Image size={13} strokeWidth={1.75} className="shrink-0 text-faint" aria-hidden />
-                <span className="truncate">{name}</span>
-                <RemoveButton label={`Remove ${name}`} disabled={locked} className="text-faint hover:bg-press hover:text-ink active:bg-edge"
-                  onClick={() => sendPanel({ type: 'research.detach', index })} />
-              </span>)}
+              className={cn('attachments flex overflow-x-auto [scrollbar-width:none]',
+                attachmentPreviews.length > 0 ? 'gap-2.5 px-1.5 pt-2 pb-1.5' : 'gap-1.5 px-1.5 pt-1.5 pb-1.5')}>
+              {attachmentPreviews.length > 0
+                ? attachmentPreviews.map((image, index) => <div key={image.id} className="relative shrink-0">
+                  <img src={'data:image/jpeg;base64,' + image.preview} alt={attachments[index] ?? `Attachment ${index + 1}`} draggable={false}
+                    className="h-12 w-[72px] rounded-[8px] bg-fill object-cover object-top shadow-[0_0_0_0.5px_var(--color-edge)]" />
+                  <RemoveButton label={`Remove ${attachments[index] ?? `attachment ${index + 1}`}`} disabled={locked}
+                    className="absolute -top-1.5 -right-1.5 bg-ink text-sheet active:bg-soft"
+                    onClick={() => sendPanel({ type: 'research.detach', index })} />
+                </div>)
+                : attachments.map((name, index) => <span key={index}
+                  className="flex h-[26px] max-w-[200px] shrink-0 items-center gap-1.5 rounded-[9px] bg-hover pr-1 pl-2 text-sm text-ink">
+                  <Image size={13} strokeWidth={1.75} className="shrink-0 text-faint" aria-hidden />
+                  <span className="truncate">{name}</span>
+                  <RemoveButton label={`Remove ${name}`} disabled={locked} className="text-faint hover:bg-press hover:text-ink active:bg-edge"
+                    onClick={() => sendPanel({ type: 'research.detach', index })} />
+                </span>)}
             </div>} />
         </Capsule>
       </Dock>

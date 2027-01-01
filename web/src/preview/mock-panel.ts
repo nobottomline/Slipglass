@@ -257,10 +257,11 @@ export class MockPanel {
     const { research } = this.state
     if (!research || !['ready', 'done'].includes(research.phase)) return false
     const message = researchMessage(prior?.id ?? uid(), prior?.question ?? text.trim(), '', {
+      previews: prior?.previews ?? research.attachmentPreviews.map(item => item.preview),
       attachmentNames: prior?.attachmentNames ?? research.attachments, selected: prior ? prior.count : 0, count: prior ? prior.count + 1 : 1,
     })
     this.research({
-      phase: 'running', error: null, stoppedPrompt: '', attachments: [], messages: [...research.messages, message],
+      phase: 'running', error: null, stoppedPrompt: '', attachments: [], attachmentPreviews: [], messages: [...research.messages, message],
       anchorIndex: prior ? research.messages.length : -1,
       ...(!prior && { draft: '', draftRevision: research.draftRevision + 1 }),
     })
@@ -320,7 +321,9 @@ export class MockPanel {
     if (action === 'edit') {
       this.research({
         messages: research.messages.slice(0, index), phase: index ? 'done' : 'ready', draft: message.question,
-        draftRevision: research.draftRevision + 1, restoreMode: 'edit', restoredText: message.question, attachments: message.attachmentNames,
+        draftRevision: research.draftRevision + 1, restoreMode: 'edit', restoredText: message.question,
+        attachments: message.attachmentNames,
+        attachmentPreviews: message.previews.map(preview => ({ id: uid(), preview })),
       })
       this.push()
     } else if (action === 'retry') {
@@ -454,12 +457,20 @@ export class MockPanel {
         this.research({ phase: 'ready', folderName: '', folderCount: '', error: null, webSearchEnabled: true })
         this.push()
         return true
-      case 'research.attach':
-        this.research({ attachments: [...research.attachments, `Entry sheet ${research.attachments.length + 1}.png`] })
+      case 'research.attach': {
+        const n = research.attachments.length + 1
+        this.research({
+          attachments: [...research.attachments, `Entry sheet ${n}.png`],
+          attachmentPreviews: [...research.attachmentPreviews, { id: uid(), preview: problemPage(n, 'K = 7x − 2y + 13') }],
+        })
         this.push()
         return true
+      }
       case 'research.detach':
-        this.research({ attachments: research.attachments.filter((_, i) => i !== command.index) })
+        this.research({
+          attachments: research.attachments.filter((_, i) => i !== command.index),
+          attachmentPreviews: research.attachmentPreviews.filter((_, i) => i !== command.index),
+        })
         this.push()
         return true
       case 'research.micStart': this.dictateResearch(); return true

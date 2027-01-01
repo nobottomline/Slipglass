@@ -423,5 +423,6 @@ Preserve every trust boundary and desktop invariant:
   the default in `script/build_and_run.sh`.
 - The UI adopts the layered Focus spatial design: elevated reading sheets over
   a recessed workspace tray, detached floating composer/recording capsule,
-  collapsed single-line prior turns, and sidebar-driven Settings with native
-  dropdown controls (no schematic illustrations or endpoint presets).
+  right-aligned minimalist user prompt bubbles with image thumbnails in both
+  Quick and Research, and sidebar-driven Settings with native dropdown controls
+  (no schematic illustrations or endpoint presets).

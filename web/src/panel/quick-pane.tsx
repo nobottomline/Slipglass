@@ -1,6 +1,5 @@
 import { BookOpen, BookOpenCheck, CircleAlert, Globe, Minus, RotateCw, SlidersHorizontal, SquarePen } from 'lucide-react'
-import { memo, useCallback, useMemo, useRef, useState, type ReactNode } from 'react'
-import { flushSync } from 'react-dom'
+import { memo, useRef, useState, type ReactNode } from 'react'
 import type { QuickMessageAction, QuickState } from '../bridge/types'
 import { Answer } from '../components/answer'
 import { Composer, RemoveButton } from '../components/composer'
@@ -22,8 +21,7 @@ import { TileArt, Viewfinder, type Aim } from '../components/viewfinder'
 import { sendPanel, sendPanelBool } from '../lib/bridge'
 import { cn } from '../lib/cn'
 import { useDraft } from '../lib/hooks'
-import { summarize } from '../lib/markdown'
-import { holdingTurn, useThreadScroll } from '../lib/scroll'
+import { useThreadScroll } from '../lib/scroll'
 import { ModelMenu } from './model-menu'
 import { liveTurn, panelStore, streams } from './store'
 
@@ -46,100 +44,49 @@ function LiveStatus({ status }: { status: string }) {
 
 const shots = (count: number) => count > 1 ? `${count} screenshots` : 'Screenshot'
 
-// A resting turn: what was asked and what came out of it, on two short lines.
-function Rest({ text, previews, answer, onOpen }: { text: string; previews: string[]; answer: string; onOpen: () => void }) {
-  const line = useMemo(() => summarize(answer), [answer])
-  return <button type="button" className="rest flex min-h-[54px] w-full items-center gap-3 py-2 text-left" aria-expanded={false} onClick={onOpen}>
-    {previews.length > 0 && <span className="relative shrink-0">
-      <img alt="" draggable={false} src={'data:image/jpeg;base64,' + previews[0]}
-        className="h-9 w-[54px] rounded-[7px] bg-fill object-cover object-top shadow-[0_0_0_0.5px_var(--color-edge),0_1px_3px_#0a101a24]" />
-      {previews.length > 1 && <span className={'absolute -right-1 -bottom-1 min-w-4 rounded-full bg-ink px-1 text-center text-[10.5px] ' +
-        'leading-4 font-semibold text-sheet tabular-nums'} aria-hidden>{previews.length}</span>}
-    </span>}
-    <span className="min-w-0 flex-1">
-      <span className="block truncate text-soft">{text || (previews.length ? shots(previews.length) : 'Question')}</span>
-      <span className="block h-[22px] truncate text-lg leading-[22px]">
-        {line.map((part, i) => 'text' in part ? part.text : <span key={i} dangerouslySetInnerHTML={{ __html: part.math }} />)}
-      </span>
-    </span>
-  </button>
-}
-
 interface TurnProps {
   index: number
   text: string
   previews: string[]
   answer: string
   live: boolean
-  open: boolean
   selected: number
   count: number
   locked: boolean
   canResearch: boolean
   // Shown on the turn being answered or regenerated.
   status: string | null
-  onOpen: (index: number) => void
 }
 
 const Turn = memo(function Turn(props: TurnProps) {
-  const { index, text, previews, answer, live, open, selected, count, locked, canResearch, status, onOpen } = props
-  const card = useRef<HTMLElement>(null)
-  return <section ref={card} data-turn={index} data-testid="turn" data-open={open || undefined} tabIndex={-1} className="card">
-    <div className="fold" data-open={!open || undefined} inert={open}><div>
-      {!live && <Rest text={text} previews={previews} answer={answer} onOpen={() => {
-        // The row goes away. A keyboard user continues from the card itself.
-        if (card.current!.contains(document.activeElement)) card.current!.focus({ preventScroll: true })
-        onOpen(index)
-      }} />}
-    </div></div>
-    {/* Folded turns stay mounted: graphs keep their zoom and images their decoded pixels. */}
-    <div className="fold" data-open={open || undefined} inert={!open}><div>
-      <div className="pt-2.5 pb-1.5">
-        <Prompt text={text} previews={previews} locked={locked} label={shots(previews.length)}
-          onCopy={live ? undefined : () => act(index, 'copyPrompt')} onEdit={() => act(index, 'edit')} />
-        <div className={cn((text || previews.length > 0) && 'mt-3')}>
-          <Answer text={answer} live={live ? streams.quick : undefined} />
-        </div>
-        {/* One row for both the live status and the finished controls, so the last chunk moves nothing. */}
-        <div className="actions mt-1 -mr-1.5 -ml-2 flex h-[34px] items-center">
-          {live ? <span className="ml-2 min-w-0"><LiveStatus status={status!} /></span> : <>
-            <CopyButton className="copy" label="Copy answer" onCopy={() => act(index, 'copy')} />
-            <IconButton className={cn('retry', status !== null && 'working !opacity-100 text-accent')} icon={RotateCw}
-              iconClass={cn('size-[15px]', status !== null && 'animate-spin')} label="Regenerate answer" disabled={locked}
-              onClick={() => act(index, 'retry')} />
-            <Versions selected={selected} count={count} locked={locked} onMove={step => act(index, step)} />
-            {status !== null && <span role="status" className="ml-1.5 min-w-0 truncate text-sm text-soft">{status}</span>}
-            <span className="flex-1" />
-            {canResearch && <Tooltip label="Check it in Research">
-              <Button variant="tint" className="research px-2.5" aria-label="Research this answer" disabled={locked}
-                onClick={() => act(index, 'research')}>
-                <BookOpenCheck size={15} strokeWidth={1.75} aria-hidden />
-                <span className="hidden @min-[360px]:inline">Research</span>
-              </Button>
-            </Tooltip>}
-          </>}
-        </div>
-      </div>
-    </div></div>
+  const { index, text, previews, answer, live, selected, count, locked, canResearch, status } = props
+  return <section data-turn={index} data-testid="turn" className="mt-6 flex-none first:mt-0">
+    <Prompt text={text} previews={previews} locked={locked} label={shots(previews.length)}
+      onCopy={live ? undefined : () => act(index, 'copyPrompt')} onEdit={() => act(index, 'edit')} />
+    <div className={cn((text || previews.length > 0) && 'mt-2')}>
+      <Answer text={answer} live={live ? streams.quick : undefined} />
+    </div>
+    {/* One row for both the live status and the finished controls, so the last chunk moves nothing. */}
+    <div className="actions mt-1.5 -ml-2 flex h-[34px] items-center">
+      {live ? <span className="ml-2 min-w-0"><LiveStatus status={status!} /></span> : <>
+        <CopyButton className="copy" label="Copy answer" onCopy={() => act(index, 'copy')} />
+        <IconButton className={cn('retry', status !== null && 'working !opacity-100 text-accent')} icon={RotateCw}
+          iconClass={cn('size-[15px]', status !== null && 'animate-spin')} label="Regenerate answer" disabled={locked}
+          onClick={() => act(index, 'retry')} />
+        <Versions selected={selected} count={count} locked={locked} onMove={step => act(index, step)} />
+        {status !== null && <span role="status" className="ml-1.5 min-w-0 truncate text-sm text-soft">{status}</span>}
+        <span className="flex-1" />
+        {canResearch && <Tooltip label="Check it in Research">
+          <Button variant="tint" className="research px-2.5" aria-label="Research this answer" disabled={locked}
+            onClick={() => act(index, 'research')}>
+            <BookOpenCheck size={15} strokeWidth={1.75} aria-hidden />
+            <span className="hidden @min-[360px]:inline">Research</span>
+          </Button>
+        </Tooltip>}
+      </>}
+    </div>
   </section>
 })
-
-// The newest turn is open and older ones rest. Picking one puts the others away,
-// except an answer that is still arriving.
-function useOpenTurns(quick: QuickState, total: number, live: boolean) {
-  const { revision, regeneratingIndex: regenerating, anchorIndex: anchor } = quick
-  const [view, setView] = useState({ revision, total, regenerating, open: [total - 1] })
-  if (view.revision !== revision || view.total !== total || view.regenerating !== regenerating) {
-    // An anchor names the turn whose version the reader just switched.
-    let open = view.revision !== revision && anchor >= 0 ? [anchor] : view.total !== total ? [total - 1] : view.open
-    if (regenerating !== null && !open.includes(regenerating)) open = [...open, regenerating]
-    setView({ revision, total, regenerating, open })
-  }
-  const kept = live ? total - 1 : regenerating
-  const pick = useCallback((index: number) => holdingTurn('quick', index, () => flushSync(() =>
-    setView(now => ({ ...now, open: kept === null ? [index] : [index, kept] })))), [kept])
-  return [view.open, pick] as const
-}
 
 function Center({ children }: { children: ReactNode }) {
   return <div className="m-auto flex w-full max-w-[440px] flex-col items-center px-1 py-2 text-center">{children}</div>
@@ -234,13 +181,12 @@ export function QuickPane({ quick, researchOpen, split }: { quick: QuickState; r
     await sendPanel({ type: 'quick.submit', text: draft.value })
   }
 
-  const [open, pick] = useOpenTurns(quick, messages.length + Number(live), live)
   const turns = messages.map((message, index) => <Turn key={index} index={index} text={message.userText} previews={message.previews}
-    answer={message.answer} live={false} open={open.includes(index)} selected={message.selected} count={message.count} locked={busy}
-    canResearch={quick.canResearch} status={quick.regeneratingIndex === index ? quick.status : null} onOpen={pick} />)
+    answer={message.answer} live={false} selected={message.selected} count={message.count} locked={busy}
+    canResearch={quick.canResearch} status={quick.regeneratingIndex === index ? quick.status : null} />)
   // Keyed by position: the finished turn takes over the same DOM, graphs included.
   if (live) turns.push(<Turn key={messages.length} index={messages.length} text={quick.pendingUserText} previews={quick.pendingPreviews}
-    answer="" live open selected={0} count={1} locked canResearch={quick.canResearch} status={quick.status} onOpen={pick} />)
+    answer="" live selected={0} count={1} locked canResearch={quick.canResearch} status={quick.status} />)
 
   const caption = !audio ? undefined
     : audio.mode === 'dictation'

@@ -32,33 +32,24 @@ interface PromptProps {
 
 export const Prompt = memo(function Prompt({ text, previews = [], files = [], label, onCopy, onEdit, locked }: PromptProps) {
   if (!text && !previews.length && !files.length) return null
-  const actions = <div className={cn('prompt-actions flex shrink-0 items-center', !onCopy && 'invisible')}>
-    <CopyButton dense className="copyPrompt" label="Copy message" onCopy={onCopy ?? (async () => false)} />
-    <IconButton dense className="edit" icon={Pencil} label="Edit message" disabled={locked} onClick={onEdit} />
-  </div>
-  return <div className="prompt flex flex-col items-end gap-1.5" data-testid="prompt">
-    {!!previews.length && <div className="flex max-w-full items-center justify-end gap-1.5">
-      {!text && !files.length && actions}
-      <div className="flex max-w-full items-center gap-2">
-        {!text && label && <span className="shrink-0 text-sm text-soft">{label}</span>}
-        <Gallery previews={previews} />
-      </div>
+  return <div className="prompt flex flex-col items-end" data-testid="prompt">
+    {!!previews.length && <div className="mb-1.5 flex max-w-full items-center justify-end gap-2">
+      {!text && label && <span className="shrink-0 text-sm text-soft">{label}</span>}
+      <Gallery previews={previews} />
     </div>}
-    {!!files.length && <div className="flex max-w-full items-center justify-end gap-1.5">
-      {!text && actions}
-      <div className="flex max-w-full flex-wrap justify-end gap-1">
-        {files.map((name, i) => <span key={i}
-          className="inline-flex h-6 max-w-[220px] items-center gap-1.5 rounded-[8px] bg-hover px-2 text-sm text-soft">
-          <FileText size={13} strokeWidth={1.75} className="shrink-0 text-faint" aria-hidden />
-          <span className="truncate">{name}</span>
-        </span>)}
-      </div>
+    {!!files.length && <div className="mb-1.5 flex max-w-full flex-wrap justify-end gap-1">
+      {files.map((name, i) => <span key={i}
+        className="inline-flex h-6 max-w-[220px] items-center gap-1.5 rounded-[8px] bg-hover px-2 text-sm text-soft">
+        <FileText size={13} strokeWidth={1.75} className="shrink-0 text-faint" aria-hidden />
+        <span className="truncate">{name}</span>
+      </span>)}
     </div>}
-    {text && <div className="flex w-full items-center justify-end gap-1.5">
-      {actions}
-      <div className="question bubble max-w-[85%] rounded-[14px] px-3.5 py-2 text-lg leading-[20px] text-ink whitespace-pre-wrap cursor-auto select-text">
-        {text}
-      </div>
+    {text && <div className="question bubble max-w-[85%] rounded-[14px] px-3.5 py-2 text-lg leading-[20px] text-ink whitespace-pre-wrap cursor-auto select-text">
+      {text}
     </div>}
+    <div className={cn('prompt-actions mt-1 -mr-1 flex shrink-0 items-center justify-end', !onCopy && 'invisible')}>
+      <CopyButton dense className="copyPrompt" label="Copy message" onCopy={onCopy ?? (async () => false)} />
+      <IconButton dense className="edit" icon={Pencil} label="Edit message" disabled={locked} onClick={onEdit} />
+    </div>
   </div>
 })

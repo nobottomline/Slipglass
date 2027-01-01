@@ -78,6 +78,7 @@ struct QuickStatePayload: Encodable {
 struct ResearchMessagePayload: Encodable {
   let id: String
   let question: String
+  let previews: [String]
   let attachmentNames: [String]
   let answer: String
   let steps: [String]
@@ -112,6 +113,7 @@ struct ResearchStatePayload: Encodable {
   let restoreMode: String
   let restoredText: String
   let attachments: [String]
+  let attachmentPreviews: [DraftThumbnailPayload]
   let stoppedPrompt: String
   @JSONNullable var mic: ResearchMicPayload? = nil
 }

@@ -68,6 +68,7 @@ export interface LectureSource {
 export interface ResearchMessage {
   id: string;
   question: string;
+  previews: string[];
   attachmentNames: string[];
   answer: string;
   steps: string[];
@@ -104,6 +105,7 @@ export interface ResearchState {
   restoreMode: '' | 'edit' | 'recover' | 'append';
   restoredText: string;
   attachments: string[];
+  attachmentPreviews: DraftThumbnail[];
   stoppedPrompt: string;
   mic: ResearchMicState | null;
 }

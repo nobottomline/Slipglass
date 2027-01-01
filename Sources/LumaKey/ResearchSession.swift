@@ -80,6 +80,7 @@ import UniformTypeIdentifiers
   }
   var canAttach: Bool { !closed && !running && !dictating && chooser == nil }
   var isCourseOnly: Bool { !state.folder.isEmpty && !state.web }
+  var retainedImages: [Data] { state.messages.flatMap(\.images) + pending }
   private var images: [Data] { snapshot.images + state.messages.flatMap(\.images) }
   private var idlePhase: String {
     if library == nil && !state.folder.isEmpty { return "blocked" }
@@ -105,9 +106,11 @@ import UniformTypeIdentifiers
     setDefaultFolder(settings.researchFolder)
   }
 
-  func payload() -> ResearchStatePayload {
+  func payload(retaining activeImages: Set<Data> = []) -> ResearchStatePayload {
     let anchorToSend = pendingAnchorIndex
     pendingAnchorIndex = -1
+    let retained = activeImages.union(retainedImages)
+    let bridge = app?.panelBridge
     let micPayload: ResearchMicPayload? =
       dictation.isActive
       ? ResearchMicPayload(
@@ -132,6 +135,7 @@ import UniformTypeIdentifiers
         ResearchMessagePayload(
           id: $0.id.uuidString,
           question: $0.question,
+          previews: bridge?.previewStrings(for: $0.images, retaining: retained) ?? [],
           attachmentNames: $0.names,
           answer: $0.answer,
           steps: $0.steps,
@@ -146,6 +150,7 @@ import UniformTypeIdentifiers
       restoreMode: state.restoreMode,
       restoredText: state.restored,
       attachments: state.attachments,
+      attachmentPreviews: bridge?.thumbnails(for: pending, retaining: retained) ?? [],
       stoppedPrompt: state.stopped,
       mic: micPayload
     )

@@ -111,7 +111,7 @@ const message = (id: string, userText: string, answer: string, more: Partial<Qui
   ({ id, userText, previews: [], answer, selected: 0, count: 1, ...more })
 
 export const researchMessage = (id: string, question: string, answer: string, more: Partial<ResearchMessage> = {}): ResearchMessage =>
-  ({ id, question, attachmentNames: [], answer, steps: [], sources: [], incomplete: false, selected: 0, count: 1, ...more })
+  ({ id, question, previews: [], attachmentNames: [], answer, steps: [], sources: [], incomplete: false, selected: 0, count: 1, ...more })
 
 const quick: QuickState = {
   revision: 1, messages: [], pendingUserText: '', pendingPreviews: [], streamingAnswer: '', isStreaming: false,
@@ -124,7 +124,7 @@ const quick: QuickState = {
 export const emptyResearch: ResearchState = {
   conversationId: 'empty', version: 1, anchor: -1, anchorIndex: -1, phase: 'ready', subject: '', folderName: '', folderCount: '', error: null, webSearchEnabled: true,
   effortLabel: 'High', providerLabel: 'Codex', messages: [], draft: '', draftRevision: 0, restoreMode: '', restoredText: '',
-  attachments: [], stoppedPrompt: '', mic: null,
+  attachments: [], attachmentPreviews: [], stoppedPrompt: '', mic: null,
 }
 
 const KESTREL = 'Find the Kestrel score for x = 5 and y = 4 using the revised rule.'
@@ -136,7 +136,7 @@ const answered: ResearchState = {
   messages: [
     researchMessage('r1', KESTREL, SCORE, { steps: STEPS, sources: SOURCES, count: 2, selected: 1 }),
     researchMessage('r2', 'Can the score ever drop below zero?', FOLLOWUP,
-      { attachmentNames: ['Entry sheet.png'], steps: ['Read Scoring rules.pdf · p. 2'], sources: SOURCES.slice(0, 1) }),
+      { previews: [problemPage(2, 'K = 7x − 2y + 13')], attachmentNames: ['Entry sheet.png'], steps: ['Read Scoring rules.pdf · p. 2'], sources: SOURCES.slice(0, 1) }),
   ],
 }
 const kestrelQuick: QuickState = {

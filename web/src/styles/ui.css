@@ -168,8 +168,7 @@
     container-type: inline-size;
   }
   [data-front="quick"] > [data-pane="quick"],
-  [data-front="research"] > [data-pane="research"],
-  .card[data-open] {
+  [data-front="research"] > [data-pane="research"] {
     --surface: var(--color-sheet);
     --inset: var(--color-well);
     --inset-shadow: inset 0 0 0 0.5px var(--color-line);
@@ -249,9 +248,8 @@
     display: flex;
     min-height: 100%;
     flex-direction: column;
-    padding: 54px 3px calc(var(--dock, 44px) + 34px) 12px;
+    padding: 54px 9px calc(var(--dock, 44px) + 34px) 18px;
   }
-  [data-split="side"] .thread-inner { padding-left: 4px }
 
   /* The bar has no edge of its own. Text dissolves as it passes underneath. */
   .bar {
@@ -329,28 +327,7 @@
     transition: grid-template-rows 300ms var(--ease-sheet), opacity 160ms ease-out;
   }
   .fold[data-open], .fold[data-state="open"] { grid-template-rows: 1fr; opacity: 1 }
-  /* The margin leaves room for controls that hang into the card padding. */
-  .fold > div { min-width: 0; min-height: 0; margin: 0 -10px; padding: 0 10px; overflow: hidden }
-
-  /* An open question is a sheet. The others lie flat on the tray. */
-  .card {
-    position: relative;
-    flex: none;
-    margin-top: 4px;
-    padding: 0 14px;
-    border-radius: 14px;
-    outline: none;
-    transition: background-color 200ms ease-out, box-shadow 200ms ease-out, margin 300ms var(--ease-sheet);
-  }
-  .card[data-open] { margin: 8px 0 4px; background: var(--color-sheet); box-shadow: var(--shadow-lift) }
-  .card:first-child { margin-top: 0 }
-  .card:not([data-open]):hover { background: var(--color-hover) }
-  .card:not([data-open]):active { background: var(--color-press) }
-  /* The front sheet already carries it. */
-  [data-split="side"][data-front="quick"] > [data-pane="quick"] .card[data-open] { background: none; box-shadow: none }
-  .rest::after { content: ""; position: absolute; inset: 0; border-radius: 14px }
-  .rest:focus-visible { outline: none }
-  .rest:focus-visible::after { outline: 2px solid var(--color-accent) }
+  .fold > div { min-width: 0; min-height: 0; overflow: hidden }
 
   .keycap {
     display: inline-grid;
