@@ -1,10 +1,17 @@
 import AppKit
+import AVFoundation
 import KeyboardShortcuts
 
 @MainActor
 final class SetupStatus: ObservableObject {
   typealias Name = KeyboardShortcuts.Name
   static let names: [Name] = [.askScreen, .collectPage, .askRegion, .askCall, .toggleAnswer]
+
+  enum MicAccess: String {
+    case allowed
+    case notDetermined
+    case denied
+  }
 
   let shortcuts = GlobalShortcuts()
   private var editing = false
@@ -22,30 +29,72 @@ final class SetupStatus: ObservableObject {
 
   @Published var screenAllowed = false
   @Published var requested = false
+  @Published var micStatus: MicAccess = .notDetermined
   @Published var tested: Name?
   @Published private(set) var unavailable = Set<Name>()
   @Published private(set) var labels = [Name: String]()
   var checkAccess: () -> Bool = { CGPreflightScreenCaptureAccess() }
   var promptForAccess: () -> Void = { _ = CGRequestScreenCaptureAccess() }
+  var openScreenSettings: () -> Void = {
+    if let url = URL(
+      string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")
+    {
+      NSWorkspace.shared.open(url)
+    }
+  }
+  var checkMicStatus: () -> MicAccess = {
+    switch AVCaptureDevice.authorizationStatus(for: .audio) {
+    case .authorized: .allowed
+    case .notDetermined: .notDetermined
+    case .denied, .restricted: .denied
+    @unknown default: .denied
+    }
+  }
+  var requestMicAccess: (@escaping @MainActor (Bool) -> Void) -> Void = { completion in
+    switch AVCaptureDevice.authorizationStatus(for: .audio) {
+    case .authorized:
+      completion(true)
+    case .notDetermined:
+      AVCaptureDevice.requestAccess(for: .audio) { granted in
+        Task { @MainActor in completion(granted) }
+      }
+    case .denied, .restricted:
+      if let url = URL(
+        string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone")
+      {
+        NSWorkspace.shared.open(url)
+      }
+      completion(false)
+    @unknown default:
+      completion(false)
+    }
+  }
   var changed: (() -> Void)?
 
   func refreshAccess() {
     screenAllowed = checkAccess()
+    micStatus = checkMicStatus()
   }
 
   func requestAccess() {
     refreshAccess()
     guard !screenAllowed else { return }
     if requested {
-      if let url = URL(
-        string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")
-      {
-        NSWorkspace.shared.open(url)
-      }
+      openScreenSettings()
     } else {
       requested = true
       promptForAccess()
       refreshAccess()
+    }
+  }
+
+  func requestMicPermission() {
+    refreshAccess()
+    guard micStatus != .allowed else { return }
+    requestMicAccess { [weak self] _ in
+      guard let self else { return }
+      self.refreshAccess()
+      self.changed?()
     }
   }
 

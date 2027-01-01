@@ -495,3 +495,34 @@ Preserve every trust boundary and desktop invariant:
   `window.performDrag(with: event)` synchronously inside `mouseDown(with:)` at
   0 ms latency while still routing button clicks and open-menu dismissals to
   WebKit.
+
+### Onboarding, upfront permissions, universal system audio and version visibility (0.7.0)
+
+- **Universal system audio capture with optional per-app isolation (`CallAudio`):**
+  Hardcoding `CallAudio` to Discord and Zoom left Telegram calls, Microsoft
+  Teams, Slack, FaceTime, and browser-based calls (Google Meet, Zoom Web,
+  lectures) unusable with `⌥S`. `CallAudio` now defaults to `"system"`
+  (`SCContentFilter(display:excludingApplications:exceptingWindows:)` excluding
+  only LumaKey itself, with `excludesCurrentProcessAudio = true`) so every app
+  and browser tab works immediately. Users who want to isolate one specific app
+  can still choose any running application by bundle identifier in
+  **Settings → Sharing → Call audio from**; an explicitly selected app that is
+  not running never silently falls back to global system audio. Pre-0.7.0 saved
+  settings preserve their previously chosen single-app source instead of
+  silently widening capture, while new installs default to `"system"` and
+  upgrading users can opt into `"All system audio"` with one click in Onboarding
+  or **Settings → Sharing**.
+- **Upfront onboarding and permission restart recovery:**
+  macOS requires quitting and reopening the app after toggling Screen & System
+  Audio Recording in System Settings. Previously, once Screen Recording became
+  allowed after relaunch, `applicationDidFinishLaunching` skipped opening
+  Settings and left LumaKey silent in the menu bar. Requesting screen access now
+  persists a one-shot `reopenAfterPermissionRestart` target (`"onboarding"` or
+  the active Settings tab) in `UserDefaults` so relaunching returns directly to
+  that window and activates it above System Settings. First-run onboarding
+  requests both Screen & System Audio Recording and Microphone access upfront in
+  a focused two-step flow inside the protected Settings window, eliminating
+  mid-session permission prompts when pressing `⌥S` or clicking dictation.
+- **Version visibility:**
+  `CFBundleShortVersionString` and `CFBundleVersion` are surfaced in the
+  Settings sidebar, Onboarding header, and menu bar dropdown.

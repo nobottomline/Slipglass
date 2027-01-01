@@ -1,8 +1,8 @@
 import {
-  AppWindow, AudioLines, CircleAlert, CircleCheck, Crop, Folder, Info, Layers, MonitorUp, PanelTop, PanelsTopLeft, RotateCw, Scan,
+  AudioLines, CircleAlert, Crop, Folder, Info, Layers, MonitorUp, PanelTop, PanelsTopLeft, RotateCw, Scan,
   Sparkles, X,
 } from 'lucide-react'
-import { useEffect } from 'react'
+import { useEffect, type ReactNode } from 'react'
 import type {
   CallSourceId, CourseFolderItem, MenuIconVisibility, ReasoningEffort, SettingsState, SharingMode, ShortcutName, ShortcutSlot,
 } from '../bridge/types'
@@ -11,7 +11,6 @@ import { Spinner } from '../components/spinner'
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogTrigger,
 } from '../components/ui/alert-dialog'
-import { Badge } from '../components/ui/badge'
 import { Button } from '../components/ui/button'
 import { Input, Textarea } from '../components/ui/input'
 import { Kbd } from '../components/ui/kbd'
@@ -22,13 +21,20 @@ import { Tooltip } from '../components/ui/tooltip'
 import { sendSettings } from '../lib/bridge'
 import { cn } from '../lib/cn'
 import { useSyncedText } from '../lib/hooks'
+import { MicAccess, ScreenAccess } from './access'
 import { Field, Group, Note, Row } from './parts'
 import { choose, openTab, write } from './store'
 
 const slot = (state: SettingsState, name: ShortcutName) => state.shortcuts.find(item => item.name === name)
 
-export function Overview({ state, onAccess }: { state: SettingsState; onAccess: () => void }) {
-  const { draft, screenAllowed, screenRequested, codexInstalled } = state
+const SCREEN = {
+  allowed: 'Screenshots and call audio from any app',
+  waiting: 'Enable in System Settings and choose Quit & Reopen — Settings will reopen here.',
+  ask: 'Capture your screen and record any call or browser audio',
+}
+
+export function Overview({ state, unsaved, onAccess }: { state: SettingsState; unsaved: boolean; onAccess: () => void }) {
+  const { draft, codexInstalled } = state
   const ask = slot(state, 'askScreen')
   const conflict = !ask?.label || ask.unavailable
   return <div className="space-y-3">
@@ -51,12 +57,8 @@ export function Overview({ state, onAccess }: { state: SettingsState; onAccess: 
       </Tooltip>
     </Group>
     <Group>
-      <Row icon={AppWindow} title="Screen access" detail={screenAllowed ? 'Screenshots and call audio are available'
-        : screenRequested ? 'If you already granted access, restart LumaKey.' : 'Screen & System Audio Recording'}>
-        {screenAllowed
-          ? <Badge tone="accent"><CircleCheck size={12} strokeWidth={2} aria-hidden />Allowed</Badge>
-          : <Button onClick={onAccess}>{screenRequested ? 'System Settings' : 'Allow Access'}</Button>}
-      </Row>
+      <ScreenAccess state={state} copy={SCREEN} unsaved={unsaved} onRequest={onAccess} />
+      <MicAccess state={state} unsaved={unsaved} />
       <Row icon={Sparkles} title="Model" tone={!draft.api && !codexInstalled ? 'warn' : undefined}
         detail={<span className="block truncate">{draft.api ? `${state.providerDisplay} · ${draft.apiModel || 'No model'}`
           : codexInstalled ? `Codex · ${draft.codexModel}` : 'Codex CLI not found'}</span>}>
@@ -132,9 +134,11 @@ function ApiFields({ state, apiKey, onApiKey }: { state: SettingsState; apiKey: 
   </>
 }
 
-export function Answers({ state, apiKey, onApiKey }: { state: SettingsState; apiKey: string; onApiKey: (key: string) => void }) {
+interface ProviderProps { state: SettingsState; apiKey: string; onApiKey: (key: string) => void }
+
+// The provider and its fields, with room below for what each window adds.
+export function Provider({ state, apiKey, onApiKey, children }: ProviderProps & { children: ReactNode }) {
   const { draft } = state
-  const [instructions, setInstructions] = useSyncedText(draft.instructions, text => write({ instructions: text }))
   return <Tabs value={draft.api ? 'api' : 'codex'} onValueChange={value => choose({ api: value === 'api' })}
     className="flex min-h-full flex-col gap-3">
     <TabsList aria-label="Provider" className="grid h-[30px] w-full shrink-0" count={2} index={draft.api ? 1 : 0}>
@@ -143,11 +147,18 @@ export function Answers({ state, apiKey, onApiKey }: { state: SettingsState; api
     </TabsList>
     <TabsContent value="codex"><CodexFields state={state} /></TabsContent>
     <TabsContent value="api" className="space-y-2"><ApiFields state={state} apiKey={apiKey} onApiKey={onApiKey} /></TabsContent>
+    {children}
+  </Tabs>
+}
+
+export function Answers(props: ProviderProps) {
+  const [instructions, setInstructions] = useSyncedText(props.state.draft.instructions, text => write({ instructions: text }))
+  return <Provider {...props}>
     <Group className="flex min-h-[132px] flex-1 flex-col py-3">
       <label htmlFor="instructions" className="mb-1.5 font-[540]">Instructions</label>
       <Textarea id="instructions" className="flex-1" value={instructions} onChange={event => setInstructions(event.target.value)} />
     </Group>
-  </Tabs>
+  </Provider>
 }
 
 const FolderArt = () =>
@@ -256,7 +267,7 @@ const SHORTCUTS = [
   { name: 'askScreen', title: 'Capture or send pages', icon: Scan },
   { name: 'collectPage', title: 'Add a page', icon: Layers },
   { name: 'askRegion', title: 'Select an area', icon: Crop },
-  { name: 'askCall', title: 'Record call audio', icon: AudioLines },
+  { name: 'askCall', title: 'Record call or system audio', icon: AudioLines },
   { name: 'toggleAnswer', title: 'Show or hide panel', icon: PanelsTopLeft },
 ] as const
 
@@ -291,7 +302,7 @@ export function Shortcuts({ state }: { state: SettingsState }) {
       <span className="min-w-0 flex-1">Another app may be holding a shortcut. Quit it and try again.</span>
       <Button size="sm" onClick={() => sendSettings({ type: 'retryShortcuts' })}>Retry</Button>
     </div>}
-    <Note>For call audio, tap to start and stop, or hold to record. {state.providerDisplay} transcribes it.</Note>
+    <Note>For call or system audio, tap to start and stop, or hold to record. {state.providerDisplay} transcribes it.</Note>
   </div>
 }
 
@@ -323,9 +334,13 @@ export function Sharing({ state }: { state: SettingsState }) {
           ]} />
       </Row>
       <Row icon={AudioLines} title="Call audio from">
-        <Select<CallSourceId> label="Call audio" testId="call-source" value={draft.source} onChange={source => choose({ source })}
-          options={[{ value: 'com.hnc.Discord', label: 'Discord' }, { value: 'us.zoom.xos', label: 'Zoom' }]} />
+        <Select<CallSourceId> label="Call audio" testId="call-source" className="max-w-[190px]" value={draft.source}
+          onChange={source => choose({ source })} options={state.audioSources.map(({ id, label }) => ({ value: id, label }))} />
       </Row>
+      {/* Room for both lines in either case, so a new source does not move what follows. */}
+      <p className="-mt-1 min-h-[42px] pb-2.5 pl-[29px] text-sm text-pretty text-soft">{draft.source === 'system'
+        ? 'Captures audio from any app or browser — Zoom, Discord, Telegram, Teams, Safari, Chrome, and more.'
+        : 'Captures audio only from this app while it is open.'}</p>
     </Group>
     <Button variant="danger" onClick={() => sendSettings({ type: 'quitApp' })}>Quit LumaKey</Button>
   </div>

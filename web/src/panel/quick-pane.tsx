@@ -101,7 +101,7 @@ function EmptyState({ quick }: { quick: QuickState }) {
   if (audio?.active) return <Center>
     <Viewfinder aim={audio.recording ? 'audio' : 'rest'} />
     <div className="mt-2.5"><Title>
-      {audio.mode === 'dictation' ? 'Dictate your question' : audio.recording ? `Listening to ${audio.sourceLabel}` : audio.sourceLabel}
+      {audio.mode === 'dictation' ? 'Dictate your question' : audio.recording ? `Listening to ${audio.sourceLabel === 'System audio' ? 'system audio' : audio.sourceLabel}` : audio.sourceLabel}
     </Title></div>
     {audio.mode === 'call' && <p className="mt-1.5 max-w-[264px] text-pretty text-soft">
       Press Send to transcribe the question and answer it.
@@ -127,7 +127,7 @@ function EmptyState({ quick }: { quick: QuickState }) {
   const ways = [
     { aim: 'window', label: quick.captureDisplay ? 'Capture display' : 'Capture window', keys: quick.captureShortcut, command: 'quick.capture' },
     { aim: 'image', label: 'Paste screenshot', keys: '⌘V', command: 'quick.paste' },
-    { aim: 'audio', label: 'Record call', keys: quick.callShortcut, command: 'quick.recordCall' },
+    { aim: 'audio', label: 'Record audio', keys: quick.callShortcut, command: 'quick.recordCall' },
   ] as const
   return <Center>
     <Viewfinder aim={aim} className="[@media(max-height:400px)]:hidden" />

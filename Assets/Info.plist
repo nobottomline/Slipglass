@@ -6,13 +6,13 @@
 <key>CFBundleLocalizations</key><array><string>en</string></array>
 <key>CFBundleName</key><string>LumaKey</string>
 <key>CFBundleExecutable</key><string>LumaKey</string>
-<key>CFBundleShortVersionString</key><string>0.6.0</string>
-<key>CFBundleVersion</key><string>22</string>
+<key>CFBundleShortVersionString</key><string>0.7.0</string>
+<key>CFBundleVersion</key><string>23</string>
 <key>LSMinimumSystemVersion</key><string>15.0</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>NSPrincipalClass</key><string>NSApplication</string>
 <key>LSUIElement</key><true/>
 <key>NSMicrophoneUsageDescription</key><string>Record speech when you click the microphone. Transcribe sends the audio to your selected provider.</string>
-<key>NSAudioCaptureUsageDescription</key><string>Capture the selected call app’s output while recording a question.</string>
+<key>NSAudioCaptureUsageDescription</key><string>Capture call or system audio while recording a question.</string>
 <key>NSScreenCaptureUsageDescription</key><string>Capture the active window, display or selected area for a question when you request it.</string>
 </dict></plist>

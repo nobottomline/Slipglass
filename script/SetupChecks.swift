@@ -250,6 +250,7 @@ extension Assistant {
     precondition(Bundle.main.bundleIdentifier == "app.lumakey.qa.setup")
     let directory = Bundle.main.bundleURL.deletingLastPathComponent()
     UserDefaults.standard.removePersistentDomain(forName: "app.lumakey.qa.setup")
+    settings = Settings()
     Task { @MainActor in
       var report = ""
       defer {
@@ -287,7 +288,7 @@ extension Assistant {
               "new shortcut tests in Settings never capture")
           }
           var savedInstructions: String?
-          settingsController?.onSave = { options, _, _ in savedInstructions = options.instructions }
+          settingsController?.onSave = { options, _, _, _ in savedInstructions = options.instructions }
           try await waitWeb(settingsWeb, """
             return await webkit.messageHandlers.lumaSettings.postMessage({type:'setTab',tab:'answers'});
             """)
@@ -458,12 +459,157 @@ extension Assistant {
         // Verify legacy single-folder JSON still migrates cleanly into researchFolders.
         let legacyJSON = try JSONSerialization.data(withJSONObject: [
           "researchFolder": try JSONSerialization.jsonObject(
-            with: JSONEncoder().encode(calculusFolder))
+            with: JSONEncoder().encode(calculusFolder)),
+          "source": "us.zoom.xos",
         ])
         let migrated = try JSONDecoder().decode(Settings.self, from: legacyJSON)
         try check(
           migrated.researchFolders.count == 1 && migrated.researchFolders[0].name == "Calculus",
           "legacy single researchFolder migrates to researchFolders")
+        try check(
+          migrated.source == "us.zoom.xos" && migrated.call == "Zoom",
+          "legacy saved app audio source is preserved without silently widening capture")
+        let emptySourceJSON = try JSONSerialization.data(withJSONObject: ["api": false])
+        let defaulted = try JSONDecoder().decode(Settings.self, from: emptySourceJSON)
+        try check(
+          defaulted.source == CallAudio.systemSource && defaulted.call == "System audio",
+          "settings without saved audio source default to All system audio")
+        var telegramDraft = Settings()
+        telegramDraft.source = "ru.keepcoder.Telegram"
+        telegramDraft.sourceName = "Telegram"
+        let decodedTelegram = try JSONDecoder().decode(
+          Settings.self, from: JSONEncoder().encode(telegramDraft))
+        try check(
+          decodedTelegram.source == "ru.keepcoder.Telegram" && decodedTelegram.call == "Telegram",
+          "v2 specific app audio source persists across round-trip")
+        try check(
+          item?.menu?.items.contains(where: { $0.title.contains("LumaKey 0.7.0") }) == true,
+          "menu bar displays app version")
+
+        // Verify Onboarding UI, upfront Screen + Microphone permissions, version, and relaunch flag.
+        let mockScreen = false
+        var mockMic: SetupStatus.MicAccess = .notDetermined
+        var openedScreenPrefs = false
+        var relaunched = false
+        let savedCheckAccess = setup.checkAccess
+        let savedPromptAccess = setup.promptForAccess
+        let savedOpenScreen = setup.openScreenSettings
+        let savedCheckMic = setup.checkMicStatus
+        let savedReqMic = setup.requestMicAccess
+        let savedRelaunch = relaunchHandler
+        setup.checkAccess = { mockScreen }
+        setup.promptForAccess = {}
+        setup.openScreenSettings = { openedScreenPrefs = true }
+        setup.checkMicStatus = { mockMic }
+        setup.requestMicAccess = { completion in
+          mockMic = .allowed
+          completion(true)
+        }
+        relaunchHandler = { relaunched = true }
+        setup.requested = false
+        UserDefaults.standard.removeObject(forKey: Self.onboardingCompletedKey)
+        UserDefaults.standard.removeObject(forKey: Self.reopenAfterPermissionKey)
+        prefs?.close()
+        openSettingsWindow(mode: "onboarding", initialTab: "overview", forceActivate: false)
+        guard let onboardingWin = prefs, let onboardingWeb = settingsController?.web else {
+          throw CocoaError(.coderInvalidValue)
+        }
+        try await waitWeb(
+          onboardingWeb,
+          """
+          return !!document.querySelector('[data-testid="onboarding"]')
+            && (document.querySelector('[data-testid="app-version"]')?.textContent ?? '').includes('0.7.0')
+            && !!document.querySelector('[data-testid="screen-access"]')
+            && !!document.querySelector('[data-testid="mic-access"]');
+          """)
+        onboardingWin.appearance = NSAppearance(named: .aqua)
+        await Task.yield()
+        try await export(onboardingWin, "onboarding")
+        onboardingWin.appearance = NSAppearance(named: .darkAqua)
+        await Task.yield()
+        try await export(onboardingWin, "onboarding-dark")
+        onboardingWin.appearance = NSAppearance(named: .aqua)
+        try await waitWeb(
+          onboardingWeb,
+          "return await webkit.messageHandlers.lumaSettings.postMessage({type:'requestScreenAccess'});")
+        try check(
+          setup.requested
+            && UserDefaults.standard.string(forKey: Self.reopenAfterPermissionKey) == "onboarding",
+          "onboarding screen request records relaunch target")
+        try await waitWeb(
+          onboardingWeb,
+          "return await webkit.messageHandlers.lumaSettings.postMessage({type:'requestScreenAccess'});")
+        try check(openedScreenPrefs, "second screen request opens System Settings")
+        try await waitWeb(
+          onboardingWeb,
+          "return await webkit.messageHandlers.lumaSettings.postMessage({type:'relaunchApp'});")
+        try check(
+          relaunched
+            && UserDefaults.standard.string(forKey: Self.reopenAfterPermissionKey) == "onboarding",
+          "restart button preserves onboarding relaunch target")
+        try await waitWeb(
+          onboardingWeb,
+          "return await webkit.messageHandlers.lumaSettings.postMessage({type:'requestMicAccess'});")
+        try await waitWeb(
+          onboardingWeb,
+          "return (document.querySelector('[data-testid=\"mic-access\"]')?.textContent ?? '').includes('Allowed');")
+        try check(setup.micStatus == .allowed, "onboarding microphone request grants access live")
+        try await waitWeb(
+          onboardingWeb,
+          "return await webkit.messageHandlers.lumaSettings.postMessage({type:'setOnboardingStep',step:'provider'});")
+        try await waitWeb(
+          onboardingWeb,
+          "return (document.querySelector('[data-testid=\"onboarding-step\"]')?.textContent ?? '').includes('2 of 2');")
+        try await waitWeb(
+          onboardingWeb,
+          "return await webkit.messageHandlers.lumaSettings.postMessage({type:'updateDraft',patch:{api:true,base:'https://example.org/v1',apiModel:'fixture'}});")
+        try await waitWeb(
+          onboardingWeb,
+          "return await webkit.messageHandlers.lumaSettings.postMessage({type:'completeOnboarding',apiKeyInput:'fixture'});")
+        try check(
+          UserDefaults.standard.bool(forKey: Self.onboardingCompletedKey)
+            && UserDefaults.standard.string(forKey: Self.reopenAfterPermissionKey) == nil
+            && prefs == nil && panel.isVisible,
+          "completing onboarding saves settings, marks done, and opens panel")
+        panel.orderOut(nil)
+
+        // Verify Settings mode displays version, mic row, and universal All system audio source.
+        mockMic = .denied
+        setup.requestMicAccess = { completion in completion(false) }
+        preferences()
+        guard let settingsWin2 = prefs, let settingsWeb2 = settingsController?.web else {
+          throw CocoaError(.coderInvalidValue)
+        }
+        try await waitWeb(
+          settingsWeb2,
+          """
+          return (document.querySelector('[data-testid="app-version"]')?.textContent ?? '').includes('0.7.0')
+            && !!document.querySelector('[data-testid="mic-access"]');
+          """)
+        try await waitWeb(
+          settingsWeb2,
+          "return await webkit.messageHandlers.lumaSettings.postMessage({type:'requestMicAccess'});")
+        try check(
+          UserDefaults.standard.string(forKey: Self.reopenAfterPermissionKey) == "overview",
+          "denied mic settings request records overview relaunch target")
+        try await waitWeb(
+          settingsWeb2,
+          "return await webkit.messageHandlers.lumaSettings.postMessage({type:'setTab',tab:'sharing'});")
+        try await waitWeb(
+          settingsWeb2,
+          "return (document.querySelector('[data-testid=\"call-source\"]')?.textContent ?? '').includes('All system audio');")
+        try check(true, "Settings Sharing tab defaults Call audio to All system audio")
+        settingsWin2.close()
+        setup.checkAccess = savedCheckAccess
+        setup.promptForAccess = savedPromptAccess
+        setup.openScreenSettings = savedOpenScreen
+        setup.checkMicStatus = savedCheckMic
+        setup.requestMicAccess = savedReqMic
+        relaunchHandler = savedRelaunch
+        setup.requested = false
+        setup.refreshAccess()
+        UserDefaults.standard.removeObject(forKey: Self.reopenAfterPermissionKey)
+        try? Credentials.delete("https://example.org/v1")
         // Opening Research with pre-indexed folders must be ready IMMEDIATELY on frame 0 (no re-indexing!).
         let instantStudy = Research(
           settings: reloaded, anchor: -1, snapshot: .text(""), subject: "",
@@ -621,6 +767,18 @@ extension Assistant {
         }
         let recorder = RecorderFixture()
         makeRecorder = { _ in recorder }
+        var systemQuick = settings
+        systemQuick.source = CallAudio.systemSource
+        apply(systemQuick)
+        try press(.askCall)
+        await job?.value
+        try check(
+          recording && panel.isVisible && recorder.starts == [CallAudio.systemSource]
+            && self.status.hasPrefix("Recording"),
+          "Option S records universal system audio by default")
+        cancel()
+        recorder.starts = []
+        recorder.cancellations = 0
         var quick = settings
         quick.source = "us.zoom.xos"
         UserDefaults.standard.set(try JSONEncoder().encode(quick), forKey: "settings")

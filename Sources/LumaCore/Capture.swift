@@ -289,6 +289,19 @@ private final class AudioOutput: NSObject, SCStreamOutput, SCStreamDelegate,
 }
 
 @MainActor public final class CallAudio {
+  public nonisolated static let systemSource = "system"
+
+  public nonisolated static func isValidBundleIdentifier(_ id: String) -> Bool {
+    let parts = id.split(separator: ".", omittingEmptySubsequences: false)
+    guard parts.count >= 2 else { return false }
+    return parts.allSatisfy { segment in
+      !segment.isEmpty
+        && segment.allSatisfy { ch in
+          ch.isASCII && (ch.isLetter || ch.isNumber || ch == "-" || ch == "_")
+        }
+    }
+  }
+
   private let sink: AudioOutput
   private var stream: SCStream?
   private var cancelled = false
@@ -296,26 +309,41 @@ private final class AudioOutput: NSObject, SCStreamOutput, SCStreamDelegate,
     sink = AudioOutput(interrupted: interrupted)
   }
   public func start(bundleID: String) async throws {
+    let isSystem = bundleID == Self.systemSource
+    guard isSystem || Self.isValidBundleIdentifier(bundleID) else {
+      throw AssistantError("Choose a valid audio source in Settings.")
+    }
+    guard CGPreflightScreenCaptureAccess() else {
+      throw AssistantError("Allow Screen & System Audio Recording for LumaKey in System Settings.")
+    }
     let unavailable = AssistantError(
-      "Open the selected call app and allow system audio recording.")
-    guard ["com.hnc.Discord", "us.zoom.xos"].contains(bundleID) else { throw unavailable }
+      isSystem
+        ? "Could not capture system audio. Allow Screen & System Audio Recording in System Settings."
+        : "Open the selected app or switch Call audio to All system audio in Settings.")
     let content = try await SCShareableContent.excludingDesktopWindows(
       true, onScreenWindowsOnly: false)
     guard !cancelled, !Task.isCancelled else { throw CancellationError() }
-    let roots = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
-      .compactMap { $0.bundleURL?.resolvingSymlinksInPath().path }
-    let apps = content.applications.filter { app in
-      if app.bundleIdentifier == bundleID { return true }
-      guard
-        let path = NSRunningApplication(processIdentifier: app.processID)?.executableURL?
-          .resolvingSymlinksInPath().path
-      else { return false }
-      return roots.contains { path.hasPrefix($0 + "/Contents/") }
+    guard let display = content.displays.first else { throw unavailable }
+    let filter: SCContentFilter
+    if isSystem {
+      let own = content.applications.filter {
+        $0.processID == getpid() || $0.bundleIdentifier == Bundle.main.bundleIdentifier
+      }
+      filter = SCContentFilter(display: display, excludingApplications: own, exceptingWindows: [])
+    } else {
+      let roots = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
+        .compactMap { $0.bundleURL?.resolvingSymlinksInPath().path }
+      let apps = content.applications.filter { app in
+        if app.bundleIdentifier == bundleID { return true }
+        guard
+          let path = NSRunningApplication(processIdentifier: app.processID)?.executableURL?
+            .resolvingSymlinksInPath().path
+        else { return false }
+        return roots.contains { path.hasPrefix($0 + "/Contents/") }
+      }
+      guard apps.contains(where: { $0.bundleIdentifier == bundleID }) else { throw unavailable }
+      filter = SCContentFilter(display: display, including: apps, exceptingWindows: [])
     }
-    guard let display = content.displays.first,
-      apps.contains(where: { $0.bundleIdentifier == bundleID })
-    else { throw unavailable }
-    let filter = SCContentFilter(display: display, including: apps, exceptingWindows: [])
     let cfg = SCStreamConfiguration()
     cfg.capturesAudio = true
     cfg.captureMicrophone = false

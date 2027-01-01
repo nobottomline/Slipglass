@@ -64,6 +64,17 @@ import Testing
 }
 
 @Test @MainActor func unsupportedAudioSource() async {
+  #expect(!CallAudio.isValidBundleIdentifier(""))
+  #expect(!CallAudio.isValidBundleIdentifier("invalid"))
+  #expect(!CallAudio.isValidBundleIdentifier("com..app"))
+  #expect(!CallAudio.isValidBundleIdentifier(".app"))
+  #expect(!CallAudio.isValidBundleIdentifier("app."))
+  #expect(!CallAudio.isValidBundleIdentifier("com.bad id"))
+  #expect(!CallAudio.isValidBundleIdentifier("com.bad/path"))
+  #expect(CallAudio.isValidBundleIdentifier("ru.keepcoder.Telegram"))
+  #expect(CallAudio.isValidBundleIdentifier("com.microsoft.teams2"))
+  #expect(CallAudio.isValidBundleIdentifier("com.google.Chrome"))
+  #expect(CallAudio.isValidBundleIdentifier("us.zoom.xos"))
   await #expect(throws: AssistantError.self) { try await CallAudio().start(bundleID: "invalid") }
 }
 

@@ -186,6 +186,9 @@ extension Assistant {
     } else {
       add("Show Recording", #selector(preferences))
     }
+    let version =
+      Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.7.0"
+    menu.addItem(withTitle: "LumaKey \(version)", action: nil, keyEquivalent: "")
     menu.addItem(
       withTitle: "Quit", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
   }

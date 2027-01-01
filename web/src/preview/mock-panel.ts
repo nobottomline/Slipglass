@@ -41,7 +41,8 @@ export class MockPanel {
     this.push()
     switch (this.scenario) {
       case 'steer': this.answerQuick(STEERED, 26); break
-      case 'recording': this.record('call'); break
+      case 'recording':
+      case 'recording-app': this.record('call'); break
       case 'dictation': this.record('dictation'); break
       case 'course': this.indexThenAnswer(); break
     }
@@ -188,9 +189,10 @@ export class MockPanel {
 
   private record(mode: 'call' | 'dictation') {
     clearTimeout(this.recordTimer)
+    const { callAppName } = this.state.quick
     const banner = {
-      active: true, mode, recording: false, ready: false, timer: mode === 'call' ? 'Connecting to Zoom…' : 'Connecting microphone…',
-      sourceLabel: mode === 'call' ? 'Zoom' : 'Microphone', providerLabel: 'Codex', hasMenuIndicator: this.scenario !== 'recording',
+      active: true, mode, recording: false, ready: false, timer: mode === 'call' ? `Connecting to ${callAppName}…` : 'Connecting microphone…',
+      sourceLabel: mode === 'call' ? callAppName : 'Microphone', providerLabel: 'Codex', hasMenuIndicator: this.scenario !== 'recording',
     }
     this.quick({ busy: true, audio: banner, status: banner.timer })
     this.push()

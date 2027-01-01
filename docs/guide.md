@@ -13,8 +13,10 @@ pinned dependencies and launches `dist/LumaKey.app`. This is a release build
 with an ad hoc signature by default. Set
 `LUMA_SIGN_IDENTITY` to a local signing identity for stable permission grants across rebuilds.
 
-Open Settings and grant Screen & System Audio Recording access. Relaunch LumaKey
-if macOS requests it. With Settings open, press Option A to check the shortcut
+On first launch, LumaKey opens a brief two-step setup to grant **Screen & System Audio**
+and **Microphone** access upfront and confirm your provider. If macOS asks you to
+**Quit & Reopen** after enabling Screen & System Audio Recording, LumaKey automatically
+reopens right where you left off. With Settings open, press Option A to check the shortcut
 without taking a screenshot. A checkmark on the Shortcuts tab confirms delivery.
 If registration fails, choose an alternative or free the shortcut and retry.
 Save and focus the window you want to ask about. In Telegram for Mac,
@@ -204,8 +206,11 @@ next to the recorder. Use Reconnect Shortcuts in the menu to retry registration.
 
 ## Call audio and dictation
 
-In **Settings → Sharing → Call audio from**, select **Zoom** or **Discord** and
-click **Save**. Pressing **Option S** immediately starts recording call audio.
+By default, **Settings → Sharing → Call audio from** is set to **All system audio**,
+which records calls and audio from any desktop app or browser (Zoom, Discord,
+Telegram, Microsoft Teams, Slack, Safari, Chrome, Arc, Google Meet, lectures, and more).
+If you prefer to capture only one specific app, select any open application from
+that menu and click **Save**. Pressing **Option S** immediately starts recording.
 
 Once the transcript is ready, Quick replaces the current chat and draft with
 a new conversation. If recording or transcription fails, or you cancel before
@@ -256,14 +261,16 @@ system dialogs and other macOS controls can still appear.
 
 ## Privacy
 
-- Option S records all sound from the selected desktop app, including
-  notifications. It excludes your microphone and browser tabs.
+- Option S records system output according to **Settings → Sharing → Call audio from**
+  (**All system audio** by default, or only the selected app if you isolate one). It always
+  excludes LumaKey itself and your microphone.
 - Quick does not require access to Documents. Each Codex process runs in
   an empty temporary folder with direct access to Documents, Desktop and
   Downloads restricted. Research can still read files you explicitly select
   through the native file picker.
-- Only the microphone button requests microphone access. Dictation sends audio
-  to the selected provider separately from your chat, without its history.
+- Microphone access is requested during initial setup (or on first dictation if
+  skipped). Dictation sends audio to the selected provider separately from your
+  chat, without its history.
 - Outside a collection, Option A sends an image immediately. By default it captures the active window.
   **Settings → Overview → Capture** lets you switch to the display under the pointer.
 - LumaKey keeps conversations, versions and images in memory. Codex normally

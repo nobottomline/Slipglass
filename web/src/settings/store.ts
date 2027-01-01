@@ -1,4 +1,4 @@
-import type { SettingsDraftPatch, SettingsState, SettingsTab } from '../bridge/types'
+import type { OnboardingStep, SettingsDraftPatch, SettingsState, SettingsTab } from '../bridge/types'
 import { sendSettings } from '../lib/bridge'
 import { createStore, share } from '../lib/store'
 
@@ -25,4 +25,9 @@ export function openTab(tab: SettingsTab) {
   const state = settingsStore.get()!
   if (state.activeTab !== tab) settingsStore.set({ ...state, activeTab: tab })
   void sendSettings({ type: 'setTab', tab })
+}
+
+export function openStep(step: OnboardingStep) {
+  settingsStore.set({ ...settingsStore.get()!, onboardingStep: step })
+  void sendSettings({ type: 'setOnboardingStep', step })
 }

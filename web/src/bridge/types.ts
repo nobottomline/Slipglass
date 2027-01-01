@@ -217,11 +217,19 @@ export type PanelCommand =
 // --- Settings Window Contract ---
 
 export type SettingsTab = 'overview' | 'answers' | 'research' | 'shortcuts' | 'sharing';
+export type SettingsMode = 'onboarding' | 'settings';
+export type OnboardingStep = 'permissions' | 'provider';
+export type MicAccessStatus = 'allowed' | 'notDetermined' | 'denied';
 export type ReasoningEffort = 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 export type SharingMode = 'manual' | 'zoom' | 'always';
 export type MenuIconVisibility = 'always' | 'outsideZoom' | 'never';
 export type ShortcutName = 'askScreen' | 'collectPage' | 'askRegion' | 'askCall' | 'toggleAnswer';
-export type CallSourceId = 'com.hnc.Discord' | 'us.zoom.xos';
+export type CallSourceId = string; // 'system' (All system audio) or an app bundle identifier
+
+export interface AudioSourceOption {
+  id: CallSourceId;
+  label: string;
+}
 
 export interface ShortcutSlot {
   name: ShortcutName;
@@ -252,14 +260,20 @@ export type ResearchIndexStatus = 'idle' | 'indexing' | 'ready' | 'partial' | 'e
 
 export interface SettingsState {
   version: number;
+  mode: SettingsMode;
+  onboardingStep: OnboardingStep;
+  appVersion: string;
+  appBuild: string;
   activeTab: SettingsTab;
   draft: SettingsDraft;
+  audioSources: AudioSourceOption[];
   hasUnsavedChanges: boolean;
   hasStoredApiKey: boolean; // Never expose actual Keychain secrets
   codexInstalled: boolean;
   providerDisplay: string;
   screenAllowed: boolean;
   screenRequested: boolean;
+  micStatus: MicAccessStatus;
   availableEfforts: ReasoningEffort[];
   effortsLoading: boolean;
   catalogError: string | null;
@@ -278,6 +292,9 @@ export type SettingsCommand =
   | { type: 'setDragRegions'; regions: DragRect[]; excluded: DragRect[]; overlayOpen: boolean }
   | { type: 'close' }
   | { type: 'setTab'; tab: SettingsTab }
+  | { type: 'setOnboardingStep'; step: OnboardingStep }
+  | { type: 'openFullSettings'; tab?: SettingsTab }
+  | { type: 'completeOnboarding'; apiKeyInput: string }
   | { type: 'updateDraft'; patch: SettingsDraftPatch }
   | { type: 'deleteApiKey' }
   | { type: 'addCourseFolders' }
@@ -289,6 +306,8 @@ export type SettingsCommand =
   | { type: 'replaceShortcut'; name: ShortcutName }
   | { type: 'retryShortcuts' }
   | { type: 'requestScreenAccess' }
+  | { type: 'requestMicAccess' }
+  | { type: 'relaunchApp' }
   | { type: 'save'; apiKeyInput: string; requestAccess: boolean }
   | { type: 'quitApp' };
 

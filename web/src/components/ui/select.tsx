@@ -22,7 +22,7 @@ export function Select<T extends string>({ value, onChange, options, label, disa
     </Primitive.Trigger>
     <Primitive.Portal>
       <Primitive.Content position="popper" align="end" sideOffset={4} collisionPadding={8} data-pop=""
-        className={'z-50 max-h-(--radix-select-content-available-height) min-w-(--radix-select-trigger-width) ' +
+        className={'z-50 max-h-(--radix-select-content-available-height) max-w-(--radix-select-content-available-width) min-w-(--radix-select-trigger-width) ' +
           'origin-(--radix-select-content-transform-origin) overflow-hidden rounded-[12px] bg-float p-1 text-base shadow-pop ' +
           'data-[state=open]:animate-pop-in data-[state=closed]:animate-pop-out'}>
         <Primitive.Viewport>
@@ -32,7 +32,7 @@ export function Select<T extends string>({ value, onChange, options, label, disa
             <Primitive.ItemIndicator className="absolute left-2 text-accent">
               <Check size={14} strokeWidth={1.75} />
             </Primitive.ItemIndicator>
-            <Primitive.ItemText>{option.label}</Primitive.ItemText>
+            <span className="truncate"><Primitive.ItemText>{option.label}</Primitive.ItemText></span>
           </Primitive.Item>)}
         </Primitive.Viewport>
       </Primitive.Content>

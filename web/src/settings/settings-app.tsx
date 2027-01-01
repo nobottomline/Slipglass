@@ -11,6 +11,8 @@ import { sendSettings, sendSettingsBool } from '../lib/bridge'
 import { cn } from '../lib/cn'
 import { composing, useDragRegions, useWidth, useWindowDrag } from '../lib/hooks'
 import { useStore } from '../lib/store'
+import { Onboarding } from './onboarding'
+import { Version } from './parts'
 import { openTab, settingsStore } from './store'
 import { Answers, Overview, ResearchTab, Sharing, Shortcuts } from './tabs'
 
@@ -27,19 +29,21 @@ const COMPACT = 520
 
 export function SettingsApp() {
   const state = useStore(settingsStore)
-  return <TooltipProvider>{state && <Preferences state={state} />}</TooltipProvider>
+  // The key stays in this component, also between setup and the full settings. It leaves
+  // only inside the command that saves it.
+  const [apiKey, setApiKey] = useState('')
+  // The key belongs to one endpoint. Never carry it over to another.
+  useEffect(() => setApiKey(''), [state?.draft.base])
+  const View = state?.mode === 'onboarding' ? Onboarding : Preferences
+  return <TooltipProvider>{state && <View state={state} apiKey={apiKey} onApiKey={setApiKey} />}</TooltipProvider>
 }
 
-function Preferences({ state }: { state: SettingsState }) {
+function Preferences({ state, apiKey, onApiKey: setApiKey }: { state: SettingsState; apiKey: string; onApiKey: (key: string) => void }) {
   const drag = useWindowDrag(sendSettings)
   const [root, width] = useWidth<HTMLDivElement>()
   useDragRegions(sendSettings, root)
   const compact = width < COMPACT
-  // The key stays in this component. It leaves only inside the save command.
-  const [apiKey, setApiKey] = useState('')
   const [asking, setAsking] = useState(false)
-  // The key belongs to one endpoint. Never carry it over to another.
-  useEffect(() => setApiKey(''), [state.draft.base])
   const recording = state.shortcuts.some(item => item.recording)
 
   const commit = async (requestAccess: boolean) => {
@@ -69,7 +73,7 @@ function Preferences({ state }: { state: SettingsState }) {
 
   return <Tabs ref={root} value={state.activeTab} onValueChange={tab => openTab(tab as SettingsTab)}
     orientation={compact ? 'horizontal' : 'vertical'} className={cn('flex h-full', compact && 'flex-col')}>
-    <aside data-drag-region onMouseDown={drag} className={cn('shrink-0 select-none', compact ? 'px-2 pt-2.5' : 'w-[158px] pt-3.5 pl-2.5')}>
+    <aside data-drag-region onMouseDown={drag} className={cn('shrink-0 select-none', compact ? 'px-2 pt-2.5' : 'flex w-[158px] flex-col pt-3.5 pl-2.5')}>
       {!compact && <div className="flex h-[30px] items-center gap-2 px-2 pb-2.5 font-[620] tracking-[-0.006em]">
         <LumaMark className="text-accent" />LumaKey
       </div>}
@@ -81,16 +85,20 @@ function Preferences({ state }: { state: SettingsState }) {
           {!compact && <Icon size={16} strokeWidth={1.75} className="shrink-0 group-data-[state=active]:text-accent" aria-hidden />}{label}
         </TabsPrimitiveTrigger>)}
       </TabsPrimitiveList>
+      {!compact && <div className="mt-auto flex h-14 items-center px-2.5"><Version state={state} build /></div>}
     </aside>
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       <header data-drag-region onMouseDown={drag} className={cn('flex h-[46px] shrink-0 items-center justify-between pt-1.5 pr-2 select-none', compact ? 'pl-4' : 'pl-[18px]')}>
         <h1 className="text-[17px] leading-[22px] font-[640] tracking-[-0.014em]">{TABS.find(({ id }) => id === state.activeTab)!.label}</h1>
-        <IconButton icon={X} label="Close Settings" keys="⌘W" onClick={() => sendSettings({ type: 'close' })} />
+        <div className="flex items-center gap-1.5">
+          {compact && <Version state={state} />}
+          <IconButton icon={X} label="Close Settings" keys="⌘W" onClick={() => sendSettings({ type: 'close' })} />
+        </div>
       </header>
       <main data-testid="settings-body" className={cn('scroll-lane min-h-0 flex-1 pr-[3px]', compact ? 'pl-3' : 'pl-4')}>
         {TABS.map(({ id }) => <TabsContent key={id} value={id} tabIndex={-1} className="mx-auto h-full max-w-[560px] outline-none">
           <div className="flex min-h-full flex-col justify-start pt-1 pb-4 [&>*]:shrink-0 [&>[role=none]]:flex-1">
-            {id === 'overview' && <Overview state={state} onAccess={access} />}
+            {id === 'overview' && <Overview state={state} unsaved={state.hasUnsavedChanges || !!apiKey} onAccess={access} />}
             {id === 'answers' && <div role="none" className="flex flex-col [&>*]:flex-1">
               <Answers state={state} apiKey={apiKey} onApiKey={setApiKey} />
             </div>}

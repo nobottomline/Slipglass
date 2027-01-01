@@ -18,7 +18,8 @@ export class MockSettings {
       'folders-empty': 'research', 'folders-indexing': 'research', 'folders-partial': 'research' } as const
     this.state.activeTab = tabs[this.step as keyof typeof tabs] ?? 'overview'
     if (this.step === 'api') Object.assign(this.state.draft, { api: true })
-    if (this.step === 'access') this.state.screenAllowed = false
+    if (this.step === 'access') Object.assign(this.state, { screenAllowed: false, micStatus: 'notDetermined' })
+    if (this.step.startsWith('setup')) this.setup()
     if (this.step === 'conflict') this.slot('askScreen', { unavailable: true })
     if (this.step === 'shortcuts') this.slot('askScreen', { tested: true })
     if (this.step === 'folders-empty') this.state.draft.researchFolders = []
@@ -28,6 +29,28 @@ export class MockSettings {
     if (this.step === 'folders-indexing') this.index(['stats', 'algebra', 'labs'], 60_000)
     window.addEventListener('keydown', this.capture, true)
     this.push()
+  }
+
+  private setup() {
+    Object.assign(this.state, { mode: 'onboarding', screenAllowed: false, micStatus: 'notDetermined' })
+    if (this.step === 'setup-waiting') this.state.screenRequested = true
+    if (this.step === 'setup-mic') Object.assign(this.state, { screenAllowed: true, micStatus: 'denied' })
+    if (this.step === 'setup-provider' || this.step === 'setup-api') {
+      Object.assign(this.state, { onboardingStep: 'provider', screenAllowed: true, micStatus: 'allowed' })
+    }
+    if (this.step === 'setup-api') Object.assign(this.state.draft, { api: true, base: 'https://llm.example.com/v1' })
+  }
+
+  // The provider cannot work without a key, whichever window saves it.
+  private storeKey(key: string) {
+    const { draft, hasStoredApiKey } = this.state
+    if (draft.api && !key && !hasStoredApiKey) {
+      Object.assign(this.state, { statusMessage: 'Enter the key for this API endpoint.', statusIsError: true })
+      return false
+    }
+    if (key) this.keys.add(host(draft.base))
+    Object.assign(this.state, { hasUnsavedChanges: false, statusMessage: null, statusIsError: false })
+    return true
   }
 
   private slot(name: ShortcutName, patch: Partial<ShortcutSlot>) {
@@ -118,7 +141,7 @@ export class MockSettings {
         const modelChanged = command.patch.codexModel !== undefined && command.patch.codexModel !== state.draft.codexModel
         Object.assign(state.draft, command.patch)
         state.hasUnsavedChanges = true
-        state.statusMessage = null
+        Object.assign(state, { statusMessage: null, statusIsError: false })
         if (modelChanged) this.loadCatalog()
         break
       }
@@ -150,19 +173,29 @@ export class MockSettings {
       }
       case 'retryShortcuts': state.shortcuts = state.shortcuts.map(item => ({ ...item, unavailable: false })); break
       case 'requestScreenAccess': Object.assign(state, state.screenRequested ? { screenAllowed: true } : { screenRequested: true }); break
-      case 'save': {
-        const { draft } = state
-        if (draft.api && !command.apiKeyInput && !state.hasStoredApiKey) {
-          Object.assign(state, { activeTab: 'answers', statusMessage: 'Enter the key for this API endpoint.', statusIsError: true })
-          this.push()
-          return false
-        }
-        if (command.apiKeyInput) this.keys.add(host(draft.base))
-        if (command.requestAccess) state.screenRequested = true
-        Object.assign(state, { hasUnsavedChanges: false, statusMessage: null, statusIsError: false })
+      case 'requestMicAccess': state.micStatus = 'allowed'; break
+      case 'relaunchApp':
+        Object.assign(state, { screenAllowed: true })
+        this.notify('LumaKey restarted and opened here again.')
+        break
+      case 'setOnboardingStep': Object.assign(state, { onboardingStep: command.step, statusMessage: null, statusIsError: false }); break
+      case 'openFullSettings':
+        Object.assign(state, { mode: 'settings', activeTab: command.tab ?? 'overview', statusMessage: null, statusIsError: false })
+        break
+      case 'completeOnboarding': {
+        const done = this.storeKey(command.apiKeyInput)
+        if (!done) state.onboardingStep = 'provider'
         this.push()
-        this.notify('Saved. The Settings window would close here.')
-        return true
+        if (done) this.notify('Setup finished. The Quick panel would open here.')
+        return done
+      }
+      case 'save': {
+        const done = this.storeKey(command.apiKeyInput)
+        if (!done) state.activeTab = 'answers'
+        else if (command.requestAccess) state.screenRequested = true
+        this.push()
+        if (done) this.notify('Saved. The Settings window would close here.')
+        return done
       }
       case 'quitApp': this.notify('LumaKey would quit here.'); return true
     }

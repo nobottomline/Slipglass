@@ -137,7 +137,7 @@ const quick: QuickState = {
   revision: 1, messages: [], pendingUserText: '', pendingPreviews: [], streamingAnswer: '', isStreaming: false,
   regeneratingIndex: null, anchorIndex: -1, draft: '', draftRevision: 0, draftImages: [], stoppedPrompt: '', busy: false,
   importing: false, acceptsSteer: false, canSubmit: false, canResearch: true, status: 'Ready', error: null,
-  callAppName: 'Zoom', captureDisplay: false, captureShortcut: '⌥A', collectShortcut: '⌥⇧A', collecting: false, sendingPages: false, callShortcut: '⌥S', providerLabel: 'Codex', modelLabel: 'gpt-6.3-astra',
+  callAppName: 'System audio', captureDisplay: false, captureShortcut: '⌥A', collectShortcut: '⌥⇧A', collecting: false, sendingPages: false, callShortcut: '⌥S', providerLabel: 'Codex', modelLabel: 'gpt-6.3-astra',
   effortLabel: 'High', webSearchEnabled: true, audio: null,
 }
 
@@ -223,6 +223,7 @@ export const PANELS: Record<string, () => PanelState> = {
     research: null,
   }),
   recording: () => ({ layout, quick, research: null }),
+  'recording-app': () => ({ layout, quick: { ...quick, callAppName: 'Telegram' }, research: null }),
   dictation: () => ({ layout, quick: { ...quick, messages: [message('q1', 'What current flows here?', CURRENT, { previews: [circuitPage()] })] }, research: null }),
   course: () => ({ layout: beside, quick: kestrelQuick, research: {
     ...course, phase: 'indexing', folderCount: '', folders: [folderItem('stats', 'indexing')], webSearchEnabled: false,
@@ -251,16 +252,22 @@ export const PANELS: Record<string, () => PanelState> = {
 }
 
 export const settings: SettingsState = {
-  version: 1, activeTab: 'overview',
+  version: 1, mode: 'settings', onboardingStep: 'permissions', appVersion: '0.7.0', appBuild: '23', activeTab: 'overview',
   draft: {
     api: false, base: 'https://api.openai.com/v1', codexModel: 'gpt-6.3-astra', codexEffort: 'high', webSearch: true,
-    apiModel: 'gpt-6.3-astra', source: 'us.zoom.xos', display: false, sharingMode: 'zoom', menuIcon: 'always',
+    apiModel: 'gpt-6.3-astra', source: 'system', display: false, sharingMode: 'zoom', menuIcon: 'always',
     researchFolders: [folderItem('stats'), folderItem('algebra')],
     instructions: 'Reply in the language of the question. Give a short answer first. Solve all tasks in order and show the necessary ' +
       'calculations for math problems.',
   },
   hasUnsavedChanges: false, hasStoredApiKey: false, codexInstalled: true, providerDisplay: 'Codex', screenAllowed: true,
-  screenRequested: false, availableEfforts: ['low', 'medium', 'high', 'xhigh', 'max'], effortsLoading: false, catalogError: null,
+  screenRequested: false, micStatus: 'allowed',
+  audioSources: [
+    { id: 'system', label: 'All system audio' }, { id: 'ru.keepcoder.Telegram', label: 'Telegram' },
+    { id: 'com.microsoft.teams2', label: 'Microsoft Teams' }, { id: 'com.google.Chrome', label: 'Google Chrome' },
+    { id: 'us.zoom.xos', label: 'Zoom' }, { id: 'com.hnc.Discord', label: 'Discord' }, { id: 'com.apple.Safari', label: 'Safari' },
+  ],
+  availableEfforts: ['low', 'medium', 'high', 'xhigh', 'max'], effortsLoading: false, catalogError: null,
   shortcuts: [
     { name: 'askScreen', label: '⌥A', unavailable: false, tested: false, recording: false, alternateLabel: '⌃⌥A', validationError: null },
     { name: 'collectPage', label: '⌥⇧A', unavailable: false, tested: false, recording: false, alternateLabel: '⌃⌥⇧A', validationError: null },

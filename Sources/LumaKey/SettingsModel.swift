@@ -143,20 +143,77 @@ struct Settings: Codable, Equatable {
   var effort: ReasoningEffort { codexEffort ?? .low }
   var searchEnabled: Bool { !api && webSearch == true }
   var apiModel = "gpt-6.3-astra"
-  var source = "com.hnc.Discord"
+  var source = CallAudio.systemSource
+  var sourceName: String?
+  var audioSchemaVersion: Int? = 2
   var display = false
   var instructions =
     "Reply in the language of the question. Give a short answer first. Solve all tasks in order and show the necessary calculations for math problems."
 
   var model: String { api ? apiModel : codexModel }
   var provider: String { api ? URL(string: base)?.host ?? "API" : "Codex" }
-  var call: String { source == "us.zoom.xos" ? "Zoom" : "Discord" }
+  var call: String { Self.appDisplayName(for: source, storedName: sourceName) }
+
+  private static let knownApps: [String: String] = [
+    "us.zoom.xos": "Zoom",
+    "com.hnc.Discord": "Discord",
+    "ru.keepcoder.Telegram": "Telegram",
+    "org.telegram.desktop": "Telegram",
+    "com.microsoft.teams2": "Microsoft Teams",
+    "com.microsoft.teams": "Microsoft Teams",
+    "com.tinyspeck.slackmacgap": "Slack",
+    "com.apple.FaceTime": "FaceTime",
+    "com.apple.Safari": "Safari",
+    "com.google.Chrome": "Google Chrome",
+    "company.thebrowser.Browser": "Arc",
+    "org.mozilla.firefox": "Firefox",
+    "com.brave.Browser": "Brave",
+    "com.microsoft.edgemac": "Microsoft Edge",
+  ]
+
+  static func appDisplayName(for bundleID: String, storedName: String? = nil) -> String {
+    if bundleID == CallAudio.systemSource { return "System audio" }
+    if let running = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first?
+      .localizedName, !running.isEmpty
+    {
+      return running
+    }
+    if let storedName, !storedName.isEmpty { return storedName }
+    if let known = knownApps[bundleID] { return known }
+    return bundleID.split(separator: ".").last.map(String.init) ?? bundleID
+  }
+
+  static func availableAudioSources(currentSource: String, storedName: String?) -> [
+    (id: String, label: String)
+  ] {
+    var options: [(id: String, label: String)] = [
+      (CallAudio.systemSource, "All system audio")
+    ]
+    let selfBundle = Bundle.main.bundleIdentifier
+    var seen = Set<String>([CallAudio.systemSource])
+    var running = [(id: String, label: String)]()
+    for app in NSWorkspace.shared.runningApplications {
+      guard app.activationPolicy == .regular, !app.isTerminated,
+        let id = app.bundleIdentifier, !id.isEmpty, id != selfBundle,
+        seen.insert(id).inserted
+      else { continue }
+      let label = app.localizedName ?? knownApps[id] ?? id
+      running.append((id, label))
+    }
+    running.sort { $0.label.localizedCaseInsensitiveCompare($1.label) == .orderedAscending }
+    options.append(contentsOf: running)
+    if currentSource != CallAudio.systemSource && !seen.contains(currentSource) {
+      options.append((currentSource, appDisplayName(for: currentSource, storedName: storedName)))
+    }
+    return options
+  }
 
   enum CodingKeys: String, CodingKey {
     case automaticZoom, alwaysCompatible, menuIcon
     case researchFolders
     case researchFolder // legacy single-folder key for automatic migration
-    case api, base, codexModel, codexEffort, webSearch, apiModel, source, display, instructions
+    case api, base, codexModel, codexEffort, webSearch, apiModel, source, sourceName,
+      audioSchemaVersion, display, instructions
   }
 
   init(
@@ -170,7 +227,9 @@ struct Settings: Codable, Equatable {
     codexEffort: ReasoningEffort? = nil,
     webSearch: Bool? = nil,
     apiModel: String = "gpt-6.3-astra",
-    source: String = "com.hnc.Discord",
+    source: String = CallAudio.systemSource,
+    sourceName: String? = nil,
+    audioSchemaVersion: Int? = 2,
     display: Bool = false,
     instructions: String =
       "Reply in the language of the question. Give a short answer first. Solve all tasks in order and show the necessary calculations for math problems."
@@ -186,6 +245,8 @@ struct Settings: Codable, Equatable {
     self.webSearch = webSearch
     self.apiModel = apiModel
     self.source = source
+    self.sourceName = sourceName
+    self.audioSchemaVersion = audioSchemaVersion
     self.display = display
     self.instructions = instructions
   }
@@ -209,7 +270,11 @@ struct Settings: Codable, Equatable {
     codexEffort = try c.decodeIfPresent(ReasoningEffort.self, forKey: .codexEffort)
     webSearch = try c.decodeIfPresent(Bool.self, forKey: .webSearch)
     apiModel = try c.decodeIfPresent(String.self, forKey: .apiModel) ?? "gpt-6.3-astra"
-    source = try c.decodeIfPresent(String.self, forKey: .source) ?? "com.hnc.Discord"
+    let decodedVersion = try c.decodeIfPresent(Int.self, forKey: .audioSchemaVersion)
+    // Preserve any previously saved single-app choice (never silently widen audio capture on upgrade).
+    source = try c.decodeIfPresent(String.self, forKey: .source) ?? CallAudio.systemSource
+    sourceName = try c.decodeIfPresent(String.self, forKey: .sourceName)
+    audioSchemaVersion = decodedVersion ?? 2
     display = try c.decodeIfPresent(Bool.self, forKey: .display) ?? false
     instructions =
       try c.decodeIfPresent(String.self, forKey: .instructions)
@@ -229,6 +294,8 @@ struct Settings: Codable, Equatable {
     try c.encodeIfPresent(webSearch, forKey: .webSearch)
     try c.encode(apiModel, forKey: .apiModel)
     try c.encode(source, forKey: .source)
+    try c.encodeIfPresent(sourceName, forKey: .sourceName)
+    try c.encodeIfPresent(audioSchemaVersion, forKey: .audioSchemaVersion)
     try c.encode(display, forKey: .display)
     try c.encode(instructions, forKey: .instructions)
   }

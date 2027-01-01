@@ -17,6 +17,11 @@ struct ShortcutSlotPayload: Encodable {
   @JSONNullable var validationError: String? = nil
 }
 
+struct AudioSourceOptionPayload: Encodable {
+  let id: String
+  let label: String
+}
+
 struct SettingsDraftPayload: Encodable {
   let api: Bool
   let base: String
@@ -34,14 +39,20 @@ struct SettingsDraftPayload: Encodable {
 
 struct SettingsStatePayload: Encodable {
   let version: Int
+  let mode: String
+  let onboardingStep: String
+  let appVersion: String
+  let appBuild: String
   let activeTab: String
   let draft: SettingsDraftPayload
+  let audioSources: [AudioSourceOptionPayload]
   let hasUnsavedChanges: Bool
   let hasStoredApiKey: Bool
   let codexInstalled: Bool
   let providerDisplay: String
   let screenAllowed: Bool
   let screenRequested: Bool
+  let micStatus: String
   let availableEfforts: [String]
   let effortsLoading: Bool
   @JSONNullable var catalogError: String? = nil
@@ -70,6 +81,7 @@ struct SettingsDraftPatch: Decodable {
 struct SettingsCommandEnvelope: Decodable {
   let type: String
   let tab: String?
+  let step: String?
   let patch: SettingsDraftPatch?
   let name: String?
   let id: String?
@@ -91,13 +103,17 @@ struct SettingsCommandEnvelope: Decodable {
   private let indexManager: CourseIndexManager
   private var draft: Settings
   private let baseline: Settings
+  private var mode = "settings"
+  private var onboardingStep = "permissions"
   private var activeTab = "overview"
   private var version = 0
   private var ready = false
+  private var pendingBringToFront = false
   private var availableEfforts: [ReasoningEffort] = []
   private var effortsLoading = false
   private var catalogError: String?
   private var catalogTask: Task<Void, Never>?
+  private var permissionPollTask: Task<Void, Never>?
   private var loadedModelForCatalog = ""
   private var statusMessage: String?
   private var statusIsError = false
@@ -108,7 +124,12 @@ struct SettingsCommandEnvelope: Decodable {
   private var isShutDown = false
   private var saved = false
 
-  var onSave: ((Settings, String, Bool) throws -> Void)?
+  var isOnboarding: Bool { mode == "onboarding" }
+
+  var onSave: ((Settings, String, Bool, String) throws -> Void)?
+  var onCompleteOnboarding: ((Settings, String) throws -> Void)?
+  var onMarkPermissionRelaunch: ((String) -> Void)?
+  var onRelaunch: (() -> Void)?
   var onClose: (() -> Void)?
 
   static var fileURL: URL? {
@@ -117,12 +138,15 @@ struct SettingsCommandEnvelope: Decodable {
 
   init(
     settings: Settings, setup: SetupStatus, zoomCompatible: Bool, initialTab: String = "overview",
+    mode: String = "settings", onboardingStep: String = "permissions",
     indexManager: CourseIndexManager = CourseIndexManager()
   ) {
     self.draft = settings
     self.baseline = settings
     self.setup = setup
     self.indexManager = indexManager
+    self.mode = mode
+    self.onboardingStep = onboardingStep
     self.activeTab = initialTab
 
     let config = WKWebViewConfiguration()
@@ -141,7 +165,7 @@ struct SettingsCommandEnvelope: Decodable {
     window.isReleasedWhenClosed = false
     window.delegate = self
     window.trackedWebView = web
-    window.title = "LumaKey Settings"
+    window.title = mode == "onboarding" ? "Set up LumaKey" : "LumaKey Settings"
     window.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
     window.isRecordingShortcut = { [weak self] in self?.recordingShortcut != nil }
     window.cancelShortcutRecord = { [weak self] in self?.stopShortcutRecording() }
@@ -162,12 +186,17 @@ struct SettingsCommandEnvelope: Decodable {
     }
   }
 
-  func present() {
+  func present(forceActivate: Bool = false) {
     setup.refreshAccess()
     setup.retry()
     NSApp.activate(ignoringOtherApps: true)
     (window.contentView as? CaptureShield)?.refresh()
+    if forceActivate {
+      window.orderFrontRegardless()
+      pendingBringToFront = true
+    }
     window.makeKeyAndOrderFront(nil)
+    startPermissionPollIfNeeded()
     publish()
   }
 
@@ -176,7 +205,21 @@ struct SettingsCommandEnvelope: Decodable {
   }
 
   func notifyShortcutTested() {
+    guard mode == "settings" else { return }
     activeTab = "shortcuts"
+    startPermissionPollIfNeeded()
+    publish()
+  }
+
+  func switchMode(_ nextMode: String, tab: String? = nil) {
+    mode = nextMode
+    window.title = mode == "onboarding" ? "Set up LumaKey" : "LumaKey Settings"
+    if let tab { activeTab = tab }
+    if mode == "settings" && activeTab == "answers" { loadCatalogIfNeeded() }
+    if mode == "settings" && activeTab == "research", !draft.researchFolders.isEmpty {
+      indexManager.warmDraftFolders(draft.researchFolders)
+    }
+    startPermissionPollIfNeeded()
     publish()
   }
 
@@ -190,6 +233,8 @@ struct SettingsCommandEnvelope: Decodable {
     stopShortcutRecording()
     catalogTask?.cancel()
     catalogTask = nil
+    permissionPollTask?.cancel()
+    permissionPollTask = nil
     folderPanel?.cancel(nil)
     folderPanel = nil
     if !saved { indexManager.discardDraftWarmup() }
@@ -199,9 +244,37 @@ struct SettingsCommandEnvelope: Decodable {
       forName: "lumaSettings", contentWorld: .page)
   }
 
+  private func startPermissionPollIfNeeded() {
+    let watching =
+      !isShutDown && window.isVisible
+      && (mode == "onboarding" || activeTab == "overview")
+      && (!setup.screenAllowed || setup.micStatus != .allowed)
+    guard watching else {
+      permissionPollTask?.cancel()
+      permissionPollTask = nil
+      return
+    }
+    guard permissionPollTask == nil else { return }
+    permissionPollTask = Task { [weak self] in
+      while !Task.isCancelled {
+        try? await Task.sleep(for: .milliseconds(1500))
+        guard let self, !Task.isCancelled, !self.isShutDown, self.window.isVisible else { break }
+        let prevScreen = self.setup.screenAllowed
+        let prevMic = self.setup.micStatus
+        self.setup.refreshAccess()
+        if self.setup.screenAllowed != prevScreen || self.setup.micStatus != prevMic {
+          self.publish()
+        }
+        if self.setup.screenAllowed && self.setup.micStatus == .allowed { break }
+      }
+      self?.permissionPollTask = nil
+    }
+  }
+
   @objc private func appDidBecomeActive() {
     setup.refreshAccess()
     setup.refreshKeys()
+    startPermissionPollIfNeeded()
     publish()
   }
 
@@ -210,6 +283,8 @@ struct SettingsCommandEnvelope: Decodable {
   func windowWillClose(_ notification: Notification) {
     stopShortcutRecording()
     catalogTask?.cancel()
+    permissionPollTask?.cancel()
+    permissionPollTask = nil
     if !saved { indexManager.discardDraftWarmup() }
     onClose?()
   }
@@ -395,6 +470,13 @@ struct SettingsCommandEnvelope: Decodable {
     }
 
     let folderPresentation = indexManager.settingsPresentation(for: draft.researchFolders)
+    let audioSources = Settings.availableAudioSources(
+      currentSource: draft.source, storedName: draft.sourceName
+    ).map { AudioSourceOptionPayload(id: $0.id, label: $0.label) }
+    let appVersion =
+      Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.7.0"
+    let appBuild =
+      Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""
 
     let draftPayload = SettingsDraftPayload(
       api: draft.api,
@@ -413,14 +495,20 @@ struct SettingsCommandEnvelope: Decodable {
 
     return SettingsStatePayload(
       version: version,
+      mode: mode,
+      onboardingStep: onboardingStep,
+      appVersion: appVersion,
+      appBuild: appBuild,
       activeTab: activeTab,
       draft: draftPayload,
+      audioSources: audioSources,
       hasUnsavedChanges: draft != baseline,
       hasStoredApiKey: draft.api && Credentials.exists(draft.base),
       codexInstalled: CodexSession.installed != nil,
       providerDisplay: draft.provider,
       screenAllowed: setup.screenAllowed,
       screenRequested: setup.requested,
+      micStatus: setup.micStatus.rawValue,
       availableEfforts: availableEfforts.map(\.rawValue),
       effortsLoading: effortsLoading,
       catalogError: catalogError,
@@ -466,13 +554,61 @@ struct SettingsCommandEnvelope: Decodable {
         if activeTab == "shortcuts" && tab != "shortcuts" { setup.tested = nil }
         stopShortcutRecording()
         activeTab = tab
+        if tab == "overview" { setup.refreshAccess() }
         if tab == "answers" { loadCatalogIfNeeded() }
         if tab == "research", !draft.researchFolders.isEmpty {
           indexManager.warmDraftFolders(draft.researchFolders)
         }
+        startPermissionPollIfNeeded()
         publish()
       }
       return true
+    case "setOnboardingStep":
+      if let step = command.step, ["permissions", "provider"].contains(step) {
+        onboardingStep = step
+        statusMessage = nil
+        statusIsError = false
+        if step == "provider" { loadCatalogIfNeeded() }
+        if step == "permissions" {
+          setup.refreshAccess()
+          startPermissionPollIfNeeded()
+        }
+        publish()
+      }
+      return true
+    case "openFullSettings":
+      mode = "settings"
+      window.title = "LumaKey Settings"
+      if let tab = command.tab, ["overview", "answers", "research", "shortcuts", "sharing"].contains(tab) {
+        activeTab = tab
+      } else {
+        activeTab = "overview"
+      }
+      statusMessage = nil
+      statusIsError = false
+      setup.refreshAccess()
+      if activeTab == "answers" { loadCatalogIfNeeded() }
+      if activeTab == "research", !draft.researchFolders.isEmpty {
+        indexManager.warmDraftFolders(draft.researchFolders)
+      }
+      startPermissionPollIfNeeded()
+      publish()
+      return true
+    case "completeOnboarding":
+      stopShortcutRecording()
+      let key = command.apiKeyInput ?? ""
+      do {
+        saved = true
+        try onCompleteOnboarding?(draft, key)
+        return true
+      } catch {
+        saved = false
+        onboardingStep = "provider"
+        statusMessage = error.localizedDescription
+        statusIsError = true
+        publish()
+        return false
+      }
     case "updateDraft":
       if let patch = command.patch { applyPatch(patch) }
       return true
@@ -536,8 +672,22 @@ struct SettingsCommandEnvelope: Decodable {
       publish()
       return true
     case "requestScreenAccess":
+      onMarkPermissionRelaunch?(mode == "onboarding" ? "onboarding" : activeTab)
       setup.requestAccess()
+      startPermissionPollIfNeeded()
       publish()
+      return true
+    case "requestMicAccess":
+      if setup.micStatus == .denied {
+        onMarkPermissionRelaunch?(mode == "onboarding" ? "onboarding" : activeTab)
+      }
+      setup.requestMicPermission()
+      startPermissionPollIfNeeded()
+      publish()
+      return true
+    case "relaunchApp":
+      onMarkPermissionRelaunch?(mode == "onboarding" ? "onboarding" : activeTab)
+      onRelaunch?()
       return true
     case "save":
       stopShortcutRecording()
@@ -545,7 +695,7 @@ struct SettingsCommandEnvelope: Decodable {
       let requestAccess = command.requestAccess ?? false
       do {
         saved = true
-        try onSave?(draft, key, requestAccess)
+        try onSave?(draft, key, requestAccess, activeTab)
         return true
       } catch {
         saved = false
@@ -574,7 +724,11 @@ struct SettingsCommandEnvelope: Decodable {
     }
     if let webSearch = patch.webSearch { draft.webSearch = webSearch }
     if let apiModel = patch.apiModel { draft.apiModel = apiModel }
-    if let source = patch.source { draft.source = source }
+    if let source = patch.source {
+      draft.source = source
+      draft.sourceName =
+        source == CallAudio.systemSource ? nil : Settings.appDisplayName(for: source)
+    }
     if let display = patch.display { draft.display = display }
     if let instructions = patch.instructions { draft.instructions = instructions }
     if let sharingRaw = patch.sharingMode, let mode = Settings.SharingMode(rawValue: sharingRaw) {
@@ -617,6 +771,16 @@ struct SettingsCommandEnvelope: Decodable {
   func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
     ready = true
     publish()
+    if pendingBringToFront {
+      pendingBringToFront = false
+      Task { @MainActor [weak self] in
+        try? await Task.sleep(for: .milliseconds(120))
+        guard let self, !self.isShutDown, self.window.isVisible else { return }
+        NSApp.activate(ignoringOtherApps: true)
+        self.window.orderFrontRegardless()
+        self.window.makeKeyAndOrderFront(nil)
+      }
+    }
   }
 
   func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {

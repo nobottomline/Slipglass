@@ -82,6 +82,27 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
     MicrophoneAudio(interrupted: $0)
   }
 
+  static let onboardingCompletedKey = "onboardingCompleted"
+  static let reopenAfterPermissionKey = "reopenAfterPermissionRestart"
+
+  var relaunchHandler: () -> Void = {
+    let pid = ProcessInfo.processInfo.processIdentifier
+    let path = Bundle.main.bundlePath
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: "/bin/sh")
+    process.arguments = [
+      "-c",
+      "i=0; while kill -0 \"$1\" 2>/dev/null && [ \"$i\" -lt 100 ]; do sleep 0.05; i=$((i+1)); done; if ! kill -0 \"$1\" 2>/dev/null; then /usr/bin/open -n \"$2\"; fi",
+      "_", String(pid), path,
+    ]
+    do {
+      try process.run()
+      NSApp.terminate(nil)
+    } catch {
+      // Keep the app running if spawning the relaunch helper fails.
+    }
+  }
+
   private var timer: Task<Void, Never>?
   private(set) var job: Task<Void, Never>?
   private(set) var dictating = false
@@ -253,11 +274,27 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
       publishPanel()
       if !CommandLine.arguments.contains("--demo") {
         courseIndex.syncConfiguredFolders(settings.researchFolders)
-      }
-      if (!configured || !setup.screenAllowed || !setup.unavailable.isEmpty)
-        && !CommandLine.arguments.contains("--demo")
-      {
-        preferences()
+        let defaults = UserDefaults.standard
+        let reopenTarget = defaults.string(forKey: Self.reopenAfterPermissionKey)
+        if reopenTarget != nil {
+          defaults.removeObject(forKey: Self.reopenAfterPermissionKey)
+        }
+        var onboardingDone = defaults.bool(forKey: Self.onboardingCompletedKey)
+        if !onboardingDone && configured && setup.screenAllowed && setup.micStatus == .allowed {
+          onboardingDone = true
+          defaults.set(true, forKey: Self.onboardingCompletedKey)
+        }
+        if let target = reopenTarget {
+          if target == "onboarding" {
+            openSettingsWindow(mode: "onboarding", initialTab: "overview", forceActivate: true)
+          } else {
+            openSettingsWindow(mode: "settings", initialTab: target, forceActivate: true)
+          }
+        } else if !onboardingDone {
+          openSettingsWindow(mode: "onboarding", initialTab: "overview", forceActivate: true)
+        } else if !configured || !setup.screenAllowed || !setup.unavailable.isEmpty {
+          openSettingsWindow(mode: "settings", initialTab: "overview", forceActivate: true)
+        }
       }
       NSWorkspace.shared.notificationCenter.addObserver(
         self, selector: #selector(refreshShortcuts), name: NSWorkspace.didWakeNotification,
@@ -322,7 +359,12 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
   func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool
   {
-    preferences()
+    let onboardingDone = UserDefaults.standard.bool(forKey: Self.onboardingCompletedKey)
+    if !onboardingDone && (!configured || !setup.screenAllowed || setup.micStatus != .allowed) {
+      openSettingsWindow(mode: "onboarding", initialTab: "overview", forceActivate: true)
+    } else {
+      preferences()
+    }
     return false
   }
 
@@ -538,9 +580,11 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
       return
     }
     if name != .toggleAnswer && prefs?.isVisible == true {
-      setup.tested = name
-      settingsController?.present()
-      settingsController?.notifyShortcutTested()
+      if settingsController?.isOnboarding != true {
+        setup.tested = name
+        settingsController?.present()
+        settingsController?.notifyShortcutTested()
+      }
       return
     }
     switch name {
@@ -556,15 +600,33 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
   }
 
-  func commit(_ newValue: Settings, key: String, requestAccess: Bool) throws {
+  func markPermissionRelaunch(target: String) {
+    UserDefaults.standard.set(target, forKey: Self.reopenAfterPermissionKey)
+    UserDefaults.standard.synchronize()
+  }
+
+  func commit(_ newValue: Settings, key: String, requestAccess: Bool, returnTab: String = "overview")
+    throws
+  {
     try newValue.save(key: key)
+    UserDefaults.standard.set(true, forKey: Self.onboardingCompletedKey)
     if !key.isEmpty { clearChat() }
     apply(newValue)
     if requestAccess {
       let openingSystemSettings = setup.requested
+      markPermissionRelaunch(target: returnTab)
       setup.requestAccess()
       if !openingSystemSettings && !setup.screenAllowed { preferences() }
     }
+  }
+
+  func completeOnboarding(_ newValue: Settings, key: String) throws {
+    try newValue.save(key: key)
+    UserDefaults.standard.set(true, forKey: Self.onboardingCompletedKey)
+    UserDefaults.standard.removeObject(forKey: Self.reopenAfterPermissionKey)
+    if !key.isEmpty { clearChat() }
+    apply(newValue)
+    panel.present()
   }
 
   func apply(_ newValue: Settings) {
@@ -602,6 +664,10 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
   }
 
   @objc func preferences() {
+    openSettingsWindow(mode: "settings", initialTab: "overview", forceActivate: false)
+  }
+
+  func openSettingsWindow(mode: String, initialTab: String = "overview", forceActivate: Bool = false) {
     cancelSelectionAndPages()
     guard !audioActive && research?.dictating != true else {
       panel.present()
@@ -611,11 +677,25 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
     setup.retry()
     setup.tested = nil
     if !busy { panel.orderOut(nil) }
-    if settingsController == nil {
+    if let existing = settingsController {
+      if mode == "settings" && existing.isOnboarding {
+        existing.switchMode("settings", tab: initialTab)
+      }
+    } else {
       let controller = SettingsController(
-        settings: settings, setup: setup, zoomCompatible: compatible, indexManager: courseIndex)
-      controller.onSave = { [weak self] newValue, key, requestAccess in
-        try self?.commit(newValue, key: key, requestAccess: requestAccess)
+        settings: settings, setup: setup, zoomCompatible: compatible, initialTab: initialTab,
+        mode: mode, onboardingStep: "permissions", indexManager: courseIndex)
+      controller.onSave = { [weak self] newValue, key, requestAccess, tab in
+        try self?.commit(newValue, key: key, requestAccess: requestAccess, returnTab: tab)
+      }
+      controller.onCompleteOnboarding = { [weak self] newValue, key in
+        try self?.completeOnboarding(newValue, key: key)
+      }
+      controller.onMarkPermissionRelaunch = { [weak self] target in
+        self?.markPermissionRelaunch(target: target)
+      }
+      controller.onRelaunch = { [weak self] in
+        self?.relaunchHandler()
       }
       controller.onClose = { [weak self] in
         self?.settingsController?.shutdown()
@@ -623,7 +703,7 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
       }
       settingsController = controller
     }
-    settingsController?.present()
+    settingsController?.present(forceActivate: forceActivate)
   }
 
   @objc func toggle() {

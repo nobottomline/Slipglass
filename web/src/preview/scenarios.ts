@@ -43,7 +43,8 @@ export const SCENARIOS: Scenario[] = [
     { id: 'stopped', label: 'Stopped' },
   ] },
   { id: 'voice', label: 'Quick: call audio', app: 'panel', width: 420, height: 500, steps: [
-    { id: 'recording', label: 'Recording', before: 'recording' },
+    { id: 'recording', label: 'System audio', before: 'recording' },
+    { id: 'recording-app', label: 'One app', before: 'recording' },
     { id: 'dictation', label: 'Dictation', before: 'recording', beforeNote: 'Closest screen, a call recording' },
   ] },
   { id: 'research', label: 'Research: files and citations', app: 'panel', width: 860, height: 600, steps: [
@@ -64,6 +65,13 @@ export const SCENARIOS: Scenario[] = [
     { id: 'partial', label: 'One missing' },
     { id: 'thread', label: 'Quick', before: 'versions', beforeDark: 'actions-dark' },
     { id: 'empty', label: 'Empty' },
+  ] },
+  { id: 'onboarding', label: 'Onboarding', app: 'settings', width: 580, height: 540, steps: [
+    { id: 'setup', label: 'Permissions' },
+    { id: 'setup-waiting', label: 'Waiting for access' },
+    { id: 'setup-mic', label: 'Microphone off' },
+    { id: 'setup-provider', label: 'Provider' },
+    { id: 'setup-api', label: 'Your own API' },
   ] },
   { id: 'settings', label: 'Settings', app: 'settings', width: 580, height: 540, steps: [
     { id: 'overview', label: 'Overview', before: 'setup', beforeDark: 'setup-dark' },
