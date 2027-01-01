@@ -50,27 +50,58 @@ struct Settings: Codable, Equatable {
   }
   var menuIcon: IconVisibility?
 
-  struct CourseFolder: Codable, Equatable {
+  struct CourseFolder: Codable, Equatable, Hashable, Identifiable {
+    static let maxFolders = 12
+
+    let id: String
     let name: String
+    let parentName: String?
     private let bookmark: Data
     private let fileNumber: UInt64
+    private let deviceNumber: Int?
+
+    enum CodingKeys: String, CodingKey {
+      case id, name, parentName, bookmark, fileNumber, deviceNumber
+    }
 
     init(_ url: URL) throws {
       let folder = url.resolvingSymlinksInPath()
       name = folder.lastPathComponent
-      fileNumber = try Self.identity(folder)
+      let parent = folder.deletingLastPathComponent().lastPathComponent
+      parentName = (!parent.isEmpty && parent != "/") ? parent : nil
+      let (device, number) = try Self.identity(folder)
+      deviceNumber = device
+      fileNumber = number
+      id = "\(device):\(number)"
       bookmark = try folder.bookmarkData(
         options: [], includingResourceValuesForKeys: nil, relativeTo: nil)
     }
 
-    private static func identity(_ url: URL) throws -> UInt64 {
+    init(from decoder: Decoder) throws {
+      let c = try decoder.container(keyedBy: CodingKeys.self)
+      name = try c.decode(String.self, forKey: .name)
+      parentName = try c.decodeIfPresent(String.self, forKey: .parentName)
+      bookmark = try c.decode(Data.self, forKey: .bookmark)
+      fileNumber = try c.decode(UInt64.self, forKey: .fileNumber)
+      deviceNumber = try c.decodeIfPresent(Int.self, forKey: .deviceNumber)
+      if let storedID = try c.decodeIfPresent(String.self, forKey: .id) {
+        id = storedID
+      } else if let dev = deviceNumber {
+        id = "\(dev):\(fileNumber)"
+      } else {
+        id = String(fileNumber)
+      }
+    }
+
+    private static func identity(_ url: URL) throws -> (device: Int, fileNumber: UInt64) {
       let fm = FileManager.default
       guard url.isFileURL, url.path != "/", url.path != fm.homeDirectoryForCurrentUser.path,
         let info = try? fm.attributesOfItem(atPath: url.path),
         info[.type] as? FileAttributeType == .typeDirectory,
-        let number = info[.systemFileNumber] as? NSNumber
+        let number = info[.systemFileNumber] as? NSNumber,
+        let device = info[.systemNumber] as? NSNumber
       else { throw AssistantError("Choose a specific course folder on this Mac.") }
-      return number.uint64Value
+      return (device.intValue, number.uint64Value)
     }
 
     func resolve() throws -> URL {
@@ -78,14 +109,32 @@ struct Settings: Codable, Equatable {
       let url = try URL(
         resolvingBookmarkData: bookmark, options: [.withoutUI, .withoutMounting],
         relativeTo: nil, bookmarkDataIsStale: &stale)
-      guard !stale, try Self.identity(url) == fileNumber else {
+      let current = try Self.identity(url)
+      guard !stale, current.fileNumber == fileNumber,
+        deviceNumber == nil || current.device == deviceNumber
+      else {
         throw AssistantError("Choose the course folder again in Settings.")
       }
       return url
     }
+
+    /// Returns disambiguated display labels (never full filesystem paths).
+    static func displayLabels(for folders: [CourseFolder]) -> [String: String] {
+      var counts = [String: Int]()
+      for folder in folders { counts[folder.name, default: 0] += 1 }
+      var result = [String: String]()
+      for folder in folders {
+        if counts[folder.name, default: 0] > 1, let parent = folder.parentName {
+          result[folder.id] = "\(parent) / \(folder.name)"
+        } else {
+          result[folder.id] = folder.name
+        }
+      }
+      return result
+    }
   }
 
-  var researchFolder: CourseFolder?
+  var researchFolders: [CourseFolder] = []
   var api = false
   var base = "https://api.openai.com/v1"
   var codexModel = "gpt-6.3-astra"
@@ -102,6 +151,87 @@ struct Settings: Codable, Equatable {
   var model: String { api ? apiModel : codexModel }
   var provider: String { api ? URL(string: base)?.host ?? "API" : "Codex" }
   var call: String { source == "us.zoom.xos" ? "Zoom" : "Discord" }
+
+  enum CodingKeys: String, CodingKey {
+    case automaticZoom, alwaysCompatible, menuIcon
+    case researchFolders
+    case researchFolder // legacy single-folder key for automatic migration
+    case api, base, codexModel, codexEffort, webSearch, apiModel, source, display, instructions
+  }
+
+  init(
+    automaticZoom: Bool? = nil,
+    alwaysCompatible: Bool? = nil,
+    menuIcon: IconVisibility? = nil,
+    researchFolders: [CourseFolder] = [],
+    api: Bool = false,
+    base: String = "https://api.openai.com/v1",
+    codexModel: String = "gpt-6.3-astra",
+    codexEffort: ReasoningEffort? = nil,
+    webSearch: Bool? = nil,
+    apiModel: String = "gpt-6.3-astra",
+    source: String = "com.hnc.Discord",
+    display: Bool = false,
+    instructions: String =
+      "Reply in the language of the question. Give a short answer first. Solve all tasks in order and show the necessary calculations for math problems."
+  ) {
+    self.automaticZoom = automaticZoom
+    self.alwaysCompatible = alwaysCompatible
+    self.menuIcon = menuIcon
+    self.researchFolders = researchFolders
+    self.api = api
+    self.base = base
+    self.codexModel = codexModel
+    self.codexEffort = codexEffort
+    self.webSearch = webSearch
+    self.apiModel = apiModel
+    self.source = source
+    self.display = display
+    self.instructions = instructions
+  }
+
+  init(from decoder: Decoder) throws {
+    let c = try decoder.container(keyedBy: CodingKeys.self)
+    automaticZoom = try c.decodeIfPresent(Bool.self, forKey: .automaticZoom)
+    alwaysCompatible = try c.decodeIfPresent(Bool.self, forKey: .alwaysCompatible)
+    menuIcon = try c.decodeIfPresent(IconVisibility.self, forKey: .menuIcon)
+    if let folders = try c.decodeIfPresent([CourseFolder].self, forKey: .researchFolders) {
+      var seen = Set<String>()
+      researchFolders = folders.filter { seen.insert($0.id).inserted }
+    } else if let legacy = try c.decodeIfPresent(CourseFolder.self, forKey: .researchFolder) {
+      researchFolders = [legacy]
+    } else {
+      researchFolders = []
+    }
+    api = try c.decodeIfPresent(Bool.self, forKey: .api) ?? false
+    base = try c.decodeIfPresent(String.self, forKey: .base) ?? "https://api.openai.com/v1"
+    codexModel = try c.decodeIfPresent(String.self, forKey: .codexModel) ?? "gpt-6.3-astra"
+    codexEffort = try c.decodeIfPresent(ReasoningEffort.self, forKey: .codexEffort)
+    webSearch = try c.decodeIfPresent(Bool.self, forKey: .webSearch)
+    apiModel = try c.decodeIfPresent(String.self, forKey: .apiModel) ?? "gpt-6.3-astra"
+    source = try c.decodeIfPresent(String.self, forKey: .source) ?? "com.hnc.Discord"
+    display = try c.decodeIfPresent(Bool.self, forKey: .display) ?? false
+    instructions =
+      try c.decodeIfPresent(String.self, forKey: .instructions)
+      ?? "Reply in the language of the question. Give a short answer first. Solve all tasks in order and show the necessary calculations for math problems."
+  }
+
+  func encode(to encoder: Encoder) throws {
+    var c = encoder.container(keyedBy: CodingKeys.self)
+    try c.encodeIfPresent(automaticZoom, forKey: .automaticZoom)
+    try c.encodeIfPresent(alwaysCompatible, forKey: .alwaysCompatible)
+    try c.encodeIfPresent(menuIcon, forKey: .menuIcon)
+    try c.encode(researchFolders, forKey: .researchFolders)
+    try c.encode(api, forKey: .api)
+    try c.encode(base, forKey: .base)
+    try c.encode(codexModel, forKey: .codexModel)
+    try c.encodeIfPresent(codexEffort, forKey: .codexEffort)
+    try c.encodeIfPresent(webSearch, forKey: .webSearch)
+    try c.encode(apiModel, forKey: .apiModel)
+    try c.encode(source, forKey: .source)
+    try c.encode(display, forKey: .display)
+    try c.encode(instructions, forKey: .instructions)
+  }
 
   static let answerFormat = """
     Follow the latest clarification. For numbered variants, a bare number selects only that variant.

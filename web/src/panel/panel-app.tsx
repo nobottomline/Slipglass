@@ -1,5 +1,5 @@
 import { Ellipsis, Minus, SlidersHorizontal, SquarePen, X } from 'lucide-react'
-import { useCallback, useEffect, useState, type CSSProperties, type KeyboardEvent as KeyPress, type PointerEvent, type RefObject } from 'react'
+import { useCallback, useEffect, useState, type CSSProperties, type KeyboardEvent as KeyPress, type PointerEvent, type RefObject, type SyntheticEvent } from 'react'
 import type { PaneId, PanelState } from '../bridge/types'
 import { IconButton } from '../components/icon-button'
 import { LumaMark } from '../components/luma-mark'
@@ -12,7 +12,7 @@ import {
 import { Tabs, TabsList, TabsTrigger } from '../components/ui/tabs'
 import { Tooltip, TooltipProvider } from '../components/ui/tooltip'
 import { sendPanel } from '../lib/bridge'
-import { composing, useWidth } from '../lib/hooks'
+import { composing, isDragPress, useDragRegions, useWidth } from '../lib/hooks'
 import { useStore } from '../lib/store'
 import { ModelFacts } from './model-menu'
 import type { Selection } from './page-viewer'
@@ -22,6 +22,8 @@ import { panelStore } from './store'
 
 const SPLIT = 674
 const MIN_PANE = 310
+// Each pane stops this far from the line between them.
+const HALF_GAP = 4
 
 // Below the split width both panes share the window behind one switcher.
 function SwitcherHeader({ state, front, pinnedPane, onSwitch }: {
@@ -34,7 +36,7 @@ function SwitcherHeader({ state, front, pinnedPane, onSwitch }: {
   // Off while the recorder connects or transcribes: the microphone is not live then.
   const capturing = pinnedPane === 'quick' ? !!quick.audio?.recording : !!research?.mic?.ready
   const working = { quick: quick.busy, research: !!research && researchBusy(research) }
-  return <PaneBar>
+  return <PaneBar className="swap">
     <LumaMark className="mr-2 shrink-0 text-accent" />
     <Tabs value={front} onValueChange={value => { if (!pinnedPane) onSwitch(value as PaneId) }} activationMode="manual">
       <TabsList aria-label="Pane" className="w-[184px]" count={2} index={front === 'quick' ? 0 : 1}>
@@ -141,28 +143,69 @@ interface Page {
   closing: boolean
 }
 
+type Mode = 'solo' | 'side' | 'stack'
+
+// Quick wraps anew when Research opens or closes and Quick's actual width changes.
+// An anchored change (where Quick keeps its width) needs no cover.
+function useSettle(mode: Mode, quickWidth: number) {
+  const [was, setWas] = useState<{ mode: Mode; quickWidth: number; settle?: Mode }>({ mode, quickWidth })
+  if (was.mode === mode) {
+    if (was.quickWidth !== quickWidth) setWas({ ...was, quickWidth })
+    return was.settle
+  }
+  const rewrapped = was.mode !== 'stack' && mode !== 'stack' && Math.abs(was.quickWidth - quickWidth) > 2
+  setWas({ mode, quickWidth, settle: rewrapped ? mode : undefined })
+  return was.settle
+}
+
 function Panel({ state, researchKey }: { state: PanelState; researchKey: number }) {
   const { layout, quick } = state
-  const research = layout.researchOpen ? state.research : null
+  const closing = layout.researchTransition === 'closing'
+  // Swift may drop the conversation as soon as it closes. The pane still has to leave.
+  const [kept, setKept] = useState(state.research)
+  if (state.research && state.research !== kept) setKept(state.research)
+  const research = closing ? state.research ?? kept : layout.researchOpen ? state.research : null
+
   const [root, width] = useWidth<HTMLDivElement>()
+  useDragRegions(sendPanel, root)
+  const anchor = layout.quickShare ?? null
   const split = !!research && width >= SPLIT
+  // With a share but without the room, the window is still on its way to or from its
+  // wide size. Quick stays alone for that moment, or the narrow tabs would flash.
+  const pending = !!research && !split && anchor !== null
+  const mode: Mode = !research || pending ? 'solo' : split ? 'side' : 'stack'
   const [share, setShare] = useState(0.5)
+  // Swift sends the part of the window Quick had to itself. Its text then ends 8px before
+  // that edge, as it does alone. The share stays when the transition is over.
+  const anchored = split && anchor !== null ? clampShare(anchor - HALF_GAP / width, width) : null
+  if (anchored !== null && anchored !== share) setShare(anchored)
+  const held = clampShare(share, width)
+  const quickWidth = mode === 'side' ? Math.round(held * width) - HALF_GAP - 8 : width - 16
+  const settle = useSettle(mode, quickWidth)
 
   const [front, setFront] = useEcho<PaneId>(research && !layout.quickInFront ? 'research' : 'quick')
   // The pane the user last touched. Swift routes a pasted image there, and side by side it is the raised one.
   const [active, setActive] = useEcho<PaneId>(layout.activePane)
   // Keep the active recording or collection controls reachable in compact windows.
-  const pinnedPane: PaneId | null = quick.collecting || quick.audio?.active ? 'quick' : research?.mic?.active ? 'research' : null
+  const pinnedPane: PaneId | null = quick.collecting || quick.audio?.active ? 'quick' : !closing && research?.mic?.active ? 'research' : null
   if (pinnedPane && front !== pinnedPane) setFront(pinnedPane)
-  const visible = (pane: PaneId) => split || (research ? front : 'quick') === pane
+  const shown: PaneId = closing || mode === 'solo' ? 'quick' : front
+  const away = (pane: PaneId) => shown !== pane && (mode !== 'side' || closing)
+
+  // While Research leaves it keeps its looks, and Quick already has those it will have alone.
+  const lead = split ? pinnedPane ?? active : undefined
+  const [raised, setRaised] = useState(lead)
+  if (!closing && raised !== lead) setRaised(lead)
+  const sheet = !closing ? lead : split && raised === 'research' ? 'research' : undefined
 
   const [view, setView] = useState<Page | null>(null)
   const page = research && view?.key === researchKey ? view : null
   const closePage = useCallback(() => setView(now => now && { ...now, closing: true }), [])
   const dropPage = useCallback(() => setView(null), [])
 
-  const touch = (pane: PaneId) => () => {
-    if (active === pane) return
+  const touch = (pane: PaneId) => (event: SyntheticEvent) => {
+    // Grabbing a header moves the window. It does not pick a pane.
+    if (active === pane || isDragPress(event.target)) return
     setActive(pane)
     void sendPanel({ type: 'focusPane', pane })
   }
@@ -179,7 +222,7 @@ function Panel({ state, researchKey }: { state: PanelState; researchKey: number 
           return void sendPanel({ type: pinnedPane === 'quick' ? 'quick.cancel' : 'research.micCancel' })
         }
         if (page && !page.closing) return closePage()
-        const inResearch = research && (split ? active === 'research' : front === 'research')
+        const inResearch = research && !closing && (split ? active === 'research' : shown === 'research')
         if (!inResearch) return void sendPanel({ type: 'quick.cancel' })
         void sendPanel({
           type: researchBusy(research) ? 'research.stop' : 'closeResearch',
@@ -188,31 +231,37 @@ function Panel({ state, researchKey }: { state: PanelState; researchKey: number 
       }
       // Typing anywhere in the panel lands in the composer.
       if (event.key.length !== 1 || event.key === ' ' || event.metaKey || event.ctrlKey || document.activeElement !== document.body) return
-      const pane = split ? active : research ? front : 'quick'
+      const pane = split && !closing ? active : shown
       document.querySelector<HTMLTextAreaElement>(`[data-pane="${pane}"] textarea`)?.focus()
     }
     window.addEventListener('keydown', onKey, true)
     return () => window.removeEventListener('keydown', onKey, true)
   })
 
-  const held = clampShare(share, width)
-  return <div ref={root} className="relative h-full overflow-hidden" data-split={research ? split ? 'side' : 'stack' : undefined}
-    data-front={split ? pinnedPane ?? active : undefined} data-flip={split && layout.researchOnLeft || undefined}
-    style={{ '--share': `${held * 100}%` } as CSSProperties}>
-    <section data-pane="quick" aria-label="Quick" inert={!visible('quick')} className="pane"
+  const transition = layout.researchTransition
+  return <div ref={root} className="panes relative h-full overflow-hidden" data-split={mode === 'solo' ? undefined : mode}
+    data-front={sheet} data-flip={layout.researchOnLeft || undefined} data-settle={settle}
+    data-transition={transition === 'idle' ? undefined : transition}
+    // Whole pixels, so text lands exactly where it was. A percentage follows a live resize
+    // by itself. A fixed length holds Quick while the page takes its wide or compact size.
+    style={{ '--share': anchored !== null ? `${Math.round(held * width)}px` : `round(${held * 100}%, 1px)` } as CSSProperties}>
+    <section data-pane="quick" aria-label="Quick" inert={away('quick')} className="pane"
+      // Without this the page would lay Quick out at its new width first, and a shorter
+      // text loses its reading position.
+      style={pending ? { width, [layout.researchOnLeft ? 'left' : 'right']: 'auto' } : undefined}
       onPointerDownCapture={touch('quick')} onFocusCapture={touch('quick')}>
       <div className="plane" />
-      <QuickPane quick={quick} researchOpen={!!research} split={split} />
+      <QuickPane quick={quick} researchOpen={!!research} header={mode !== 'stack'} />
     </section>
     {split && <Splitter root={root} width={width} share={held} flip={layout.researchOnLeft} onShare={setShare} />}
-    {research && <section key={researchKey} data-pane="research" aria-label="Research" inert={!visible('research')}
-      className="pane" onPointerDownCapture={touch('research')} onFocusCapture={touch('research')}>
+    {research && <section key={researchKey} data-pane="research" aria-label="Research" inert={away('research')}
+      data-pending={pending || undefined} className="pane" onPointerDownCapture={touch('research')} onFocusCapture={touch('research')}>
       <div className="plane" />
-      <ResearchPane research={research} split={split} viewer={page?.selection ?? null} closing={!!page?.closing}
+      <ResearchPane research={research} split={mode !== 'stack'} viewer={page?.selection ?? null} closing={!!page?.closing}
         onBack={closePage} onClosed={dropPage}
         onView={selection => { if (!research.mic?.active) setView({ key: researchKey, selection, closing: false }) }} />
     </section>}
-    {research && !split && <SwitcherHeader state={state} front={front} pinnedPane={pinnedPane} onSwitch={next => {
+    {mode === 'stack' && <SwitcherHeader state={state} front={shown} pinnedPane={pinnedPane} onSwitch={next => {
       setFront(next)
       setActive(next)
       void sendPanel({ type: 'setActivePane', pane: next })

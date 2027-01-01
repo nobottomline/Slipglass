@@ -52,8 +52,10 @@ function Scan({ content, title, onFail }: { content: PageContent; title: string;
 
 const CLOSE = 200
 
-export function PageViewer({ selection: { source, index, origin, from }, closing, under, onBack, onClosed }: {
+export function PageViewer({ selection: { source, index, origin, from }, closing, under, folder, onBack, onClosed }: {
   selection: Selection
+  // Named when documents from several folders can share a title.
+  folder?: string | null
   closing: boolean
   // The narrow window keeps its pane switcher above the page.
   under: boolean
@@ -131,11 +133,11 @@ export function PageViewer({ selection: { source, index, origin, from }, closing
   const shown = scan && view === 'scan' ? 'scan' : 'text'
   const layer = 'absolute inset-0 overflow-auto overscroll-contain transition-opacity duration-180 ease-out'
 
-  return <div className="absolute inset-0 z-10" data-closing={closing || undefined} inert={closing}>
+  return <div className="page-layer absolute inset-0 z-10" data-closing={closing || undefined} inert={closing}>
     <div className="page-veil absolute inset-0 rounded-[12px] bg-tray/75" onClick={onBack} />
-    <div ref={viewer} tabIndex={-1} role="dialog" aria-label={`${source.title}, page ${source.page}`} data-testid="page-viewer"
+    <div ref={viewer} tabIndex={-1} role="dialog" aria-label={`${source.title}${folder ? `, ${folder}` : ''}, page ${source.page}`} data-testid="page-viewer"
       style={{ '--from': origin } as CSSProperties}
-      className={cn('viewer page-sheet absolute inset-2 flex flex-col rounded-[12px] bg-float shadow-lift-high outline-none', under && 'top-[50px]')}>
+      className={cn('viewer page-sheet absolute inset-2 flex flex-col rounded-[12px] bg-float shadow-lift-high outline-none', under && 'top-[58px]')}>
       <header data-drag-region onMouseDown={drag} className="shrink-0 px-2 pt-2 pb-2.5 select-none">
         <div className="flex h-7 items-center justify-between gap-2">
           <Button variant="ghost" className="gap-1 pr-3 pl-2 text-ink" aria-label="Back to Research" onClick={onBack}>
@@ -150,6 +152,7 @@ export function PageViewer({ selection: { source, index, origin, from }, closing
         </div>
         <div className="mt-2 flex items-baseline gap-1.5 px-2">
           <h2 className="min-w-0 truncate font-[620]">{source.title}</h2>
+          {folder && <span className="max-w-[40%] min-w-0 shrink-0 truncate text-sm text-faint" data-testid="source-folder">{folder}</span>}
           <span className="shrink-0 text-soft tabular-nums">p. {source.page}</span>
         </div>
       </header>

@@ -7,6 +7,9 @@ import AppKit
 // Keep every visible surface inside this view, including the background.
 @MainActor final class CaptureShield: NSView {
   private let maskLayer = AVSampleBufferDisplayLayer()
+  private let clipContainer: NSView
+  private let protectedContent: NSView
+  private var pinnedLayout: (width: CGFloat, anchorRight: Bool)?
   private var zoomCompatibility = false
   private var recovery: Task<Void, Never>?
   #if SETUP_CHECK
@@ -19,21 +22,29 @@ import AppKit
   }
 
   init(content: NSView, size: NSSize) {
-    super.init(frame: NSRect(origin: .zero, size: size))
+    let initialBounds = NSRect(origin: .zero, size: size)
+    let container = NSView(frame: initialBounds)
+    container.autoresizingMask = []
+    container.wantsLayer = true
+    container.layer?.cornerRadius = 15
+    container.layer?.cornerCurve = .continuous
+    container.layer?.masksToBounds = true
+    container.layer?.borderWidth = 1
+    container.layer?.borderColor = NSColor.gray.withAlphaComponent(0.35).cgColor
+    content.frame = initialBounds
+    content.autoresizingMask = []
+    container.addSubview(content)
+    self.clipContainer = container
+    self.protectedContent = content
+
+    super.init(frame: initialBounds)
+    autoresizesSubviews = false
     wantsLayer = true
     maskLayer.preventsCapture = true
     maskLayer.videoGravity = .resize
     maskLayer.frame = bounds
     layer?.mask = maskLayer
-    content.frame = bounds
-    content.autoresizingMask = [.width, .height]
-    content.wantsLayer = true
-    content.layer?.cornerRadius = 15
-    content.layer?.cornerCurve = .continuous
-    content.layer?.masksToBounds = true
-    content.layer?.borderWidth = 1
-    content.layer?.borderColor = NSColor.gray.withAlphaComponent(0.35).cgColor
-    addSubview(content)
+    addSubview(container)
     NotificationCenter.default.addObserver(
       self, selector: #selector(scheduleRefresh),
       name: .AVSampleBufferDisplayLayerReadyForDisplayDidChange, object: maskLayer)
@@ -47,6 +58,38 @@ import AppKit
   }
 
   required init?(coder: NSCoder) { nil }
+
+  /// Pins the embedded WebView to a fixed target width anchored to Quick's edge while the
+  /// window frame smoothly expands or collapses, preventing mid-flight text reflow and layout flashes.
+  func pinContentWidth(_ targetWidth: CGFloat, anchorRight: Bool) {
+    pinnedLayout = (targetWidth, anchorRight)
+    layoutContent()
+  }
+
+  /// Restores edge-to-edge layout after a panel transition completes or cancels.
+  func unpinContent() {
+    pinnedLayout = nil
+    layoutContent()
+  }
+
+  private func layoutContent() {
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    maskLayer.frame = bounds
+    clipContainer.frame = bounds
+    if let pin = pinnedLayout {
+      let x = pin.anchorRight ? (bounds.width - pin.width) : 0
+      protectedContent.frame = NSRect(x: x, y: 0, width: pin.width, height: bounds.height)
+    } else {
+      protectedContent.frame = clipContainer.bounds
+    }
+    CATransaction.commit()
+  }
+
+  override func setFrameSize(_ newSize: NSSize) {
+    super.setFrameSize(newSize)
+    layoutContent()
+  }
 
   override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
@@ -118,10 +161,7 @@ import AppKit
 
   override func layout() {
     super.layout()
-    CATransaction.begin()
-    CATransaction.setDisableActions(true)
-    maskLayer.frame = bounds
-    CATransaction.commit()
+    layoutContent()
   }
 
   private static func makeSample() -> CMSampleBuffer? {

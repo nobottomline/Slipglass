@@ -1,5 +1,5 @@
-import type { SettingsCommand, SettingsState, ShortcutName, ShortcutSlot } from '../bridge/types'
-import { settings } from './fixtures'
+import type { FolderStatus, SettingsCommand, SettingsState, ShortcutName, ShortcutSlot } from '../bridge/types'
+import { LIBRARY, folderItem, settings, totals } from './fixtures'
 
 const host = (base: string) => { try { return new URL(base).host } catch { return 'API' } }
 
@@ -8,17 +8,24 @@ export class MockSettings {
   private state: SettingsState = structuredClone(settings)
   private keys = new Set(['api.openai.com'])
   private catalog?: ReturnType<typeof setTimeout>
+  private indexer?: ReturnType<typeof setTimeout>
 
   constructor(private step: string, private notify: (event: string) => void) {}
 
   start() {
     const tabs = { overview: 'overview', answers: 'answers', api: 'answers', research: 'research', shortcuts: 'shortcuts', conflict: 'shortcuts',
-      sharing: 'sharing', access: 'overview' } as const
+      sharing: 'sharing', access: 'overview',
+      'folders-empty': 'research', 'folders-indexing': 'research', 'folders-partial': 'research' } as const
     this.state.activeTab = tabs[this.step as keyof typeof tabs] ?? 'overview'
     if (this.step === 'api') Object.assign(this.state.draft, { api: true })
     if (this.step === 'access') this.state.screenAllowed = false
     if (this.step === 'conflict') this.slot('askScreen', { unavailable: true })
     if (this.step === 'shortcuts') this.slot('askScreen', { tested: true })
+    if (this.step === 'folders-empty') this.state.draft.researchFolders = []
+    if (this.step === 'folders-partial') {
+      this.state.draft.researchFolders = [folderItem('stats'), folderItem('labs', 'unavailable'), folderItem('notes', 'empty')]
+    }
+    if (this.step === 'folders-indexing') this.index(['stats', 'algebra', 'labs'], 60_000)
     window.addEventListener('keydown', this.capture, true)
     this.push()
   }
@@ -32,8 +39,40 @@ export class MockSettings {
     this.state.version++
     this.state.providerDisplay = draft.api ? host(draft.base) : 'Codex'
     this.state.hasStoredApiKey = draft.api && this.keys.has(host(draft.base))
+    this.summarize()
     this.state.hasUnavailableShortcuts = shortcuts.some(item => item.unavailable)
     window.lumaSettings?.setState(structuredClone(this.state))
+  }
+
+  private summarize() {
+    const folders = this.state.draft.researchFolders
+    const has = (...wanted: FolderStatus[]) => folders.filter(item => wanted.includes(item.status)).length
+    const missing = has('unavailable', 'empty')
+    const [status, summary] = !folders.length ? ['idle', ''] as const
+      : has('indexing') ? ['indexing', `Indexing ${folders.length - has('indexing') + 1} of ${folders.length}…`] as const
+      : missing === folders.length ? ['error', 'No folder can be read'] as const
+      : missing ? ['partial', `${folders.length - missing} of ${folders.length} ready · ${totals(folders)}`] as const
+      : ['ready', `Ready · ${totals(folders)}`] as const
+    Object.assign(this.state, { researchIndexStatus: status, researchIndexSummary: summary })
+  }
+
+  // The listed folders go through the indexer one at a time.
+  private index(ids: string[], pace = 900) {
+    clearTimeout(this.indexer)
+    const set = (id: string, status: FolderStatus) => {
+      const { draft } = this.state
+      draft.researchFolders = draft.researchFolders.some(item => item.id === id)
+        ? draft.researchFolders.map(item => item.id === id ? folderItem(id, status) : item) : [...draft.researchFolders, folderItem(id, status)]
+    }
+    for (const id of ids) set(id, 'indexing')
+    const next = () => {
+      const waiting = this.state.draft.researchFolders.find(item => item.status === 'indexing')
+      if (!waiting) return
+      set(waiting.id, 'ready')
+      this.push()
+      this.indexer = setTimeout(next, pace)
+    }
+    this.indexer = setTimeout(next, pace)
   }
 
   private capture = (event: KeyboardEvent) => {
@@ -68,7 +107,8 @@ export class MockSettings {
     await new Promise(resolve => setTimeout(resolve, 12))
     const { state } = this
     switch (command.type) {
-      case 'windowDrag': return true
+      case 'windowDrag':
+      case 'setDragRegions': return true
       case 'close': this.notify('Settings closed.'); return true
       case 'setTab':
         this.stopRecording()
@@ -86,8 +126,20 @@ export class MockSettings {
         this.keys.delete(host(state.draft.base))
         Object.assign(state, { statusMessage: 'Key deleted.', statusIsError: false })
         break
-      case 'chooseCourseFolder': state.draft.researchFolderName = state.draft.researchFolderName ? 'Linear Algebra' : 'Statistics'; break
-      case 'removeCourseFolder': state.draft.researchFolderName = null; break
+      case 'addCourseFolders': {
+        const next = LIBRARY.find(({ id }) => !state.draft.researchFolders.some(item => item.id === id))
+        if (!next) this.notify('The demo has no more folders to add.')
+        else {
+          this.index([next.id])
+          state.hasUnsavedChanges = true
+        }
+        break
+      }
+      case 'removeCourseFolder':
+        state.draft.researchFolders = state.draft.researchFolders.filter(item => item.id !== command.id)
+        state.hasUnsavedChanges = true
+        break
+      case 'reindexCourseFolders': this.index(state.draft.researchFolders.map(item => item.id)); break
       case 'beginShortcutRecord': this.stopRecording(); this.slot(command.name, { recording: true, tested: false }); break
       case 'cancelShortcutRecord': this.stopRecording(); break
       case 'clearShortcut': this.slot(command.name, { label: '', unavailable: false, tested: false, recording: false }); break

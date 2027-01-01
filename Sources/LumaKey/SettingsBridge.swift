@@ -29,7 +29,7 @@ struct SettingsDraftPayload: Encodable {
   let instructions: String
   let sharingMode: String
   let menuIcon: String
-  @JSONNullable var researchFolderName: String? = nil
+  let researchFolders: [CourseFolderPayload]
 }
 
 struct SettingsStatePayload: Encodable {
@@ -47,6 +47,8 @@ struct SettingsStatePayload: Encodable {
   @JSONNullable var catalogError: String? = nil
   let shortcuts: [ShortcutSlotPayload]
   let hasUnavailableShortcuts: Bool
+  let researchIndexStatus: String
+  let researchIndexSummary: String
   @JSONNullable var statusMessage: String? = nil
   let statusIsError: Bool
 }
@@ -70,8 +72,12 @@ struct SettingsCommandEnvelope: Decodable {
   let tab: String?
   let patch: SettingsDraftPatch?
   let name: String?
+  let id: String?
   let apiKeyInput: String?
   let requestAccess: Bool?
+  let regions: [DragRectPayload]?
+  let excluded: [DragRectPayload]?
+  let overlayOpen: Bool?
 }
 
 // MARK: - SettingsController
@@ -82,6 +88,7 @@ struct SettingsCommandEnvelope: Decodable {
   let window: SettingsWindow
   let web: LumaWebView
   private let setup: SetupStatus
+  private let indexManager: CourseIndexManager
   private var draft: Settings
   private let baseline: Settings
   private var activeTab = "overview"
@@ -99,6 +106,7 @@ struct SettingsCommandEnvelope: Decodable {
   private var keyMonitor: Any?
   private var folderPanel: NSOpenPanel?
   private var isShutDown = false
+  private var saved = false
 
   var onSave: ((Settings, String, Bool) throws -> Void)?
   var onClose: (() -> Void)?
@@ -107,11 +115,14 @@ struct SettingsCommandEnvelope: Decodable {
     Bundle.main.url(forResource: "settings", withExtension: "html")
   }
 
-  init(settings: Settings, setup: SetupStatus, zoomCompatible: Bool, initialTab: String = "overview")
-  {
+  init(
+    settings: Settings, setup: SetupStatus, zoomCompatible: Bool, initialTab: String = "overview",
+    indexManager: CourseIndexManager = CourseIndexManager()
+  ) {
     self.draft = settings
     self.baseline = settings
     self.setup = setup
+    self.indexManager = indexManager
     self.activeTab = initialTab
 
     let config = WKWebViewConfiguration()
@@ -129,6 +140,7 @@ struct SettingsCommandEnvelope: Decodable {
 
     window.isReleasedWhenClosed = false
     window.delegate = self
+    window.trackedWebView = web
     window.title = "LumaKey Settings"
     window.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
     window.isRecordingShortcut = { [weak self] in self?.recordingShortcut != nil }
@@ -145,6 +157,9 @@ struct SettingsCommandEnvelope: Decodable {
       web.loadFileURL(file, allowingReadAccessTo: file.deletingLastPathComponent())
     }
     loadCatalogIfNeeded()
+    if !draft.researchFolders.isEmpty {
+      indexManager.warmDraftFolders(draft.researchFolders)
+    }
   }
 
   func present() {
@@ -177,6 +192,7 @@ struct SettingsCommandEnvelope: Decodable {
     catalogTask = nil
     folderPanel?.cancel(nil)
     folderPanel = nil
+    if !saved { indexManager.discardDraftWarmup() }
     NotificationCenter.default.removeObserver(self)
     web.stopLoading()
     web.configuration.userContentController.removeScriptMessageHandler(
@@ -194,6 +210,7 @@ struct SettingsCommandEnvelope: Decodable {
   func windowWillClose(_ notification: Notification) {
     stopShortcutRecording()
     catalogTask?.cancel()
+    if !saved { indexManager.discardDraftWarmup() }
     onClose?()
   }
 
@@ -269,7 +286,7 @@ struct SettingsCommandEnvelope: Decodable {
 
   // MARK: - Codex Effort Catalog
 
-  private func loadCatalogIfNeeded() {
+  private func loadCatalogIfNeeded(publishLoading: Bool = true) {
     guard !draft.api else { return }
     let model = draft.codexModel
     guard model != loadedModelForCatalog || (availableEfforts.isEmpty && catalogError == nil) else {
@@ -280,12 +297,14 @@ struct SettingsCommandEnvelope: Decodable {
     availableEfforts = []
     catalogError = nil
     effortsLoading = true
-    publish()
+    if publishLoading { publish() }
     catalogTask = Task { [weak self] in
       do {
         try await Task.sleep(for: .milliseconds(250))
         let choices = try await CodexSession.supportedEfforts(for: model)
-        guard let self, !Task.isCancelled, self.draft.codexModel == model else { return }
+        guard let self, !Task.isCancelled, !self.draft.api, self.draft.codexModel == model else {
+          return
+        }
         guard let first = choices.first else {
           throw AssistantError("No supported reasoning levels for this model.")
         }
@@ -294,7 +313,9 @@ struct SettingsCommandEnvelope: Decodable {
         if !choices.contains(self.draft.effort) { self.draft.codexEffort = first }
         self.publish()
       } catch {
-        guard let self, !Task.isCancelled, self.draft.codexModel == model else { return }
+        guard let self, !Task.isCancelled, !self.draft.api, self.draft.codexModel == model else {
+          return
+        }
         self.effortsLoading = false
         self.catalogError = "Check the model name and Codex CLI sign-in."
         self.publish()
@@ -302,31 +323,53 @@ struct SettingsCommandEnvelope: Decodable {
     }
   }
 
-  // MARK: - Course Folder Picker
+  // MARK: - Course Folder Picker (Multi-Folder)
 
-  private func chooseCourseFolder() {
+  private func addCourseFolders() {
     guard folderPanel == nil else { return }
     let panel = NSOpenPanel()
     panel.canChooseFiles = false
     panel.canChooseDirectories = true
-    panel.allowsMultipleSelection = false
-    panel.prompt = "Use Folder"
+    panel.allowsMultipleSelection = true
+    panel.prompt = "Add Folders"
     panel.message =
-      "Choose a default course folder. Research indexes PDF, Markdown and text files on this Mac."
+      "Choose one or more folders. LumaKey pre-indexes PDF, Markdown and text files in the background on this Mac."
     panel.level = NSWindow.Level(rawValue: window.level.rawValue + 1)
     folderPanel = panel
     NSApp.activate(ignoringOtherApps: true)
     panel.begin { [weak self, weak panel] response in
       guard let self, let panel, self.folderPanel === panel else { return }
       self.folderPanel = nil
-      guard response == .OK, let url = panel.url else { return }
-      do {
-        self.draft.researchFolder = try Settings.CourseFolder(url)
+      guard response == .OK, !panel.urls.isEmpty else { return }
+      var added = 0
+      var firstError: Error?
+      for url in panel.urls {
+        if self.draft.researchFolders.count >= Settings.CourseFolder.maxFolders {
+          firstError = AssistantError("Add up to \(Settings.CourseFolder.maxFolders) folders.")
+          break
+        }
+        do {
+          let folder = try Settings.CourseFolder(url)
+          if !self.draft.researchFolders.contains(where: { $0.id == folder.id }) {
+            self.draft.researchFolders.append(folder)
+            added += 1
+          }
+        } catch {
+          if firstError == nil { firstError = error }
+        }
+      }
+      if let firstError, added == 0 {
+        self.statusMessage = firstError.localizedDescription
+        self.statusIsError = true
+      } else if let firstError {
+        self.statusMessage = firstError.localizedDescription
+        self.statusIsError = false
+      } else {
         self.statusMessage = nil
         self.statusIsError = false
-      } catch {
-        self.statusMessage = error.localizedDescription
-        self.statusIsError = true
+      }
+      if added > 0 {
+        self.indexManager.warmDraftFolders(self.draft.researchFolders)
       }
       self.publish()
     }
@@ -351,6 +394,8 @@ struct SettingsCommandEnvelope: Decodable {
       )
     }
 
+    let folderPresentation = indexManager.settingsPresentation(for: draft.researchFolders)
+
     let draftPayload = SettingsDraftPayload(
       api: draft.api,
       base: draft.base,
@@ -363,7 +408,7 @@ struct SettingsCommandEnvelope: Decodable {
       instructions: draft.instructions,
       sharingMode: draft.sharingMode.rawValue,
       menuIcon: (draft.menuIcon ?? .always).rawValue,
-      researchFolderName: draft.researchFolder?.name
+      researchFolders: folderPresentation.items
     )
 
     return SettingsStatePayload(
@@ -381,6 +426,8 @@ struct SettingsCommandEnvelope: Decodable {
       catalogError: catalogError,
       shortcuts: slots,
       hasUnavailableShortcuts: !setup.unavailable.isEmpty,
+      researchIndexStatus: folderPresentation.status,
+      researchIndexSummary: folderPresentation.summary,
       statusMessage: statusMessage,
       statusIsError: statusIsError
     )
@@ -401,6 +448,13 @@ struct SettingsCommandEnvelope: Decodable {
 
   private func handle(_ command: SettingsCommandEnvelope) -> Any {
     switch command.type {
+    case "setDragRegions":
+      web.updateDragRegions(
+        regions: (command.regions ?? []).map(\.cgRect),
+        excluded: (command.excluded ?? []).map(\.cgRect),
+        overlayOpen: command.overlayOpen ?? false
+      )
+      return true
     case "windowDrag":
       web.performWindowDrag()
       return true
@@ -413,6 +467,9 @@ struct SettingsCommandEnvelope: Decodable {
         stopShortcutRecording()
         activeTab = tab
         if tab == "answers" { loadCatalogIfNeeded() }
+        if tab == "research", !draft.researchFolders.isEmpty {
+          indexManager.warmDraftFolders(draft.researchFolders)
+        }
         publish()
       }
       return true
@@ -430,13 +487,24 @@ struct SettingsCommandEnvelope: Decodable {
       }
       publish()
       return true
-    case "chooseCourseFolder":
-      chooseCourseFolder()
+    case "addCourseFolders":
+      addCourseFolders()
       return true
     case "removeCourseFolder":
-      draft.researchFolder = nil
+      if let id = command.id {
+        draft.researchFolders.removeAll { $0.id == id }
+      } else {
+        draft.researchFolders.removeAll()
+      }
       statusMessage = nil
       statusIsError = false
+      indexManager.warmDraftFolders(draft.researchFolders)
+      publish()
+      return true
+    case "reindexCourseFolders":
+      statusMessage = nil
+      statusIsError = false
+      indexManager.warmDraftFolders(draft.researchFolders, force: true)
       publish()
       return true
     case "beginShortcutRecord":
@@ -476,9 +544,11 @@ struct SettingsCommandEnvelope: Decodable {
       let key = command.apiKeyInput ?? ""
       let requestAccess = command.requestAccess ?? false
       do {
+        saved = true
         try onSave?(draft, key, requestAccess)
         return true
       } catch {
+        saved = false
         activeTab = "answers"
         statusMessage = error.localizedDescription
         statusIsError = true
@@ -515,8 +585,12 @@ struct SettingsCommandEnvelope: Decodable {
     }
     statusMessage = nil
     statusIsError = false
-    if !draft.api && (wasAPI || draft.codexModel != previousCodexModel) {
-      loadCatalogIfNeeded()
+    if draft.api {
+      catalogTask?.cancel()
+      catalogTask = nil
+      effortsLoading = false
+    } else if wasAPI || draft.codexModel != previousCodexModel {
+      loadCatalogIfNeeded(publishLoading: false)
     }
     publish()
   }
@@ -547,6 +621,7 @@ struct SettingsCommandEnvelope: Decodable {
 
   func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
     ready = false
+    web.clearDragRegions()
     stopShortcutRecording()
     if let file = Self.fileURL {
       webView.loadFileURL(file, allowingReadAccessTo: file.deletingLastPathComponent())

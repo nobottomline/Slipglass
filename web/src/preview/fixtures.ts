@@ -1,4 +1,4 @@
-import type { LectureSource, PanelState, QuickMessage, QuickState, ResearchMessage, ResearchState, SettingsState } from '../bridge/types'
+import type { CourseFolderItem, LectureSource, PanelLayoutState, PanelState, QuickMessage, QuickState, ResearchMessage, ResearchState, SettingsState } from '../bridge/types'
 import { circuitPage, problemPage } from './pages'
 
 const graph = (spec: object) => '```plot\n' + JSON.stringify(spec) + '\n```'
@@ -99,9 +99,29 @@ export const FOLLOWUP = String.raw`Yes. Solve \(7x-2y+13=0\) for the boundary [D
 Any \(y\) above that line gives a negative score, which the handout records as **zero**. For \(x=5\) the score reaches zero at \(y=24\).`
 
 export const SOURCES: LectureSource[] = [
-  { document: 'D1', title: 'Scoring rules.pdf', page: 2 },
-  { document: 'D1', title: 'Scoring rules.pdf', page: 1 },
+  { document: 'D1', title: 'Scoring rules.pdf', page: 2, folder: 'Statistics' },
+  { document: 'D1', title: 'Scoring rules.pdf', page: 1, folder: 'Statistics' },
 ]
+
+// What the folder picker hands over, in order.
+export const LIBRARY = [
+  { id: 'stats', name: 'Statistics', files: 12, pages: 184 },
+  { id: 'algebra', name: 'Linear Algebra', files: 9, pages: 212 },
+  { id: 'labs', name: 'Physics labs and measurement protocols, autumn term', files: 31, pages: 96 },
+  { id: 'notes', name: 'Lecture notes', files: 1, pages: 1 },
+]
+const plural = (count: number, noun: string) => `${count} ${noun}${count === 1 ? '' : 's'}`
+export const counted = (files: number, pages: number) => `${plural(files, 'file')} · ${plural(pages, 'page')}`
+export const folderItem = (id: string, status: CourseFolderItem['status'] = 'ready'): CourseFolderItem => {
+  const { name, files, pages } = LIBRARY.find(item => item.id === id)!
+  return { id, name, status, detail: {
+    ready: counted(files, pages), indexing: 'Indexing…', unavailable: 'Folder unavailable', empty: 'No readable files',
+  }[status] }
+}
+export const totals = (folders: CourseFolderItem[]) => {
+  const ready = LIBRARY.filter(item => folders.some(({ id, status }) => id === item.id && status === 'ready'))
+  return counted(ready.reduce((sum, item) => sum + item.files, 0), ready.reduce((sum, item) => sum + item.pages, 0))
+}
 export const STEPS = [
   'Listed files in the folder', 'Searched for “Kestrel score”', 'Read Scoring rules.pdf · p. 2',
   'Read Scoring rules.pdf · p. 1', 'Calculated 7 * 5 - 2 * 4 + 13',
@@ -122,7 +142,8 @@ const quick: QuickState = {
 }
 
 export const emptyResearch: ResearchState = {
-  conversationId: 'empty', version: 1, anchor: -1, anchorIndex: -1, phase: 'ready', subject: '', folderName: '', folderCount: '', error: null, webSearchEnabled: true,
+  conversationId: 'empty', version: 1, anchor: -1, anchorIndex: -1, phase: 'ready', subject: '', folderName: '', folderCount: '',
+  folders: [], canEditFolders: true, error: null, webSearchEnabled: true,
   effortLabel: 'High', providerLabel: 'Codex', messages: [], draft: '', draftRevision: 0, restoreMode: '', restoredText: '',
   attachments: [], attachmentPreviews: [], stoppedPrompt: '', mic: null,
 }
@@ -130,22 +151,26 @@ export const emptyResearch: ResearchState = {
 const KESTREL = 'Find the Kestrel score for x = 5 and y = 4 using the revised rule.'
 const course: ResearchState = {
   ...emptyResearch, conversationId: 'course', anchor: 0, subject: KESTREL, folderName: 'Statistics', folderCount: '12 files · 184 pages',
+  folders: [folderItem('stats')],
 }
 const answered: ResearchState = {
-  ...course, phase: 'done',
+  ...course, phase: 'done', canEditFolders: false,
   messages: [
     researchMessage('r1', KESTREL, SCORE, { steps: STEPS, sources: SOURCES, count: 2, selected: 1 }),
     researchMessage('r2', 'Can the score ever drop below zero?', FOLLOWUP,
       { previews: [problemPage(2, 'K = 7x − 2y + 13')], attachmentNames: ['Entry sheet.png'], steps: ['Read Scoring rules.pdf · p. 2'], sources: SOURCES.slice(0, 1) }),
   ],
 }
+const several = [folderItem('stats'), folderItem('algebra'), folderItem('labs')]
 const kestrelQuick: QuickState = {
   ...quick, draft: 'Check the units',
   messages: [message('q1', KESTREL, 'I need the revised scoring rule to calculate the result. Can you share the formula?')],
 }
 
-const layout = { researchOpen: false, researchOnLeft: false, quickInFront: true, activePane: 'quick' as const }
-const beside = { ...layout, researchOpen: true, quickInFront: false }
+const layout: PanelLayoutState = {
+  researchOpen: false, researchOnLeft: false, quickInFront: true, activePane: 'quick', researchTransition: 'idle', quickShare: null,
+}
+const beside: PanelLayoutState = { ...layout, researchOpen: true, quickInFront: false }
 
 // Each scenario opens on a step. The other steps show up as "States" in the toolbar.
 export const PANELS: Record<string, () => PanelState> = {
@@ -199,12 +224,28 @@ export const PANELS: Record<string, () => PanelState> = {
   }),
   recording: () => ({ layout, quick, research: null }),
   dictation: () => ({ layout, quick: { ...quick, messages: [message('q1', 'What current flows here?', CURRENT, { previews: [circuitPage()] })] }, research: null }),
-  course: () => ({ layout: beside, quick: kestrelQuick, research: { ...course, phase: 'indexing', folderCount: '', webSearchEnabled: false } }),
+  course: () => ({ layout: beside, quick: kestrelQuick, research: {
+    ...course, phase: 'indexing', folderCount: '', folders: [folderItem('stats', 'indexing')], webSearchEnabled: false,
+  } }),
   answered: () => ({ layout: beside, quick: kestrelQuick, research: answered }),
+  folders: () => ({
+    layout: beside, quick: kestrelQuick,
+    research: {
+      ...answered, folderName: '3 folders', folderCount: totals(several), folders: several,
+      messages: answered.messages.map(item => ({ ...item, sources: [...item.sources, { document: 'D4', title: 'Measurement error.md', page: 1, folder: several[2].name }] })),
+    },
+  }),
+  partial: () => {
+    const folders = [folderItem('stats'), folderItem('algebra', 'unavailable'), folderItem('notes', 'empty')]
+    return { layout: beside, quick: kestrelQuick, research: { ...course, folderName: '3 folders', folderCount: totals(folders), folders } }
+  },
+  documents: () => ({
+    layout: beside, quick: kestrelQuick, research: { ...course, folderName: 'Selected documents', folderCount: '2 files · 14 pages', folders: [] },
+  }),
   start: () => ({ layout: beside, quick: kestrelQuick, research: { ...emptyResearch, conversationId: 'start', anchor: 0, subject: KESTREL } }),
   blocked: () => ({
     layout: beside, quick: kestrelQuick,
-    research: { ...course, phase: 'blocked', folderCount: 'Folder unavailable', webSearchEnabled: false,
+    research: { ...course, phase: 'blocked', folderCount: 'Folder unavailable', folders: [folderItem('stats', 'unavailable')], webSearchEnabled: false,
       error: 'Reconnect the folder or choose another one in Settings.' },
   }),
 }
@@ -214,7 +255,7 @@ export const settings: SettingsState = {
   draft: {
     api: false, base: 'https://api.openai.com/v1', codexModel: 'gpt-6.3-astra', codexEffort: 'high', webSearch: true,
     apiModel: 'gpt-6.3-astra', source: 'us.zoom.xos', display: false, sharingMode: 'zoom', menuIcon: 'always',
-    researchFolderName: 'Statistics',
+    researchFolders: [folderItem('stats'), folderItem('algebra')],
     instructions: 'Reply in the language of the question. Give a short answer first. Solve all tasks in order and show the necessary ' +
       'calculations for math problems.',
   },
@@ -227,5 +268,6 @@ export const settings: SettingsState = {
     { name: 'askCall', label: '⌥S', unavailable: false, tested: false, recording: false, alternateLabel: '⌃⌥S', validationError: null },
     { name: 'toggleAnswer', label: '⌥Z', unavailable: false, tested: false, recording: false, alternateLabel: '⌃⌥Z', validationError: null },
   ],
+  researchIndexStatus: 'ready', researchIndexSummary: 'Ready · 21 files · 396 pages',
   hasUnavailableShortcuts: false, statusMessage: null, statusIsError: false,
 }

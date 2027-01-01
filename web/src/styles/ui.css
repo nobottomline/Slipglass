@@ -75,6 +75,9 @@
 @keyframes pop-out { to { opacity: 0; scale: 0.98 } }
 @keyframes fade-in { from { opacity: 0 } }
 @keyframes live { 50% { opacity: 0.35 } }
+/* Two names for one move, so either one starts when the other is still attached. */
+@keyframes settle-side { from { opacity: 0.3 } }
+@keyframes settle-solo { from { opacity: 0.3 } }
 
 @layer base {
   :root {
@@ -109,6 +112,7 @@
   ::placeholder { color: var(--color-faint); opacity: 1 }
 
   :focus-visible { outline: 2px solid var(--color-accent); outline-offset: 1px }
+  [data-input="pointer"] [role="tab"]:focus-visible { outline: none }
   textarea:focus-visible, input:focus-visible { outline: none }
 
   /* The bar keeps its lane whether or not the thread overflows. */
@@ -152,10 +156,23 @@
   [data-pop][data-state="closed"] { animation: none }
   .animate-spin { animation-duration: 2.4s }
   .animate-live, .wave i { animation: none }
+  /* Panes still fade, so a switch is not a blink. Nothing travels. */
+  :root:not([data-hidden], [data-snap]) :is([data-split="side"] > [data-pane="research"], [data-split="stack"] > .pane :is(.thread, .page-layer)) {
+    transform: none !important;
+    transition: opacity 120ms linear !important;
+  }
 }
 
 @layer components {
-  /* What the current surface is, and what an inset on top of it should look like. */
+  /* Alone, a pane fills the window. Side by side it is a sheet 8px in from the edges.
+     `--edge` gives the single pane those 8px as padding, so its text, bar and composer
+     hold their exact place and wrap the same when Research opens beside it. */
+  .panes { --edge: 8px; --focus: 160ms var(--ease-snap) }
+  .panes[data-split="side"] { --edge: 0px }
+
+  /* What the current surface is, and what an inset on top of it should look like.
+     Everything painted from these changes over `--focus`, like the sheet itself.
+     The shadows list the same layers in both states, or they could not ease. */
   .pane {
     --surface: var(--color-tray);
     --inset: var(--color-sheet);
@@ -165,19 +182,19 @@
     position: absolute;
     inset: 0;
     isolation: isolate;
-    container-type: inline-size;
   }
   [data-front="quick"] > [data-pane="quick"],
   [data-front="research"] > [data-pane="research"] {
     --surface: var(--color-sheet);
     --inset: var(--color-well);
-    --inset-shadow: inset 0 0 0 0.5px var(--color-line);
+    --inset-shadow: 0 0 0 0.5px var(--color-line), 0 1px 2px #0000, 0 8px 24px -10px #0000, inset 0 0 0 1px #0000;
     --bubble: light-dark(#eef1f4, #252a32);
-    --bubble-shadow: inset 0 0 0 0.5px var(--color-line);
+    --bubble-shadow: 0 0 0 0.5px var(--color-line), 0 1px 3px #0a101a00;
   }
   .bubble {
     background: var(--bubble);
     box-shadow: var(--bubble-shadow);
+    transition: background-color var(--focus), box-shadow var(--focus);
   }
 
   /* The sheet under a pane. Side by side it belongs to the pane in front. */
@@ -188,7 +205,7 @@
     background: var(--color-sheet);
     box-shadow: var(--shadow-lift-high);
     opacity: 0;
-    transition: opacity 240ms ease-out;
+    transition: opacity var(--focus);
   }
   [data-front="quick"] > [data-pane="quick"] > .plane,
   [data-front="research"] > [data-pane="research"] > .plane { opacity: 1 }
@@ -201,9 +218,42 @@
   [data-split="side"][data-flip] > [data-pane="quick"] { right: 8px; left: calc(100% - var(--share) + 4px) }
   [data-split="side"][data-flip] > [data-pane="research"] { left: 8px; right: calc(var(--share) + 4px) }
 
-  /* The hidden pane keeps its layout, so its reading position survives a switch. */
-  [data-split="stack"] > .pane { transition: opacity 180ms ease-out, visibility 0s }
-  [data-split="stack"] > .pane[inert] { opacity: 0; visibility: hidden; transition: opacity 180ms ease-out, visibility 0s 180ms }
+  /* Research glides out from beside Quick and folds back towards it. Quick never moves. */
+  .panes { --aside: -16px }
+  .panes[data-flip] { --aside: 16px }
+  [data-split="side"] > [data-pane="research"] { transition: opacity 220ms var(--ease-snap), transform 220ms var(--ease-snap) }
+  [data-split="side"][data-transition="closing"] > [data-pane="research"] {
+    opacity: 0;
+    transform: translateX(var(--aside));
+    transition-duration: 160ms;
+  }
+  @starting-style {
+    [data-split="side"][data-transition="opening"] > [data-pane="research"] { opacity: 0; transform: translateX(var(--aside)) }
+  }
+  /* Mounted, but the window has not reached its width yet. */
+  .pane[data-pending] { visibility: hidden; opacity: 0; transform: translateX(var(--aside)); transition: none }
+  /* A window that keeps its width makes Quick wrap anew. Ease the text in, not the jump. */
+  [data-settle="side"] > [data-pane="quick"] .thread { animation: settle-side 180ms ease-out }
+  [data-settle="solo"] > [data-pane="quick"] .thread { animation: settle-solo 180ms ease-out }
+
+  /* One pane leaves before the other arrives, each on its own side of the switcher, so
+     two texts never show through each other. The composers share a spot and just swap.
+     The hidden pane keeps its layout, and its reading position survives a switch. */
+  [data-split="stack"] > .pane { --away: 20px }
+  [data-split="stack"] > [data-pane="quick"] { --away: -20px }
+  [data-split="stack"] > .pane :is(.thread, .page-layer) {
+    transition: opacity 130ms ease-out 60ms, transform 150ms var(--ease-snap) 40ms;
+  }
+  [data-split="stack"] > .pane[inert] { visibility: hidden; transition: visibility 0s 60ms }
+  [data-split="stack"] > .pane[inert] :is(.thread, .page-layer) {
+    opacity: 0;
+    transform: translateX(var(--away));
+    transition: opacity 60ms linear, transform 150ms var(--ease-snap);
+  }
+  [data-split="stack"] > .pane[inert] .dock { visibility: hidden }
+  @starting-style {
+    [data-split="stack"][data-transition="opening"] > [data-pane="research"] .thread { opacity: 0; transform: translateX(var(--away)) }
+  }
 
   .splitter {
     position: absolute;
@@ -244,23 +294,29 @@
     overscroll-behavior: contain;
   }
   [data-split="side"] .thread { border-radius: 12px }
+  /* The container for what it holds. On the pane it would cover the thread itself, which
+     WebKit then lays out once with its old padding, and that cuts the reading position. */
   .thread-inner {
+    container-type: inline-size;
     display: flex;
     min-height: 100%;
     flex-direction: column;
-    padding: 54px 9px calc(var(--dock, 44px) + 34px) 18px;
+    padding: calc(54px + var(--edge)) calc(5px + var(--edge)) calc(var(--dock, 44px) + 30px + var(--edge)) calc(14px + var(--edge));
   }
+  /* The bar covers the top of the lane. */
+  .thread::-webkit-scrollbar-track { margin: calc(46px + var(--edge)) 0 8px }
 
   /* The bar has no edge of its own. Text dissolves as it passes underneath. */
   .bar {
     position: absolute;
     z-index: 2;
     isolation: isolate;
-    inset: 0 9px auto 0;
+    container-type: inline-size;
+    inset: 0 0 auto;
     display: flex;
-    height: 46px;
+    height: calc(46px + var(--edge));
     align-items: center;
-    padding: 0 1px 0 16px;
+    padding: var(--edge) calc(6px + var(--edge)) 0 calc(12px + var(--edge));
     user-select: none;
     -webkit-user-select: none;
   }
@@ -270,11 +326,11 @@
     position: absolute;
     z-index: -1;
     inset: 0;
-    border-radius: 12px 0 0;
+    border-radius: 12px 12px 0 0;
     background: color-mix(in srgb, var(--surface) 90%, transparent);
     -webkit-backdrop-filter: blur(14px);
     backdrop-filter: blur(14px);
-    transition: background-color 240ms ease-out;
+    transition: background-color var(--focus);
   }
   .bar::after {
     content: "";
@@ -283,13 +339,21 @@
     inset: 100% 0 auto;
     height: 10px;
     pointer-events: none;
-    background: linear-gradient(color-mix(in srgb, var(--surface) 90%, transparent), transparent);
+    /* A gradient cannot ease. A color under a fixed mask can. */
+    background: color-mix(in srgb, var(--surface) 90%, transparent);
+    mask-image: linear-gradient(#000, transparent);
+    transition: background-color var(--focus);
+  }
+  /* When one bar replaces another the mark stays and the rest fades in. */
+  .bar.swap > :not(:first-child) { transition: opacity 140ms ease-out }
+  @starting-style {
+    .bar.swap > :not(:first-child) { opacity: 0 }
   }
 
   .dock {
     position: absolute;
     z-index: 1;
-    inset: auto 12px 12px;
+    inset: auto calc(8px + var(--edge)) calc(8px + var(--edge));
     display: flex;
     flex-direction: column;
     gap: 8px;
@@ -301,10 +365,12 @@
     content: "";
     position: absolute;
     z-index: -1;
-    inset: -22px -3px -12px -12px;
+    inset: -22px calc(1px - var(--edge)) calc(-8px - var(--edge)) calc(-8px - var(--edge));
     pointer-events: none;
     border-radius: 0 0 0 12px;
-    background: linear-gradient(transparent, var(--surface) 34px);
+    background: var(--surface);
+    mask-image: linear-gradient(transparent, #000 34px);
+    transition: background-color var(--focus);
   }
 
   /* 22 = the 6 around a control + its 16. */
@@ -351,7 +417,7 @@
     background: var(--color-thumb);
     box-shadow: var(--shadow-thumb);
     transform: translateX(calc(var(--index) * 100%));
-    transition: transform 240ms var(--ease-sheet);
+    transition: transform 190ms var(--ease-snap);
   }
 
   /* A viewfinder that previews each way to ask: it opens around a window, stacks a
@@ -371,7 +437,7 @@
   .viewfinder[data-aim="audio"] .vf-sound { opacity: 1; transform: none }
 
   .tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; width: 100% }
-  .tile { position: relative; display: grid; justify-items: center; gap: 10px; padding: 18px 6px 14px; border-radius: 14px; background: var(--inset); box-shadow: var(--inset-shadow); font-weight: 540 }
+  .tile { position: relative; display: grid; justify-items: center; gap: 10px; padding: 18px 6px 14px; border-radius: 14px; background: var(--inset); box-shadow: var(--inset-shadow); font-weight: 540; transition: background-color var(--focus), box-shadow var(--focus) }
   .tile:hover { background: color-mix(in srgb, var(--color-accent) 5%, var(--inset)); box-shadow: var(--inset-shadow), 0 0 0 1px color-mix(in srgb, var(--color-accent) 42%, transparent) }
   .tile:has(.tile-hit:active) { background: color-mix(in srgb, var(--color-accent) 12%, var(--inset)) }
   .tile:has(.tile-hit:focus-visible) { outline: 2px solid var(--color-accent); outline-offset: 2px }
@@ -382,7 +448,7 @@
   .tile-art .over { fill: var(--color-float) }
   .tile-art .strong { stroke: var(--color-accent); stroke-width: 2 }
   .tile-art .dot { fill: var(--color-accent); stroke: none }
-  @container (max-width: 379px) {
+  @container (max-width: 351px) {
     .tiles { grid-template-columns: 1fr; gap: 6px }
     .tile { grid-template-columns: 56px 1fr auto; justify-items: start; align-items: center; gap: 14px; padding: 10px 14px }
   }
@@ -488,6 +554,7 @@
   border-radius: 12px;
   background: var(--inset, var(--color-sheet));
   box-shadow: var(--inset-shadow, var(--shadow-lift));
+  transition: background-color var(--focus), box-shadow var(--focus);
 }
 .function-plot {
   display: block;
@@ -508,6 +575,7 @@
 .function-plot .guide { stroke: var(--color-warn); stroke-width: 1.5; stroke-dasharray: 5 5; opacity: 0.85 }
 .function-plot .curve { stroke: var(--series, var(--plot-0)); stroke-width: 2.5; stroke-linecap: round }
 .function-plot circle { fill: var(--plot-0); stroke: var(--inset, var(--color-sheet)); stroke-width: 2 }
+.function-plot :is(circle, .open, .probe) { transition: fill var(--focus), stroke var(--focus) }
 .function-plot .open { fill: var(--inset, var(--color-sheet)); stroke: var(--plot-0) }
 .function-plot .cross { stroke: var(--color-faint); stroke-width: 1; stroke-dasharray: 3 4; opacity: 0.7 }
 .function-plot .probe { fill: var(--inset, var(--color-sheet)); stroke: var(--series, var(--plot-0)); stroke-width: 2.5 }

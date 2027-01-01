@@ -1,6 +1,12 @@
 export type FrameEvent =
   | { kind: 'note'; text: string }
   | { kind: 'move'; x: number; y: number }
+  | { kind: 'reframe'; wide: boolean }
+
+// The showcase answers a reframe once the page has its new width.
+export type HostEvent =
+  | { kind: 'theme'; theme: 'light' | 'dark' }
+  | { kind: 'reframed'; from: number; to: number }
 
 export interface Step {
   id: string
@@ -43,6 +49,9 @@ export const SCENARIOS: Scenario[] = [
   { id: 'research', label: 'Research: files and citations', app: 'panel', width: 860, height: 600, steps: [
     { id: 'course', label: 'Indexing, then answering', before: 'research-steer', beforeNote: 'Closest screen, a different question' },
     { id: 'answered', label: 'Answered', before: 'research', beforeDark: 'research-dark' },
+    { id: 'folders', label: 'Several folders' },
+    { id: 'partial', label: 'One missing' },
+    { id: 'documents', label: 'Documents' },
     { id: 'start', label: 'Start', before: 'research-start' },
     { id: 'blocked', label: 'Folder missing' },
   ] },
@@ -51,6 +60,8 @@ export const SCENARIOS: Scenario[] = [
   ] },
   { id: 'narrow', label: 'Narrow window', app: 'panel', width: 334, height: 500, steps: [
     { id: 'answered', label: 'Research' },
+    { id: 'folders', label: 'Several folders' },
+    { id: 'partial', label: 'One missing' },
     { id: 'thread', label: 'Quick', before: 'versions', beforeDark: 'actions-dark' },
     { id: 'empty', label: 'Empty' },
   ] },
@@ -60,10 +71,13 @@ export const SCENARIOS: Scenario[] = [
     { id: 'answers', label: 'Codex', before: 'answers', beforeDark: 'answers-dark' },
     { id: 'api', label: 'API', before: 'api-settings' },
     { id: 'research', label: 'Research', before: 'research-settings' },
+    { id: 'folders-empty', label: 'No folders' },
+    { id: 'folders-indexing', label: 'Indexing' },
+    { id: 'folders-partial', label: 'Folder missing' },
     { id: 'shortcuts', label: 'Shortcuts', before: 'keys' },
     { id: 'conflict', label: 'Conflict', before: 'keys', beforeNote: 'Closest screen, no conflict' },
     { id: 'sharing', label: 'Sharing' },
   ] },
 ]
 
-export const WIDTHS = [334, 420, 580, 860]
+export const WIDTHS = [334, 420, 580, 680, 860]

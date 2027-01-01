@@ -80,7 +80,7 @@ const Turn = memo(function Turn(props: TurnProps) {
           <Button variant="tint" className="research px-2.5" aria-label="Research this answer" disabled={locked}
             onClick={() => act(index, 'research')}>
             <BookOpenCheck size={15} strokeWidth={1.75} aria-hidden />
-            <span className="hidden @min-[360px]:inline">Research</span>
+            <span className="hidden @min-[332px]:inline">Research</span>
           </Button>
         </Tooltip>}
       </>}
@@ -131,9 +131,9 @@ function EmptyState({ quick }: { quick: QuickState }) {
   ] as const
   return <Center>
     <Viewfinder aim={aim} className="[@media(max-height:400px)]:hidden" />
-    <div className="mt-1 mb-4 @min-[380px]:mt-2.5 @min-[380px]:mb-6"><Title>Ask about what’s on screen</Title></div>
+    <div className="mt-1 mb-4 @min-[352px]:mt-2.5 @min-[352px]:mb-6"><Title>Ask about what’s on screen</Title></div>
     <ul className="tiles" onPointerLeave={() => setAim('rest')}>
-      {ways.map(way => <li key={way.aim} className="tile press relative" data-testid={`tile-${way.aim}`}
+      {ways.map(way => <li key={way.aim} className="tile relative" data-testid={`tile-${way.aim}`}
         onPointerEnter={() => setAim(way.aim)}>
         <button type="button" className="tile-hit" aria-label={way.label} onFocus={() => setAim(way.aim)}
           onBlur={() => setAim('rest')} onClick={() => sendPanel({ type: way.command })} />
@@ -151,7 +151,7 @@ export const hasQuickContent = (quick: QuickState) =>
 
 export function QuickHeader({ quick, researchOpen, hasDraft }: { quick: QuickState; researchOpen: boolean; hasDraft: boolean }) {
   const audio = !!quick.audio?.active
-  return <PaneBar>
+  return <PaneBar className="swap">
     <LumaMark className="mr-2 shrink-0 text-accent" />
     <h2 className="mr-1 shrink-0 font-[620] tracking-[-0.006em]">Quick</h2>
     <ModelMenu quick={quick} />
@@ -161,7 +161,7 @@ export function QuickHeader({ quick, researchOpen, hasDraft }: { quick: QuickSta
         aria-pressed={researchOpen} disabled={audio || quick.importing || quick.collecting}
         onClick={() => sendPanel({ type: researchOpen ? 'closeResearch' : 'openResearch' })}>
         <BookOpen size={16} strokeWidth={1.75} aria-hidden />
-        {!researchOpen && <span className="hidden @min-[400px]:inline">Research</span>}
+        {!researchOpen && <span className="hidden @min-[382px]:inline">Research</span>}
       </Button>
     </Tooltip>
     <IconButton icon={SquarePen} label="New chat" disabled={quick.collecting || quick.busy || !(hasQuickContent(quick) || hasDraft || researchOpen)}
@@ -171,7 +171,12 @@ export function QuickHeader({ quick, researchOpen, hasDraft }: { quick: QuickSta
   </PaneBar>
 }
 
-export function QuickPane({ quick, researchOpen, split }: { quick: QuickState; researchOpen: boolean; split: boolean }) {
+export function QuickPane({ quick, researchOpen, header }: {
+  quick: QuickState
+  researchOpen: boolean
+  // Off while both panes share one switcher.
+  header: boolean
+}) {
   const scroll = useThreadScroll('quick')
   const field = useRef<HTMLTextAreaElement>(null)
   const draft = useDraft(quick.draft, quick.draftRevision, pushDraft, field)
@@ -206,7 +211,7 @@ export function QuickPane({ quick, researchOpen, split }: { quick: QuickState; r
     <main ref={scroll} data-testid="quick-thread" className="thread">
       <div className="thread-inner">{empty ? <EmptyState quick={quick} /> : turns}</div>
     </main>
-    {(split || !researchOpen) && <QuickHeader quick={quick} researchOpen={researchOpen} hasDraft={!!draft.value} />}
+    {header && <QuickHeader quick={quick} researchOpen={researchOpen} hasDraft={!!draft.value} />}
     <Dock>
       {quick.stoppedPrompt && <StoppedPrompt text={quick.stoppedPrompt} locked={busy || quick.collecting}
         onCopy={() => sendPanelBool({ type: 'quick.copyStopped' })} onEdit={() => sendPanel({ type: 'quick.editStopped' })} />}

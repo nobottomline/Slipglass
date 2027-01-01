@@ -5,7 +5,8 @@ import { Button } from '../components/ui/button'
 import { Select } from '../components/ui/select'
 import { Tabs, TabsList, TabsTrigger } from '../components/ui/tabs'
 import { useWidth } from '../lib/hooks'
-import { SCENARIOS, WIDTHS, type FrameEvent, type Scenario, type Step } from './scenarios'
+import { CLOSE, OPEN } from './mock-panel'
+import { SCENARIOS, WIDTHS, type FrameEvent, type HostEvent, type Scenario, type Step } from './scenarios'
 
 type Mode = 'live' | 'compare'
 type Theme = 'light' | 'dark'
@@ -23,27 +24,51 @@ function useStored<T extends string>(key: string, fallback: T, allowed: readonly
   }] as const
 }
 
+const COMPACT = 420
+const WIDE = 840
+// Below this the panel shows one pane at a time and has nothing to gain from a wider window.
+const SPLIT = 674
+
 // The real app in its own viewport, scaled down only when the screen is too small for it.
-function Window({ scenario, step, theme, width, height, scale, onNote }: {
+function Window({ scenario, step, theme, width, height, scale, room, onNote }: {
   scenario: Scenario
   step: Step
   theme: Theme
   width: number
   height: number
   scale: number
+  // How wide the window may grow before it leaves the stage.
+  room: number
   onNote: (text: string) => void
 }) {
   const frame = useRef<HTMLIFrameElement>(null)
   const box = useRef<HTMLDivElement>(null)
   const offset = useRef({ x: 0, y: 0 })
   const [src] = useState(() => `/frame.html?app=${scenario.app}&step=${step.id}&theme=${theme}`)
-  useEffect(() => {
-    frame.current!.contentWindow!.postMessage({ kind: 'theme', theme }, location.origin)
-  }, [theme])
+  const tell = (event: HostEvent) => frame.current!.contentWindow!.postMessage(event, location.origin)
+  useEffect(() => tell({ kind: 'theme', theme }), [theme])
+
+  // As in the app, the page takes its new width in one step and only the frame around
+  // it moves. It grows before Research appears and shrinks for good after it has left.
+  const [native, setNative] = useState<{ page: number; frame: number; ms: number } | null>(null)
+  useEffect(() => setNative(null), [width])
+  const page = native?.page ?? width
+  const reframe = useRef((_wide: boolean) => {})
+  const shrink = useRef<ReturnType<typeof setTimeout>>(undefined)
+  useEffect(() => () => clearTimeout(shrink.current), [])
+  reframe.current = wide => {
+    clearTimeout(shrink.current)
+    const to = wide ? Math.min(Math.max(WIDE, page * 2), room) : Math.min(COMPACT, page)
+    if (wide ? to < SPLIT || to <= page : page < SPLIT) return tell({ kind: 'reframed', from: page, to: page })
+    setNative({ page: wide ? to : page, frame: to, ms: wide ? OPEN : CLOSE })
+    if (!wide) shrink.current = setTimeout(() => setNative({ page: to, frame: to, ms: 0 }), CLOSE)
+    requestAnimationFrame(() => tell({ kind: 'reframed', from: page, to }))
+  }
   useEffect(() => {
     const listen = (event: MessageEvent<FrameEvent>) => {
       if (event.origin !== location.origin || event.source !== frame.current?.contentWindow) return
       if (event.data.kind === 'note') onNote(event.data.text)
+      if (event.data.kind === 'reframe') reframe.current(event.data.wide)
       if (event.data.kind === 'move') {
         offset.current.x += event.data.x * scale
         offset.current.y += event.data.y * scale
@@ -54,9 +79,10 @@ function Window({ scenario, step, theme, width, height, scale, onNote }: {
     return () => window.removeEventListener('message', listen)
   }, [onNote, scale])
   return <div ref={box} className="relative" style={{ width: width * scale, height: height * scale }}>
-    <iframe ref={frame} src={src} title={`LumaKey, ${scenario.label}`} data-testid="window"
-      className="absolute top-0 left-0 origin-top-left rounded-[15px] bg-tray shadow-[0_0_0_0.5px_var(--color-edge),0_18px_50px_-12px_#0000004d]"
-      style={{ width, height, scale: String(scale), colorScheme: theme }} />
+    <div className="absolute top-0 left-0 origin-top-left overflow-hidden rounded-[15px] bg-tray shadow-[0_0_0_0.5px_var(--color-edge),0_18px_50px_-12px_#0000004d]"
+      style={{ width: native?.frame ?? width, height, scale: String(scale), transition: native?.ms ? `width ${native.ms}ms var(--ease-snap)` : undefined }}>
+      <iframe ref={frame} src={src} title={`LumaKey, ${scenario.label}`} data-testid="window" className="block" style={{ width: page, height, colorScheme: theme }} />
+    </div>
   </div>
 }
 
@@ -155,7 +181,7 @@ export function ShowcaseApp() {
           <figure className="flex min-w-0 flex-col items-center">
             {mode === 'compare' && <figcaption className={caption}>After: Focus<span className="font-normal"> · live, try it</span></figcaption>}
             <Window key={`${id}/${step.id}/${run}`} scenario={scenario} step={step} theme={theme} width={width}
-              height={scenario.height} scale={scale} onNote={setNote} />
+              height={scenario.height} scale={scale} room={((columns ? slot : room) + width * scale) / 2 / scale - 12} onNote={setNote} />
           </figure>
         </div>
       </div>

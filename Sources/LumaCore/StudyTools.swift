@@ -35,17 +35,19 @@ public actor StudyTools {
       """
     guard library != nil else { return common }
     return common + "\n" + """
-    Prioritize the selected course for course-specific questions. Distinguish it from public sources.
-    Search the course before answering. Try alternative keywords in the original language, English,
+    Prioritize the selected folders for course- or project-specific questions. Distinguish them from public sources.
+    Multiple folders may be indexed together in one library. Use list_documents to see all folders and documents.
+    Search across all folders before answering. Try alternative keywords in the original language, English,
     Ukrainian and Russian when useful. List documents if search is weak. Inspect the relevant page
     with read_page before citing a rule. Compare images with extracted text for formulas and signs.
-    Bash can read extracted course text under ../course/D1.txt, ../course/D2.txt etc.
-    Split on form feed to recover page boundaries. Use read_page to verify the original page.
+    Bash can read extracted text across all folders under ../course/D1.txt, ../course/D2.txt etc.,
+    and ../course/manifest.json maps each document ID to its folder, relative path, title, and page count.
+    Split on form feed to recover page boundaries. Use Python or Bash to analyze, cross-reference, or compute over files across folders, and use read_page to verify the original page.
     Check arithmetic using calculate or run_bash when useful.
     Cite each consulted rule using the exact marker [D1:3] for document D1 page 3, replacing both
     numbers as appropriate. Never invent references or cite a page you have not read in full.
     If the evidence is missing, ambiguous or outdated, say what is missing. Do not substitute an
-    older rule. Clearly separate any general reasoning from what the course actually says.
+    older rule. Clearly separate any general reasoning from what the files actually say.
     """
   }
 
@@ -65,9 +67,9 @@ public actor StudyTools {
       ["command": "string"])
     guard library != nil else { return [bash] }
     return [bash,
-      tool("list_documents", "List the course document IDs, titles and page counts.", [:]),
+      tool("list_documents", "List all indexed document IDs, folders, paths, and page counts.", [:]),
       tool(
-        "search_pages", "Find pages by short keywords or prefixes. Returns snippets, not evidence.",
+        "search_pages", "Find pages across all indexed folders by short keywords or prefixes. Returns snippets, not evidence.",
         ["query": "string"]),
       tool(
         "preview_pages",
@@ -158,10 +160,13 @@ public actor StudyTools {
       return .text(
         matches.isEmpty
           ? "No matching text. Check document titles and scanned pages."
-          : matches.map { "[\($0.0.key)] \($0.1)" }.joined(separator: "\n"))
+          : matches.map {
+            let prefix = $0.0.folder.map { "[\($0)] " } ?? ""
+            return "[\($0.0.key)] \(prefix)\($0.1)"
+          }.joined(separator: "\n"))
     case "read_page", "preview_pages":
       let preview = call.tool == "preview_pages"
-      guard let doc = args.document, let number = args.page, (1...4000).contains(number) else {
+      guard let doc = args.document, let number = args.page, (1...6000).contains(number) else {
         return bad
       }
       if preview { await activity(.action("Previewed pages in " + String(doc.prefix(8)))) }
@@ -177,9 +182,10 @@ public actor StudyTools {
             "imageUrl": "data:image/jpeg;base64," + image.base64EncodedString(),
           ])
         }
+        let folderPrefix = page.source.folder.map { "[\($0)] " } ?? ""
         items.append([
           "type": "inputText",
-          "text": "[\(page.source.key)] \(page.source.title)\n"
+          "text": "[\(page.source.key)] \(folderPrefix)\(page.source.title)\n"
             + String(page.text.prefix(preview ? 360 : 16000)),
         ])
         if !preview {

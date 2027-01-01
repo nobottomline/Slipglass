@@ -7,8 +7,6 @@ interface Snapshot {
   anchorTop: number | undefined
 }
 
-// Clear of the floating bar.
-const TOP = 54
 const FOLD = 300
 
 // Reading position is measured before new content lands and put back afterwards,
@@ -77,8 +75,10 @@ class ThreadScroll {
     const still = document.hidden || matchMedia('(prefers-reduced-motion: reduce)').matches
     const progress = still ? 1 : Math.min(1, (performance.now() - since) / (FOLD - 30))
     const eased = 1 - (1 - progress) ** 3
-    const dock = parseFloat(getComputedStyle(this.el.firstElementChild!).paddingBottom)
-    const target = Math.max(TOP, Math.min(top, this.el.clientHeight - dock - turn.offsetHeight))
+    // The room kept clear of the floating bar and the dock.
+    const room = getComputedStyle(this.el.firstElementChild!)
+    const dock = parseFloat(room.paddingBottom)
+    const target = Math.max(parseFloat(room.paddingTop), Math.min(top, this.el.clientHeight - dock - turn.offsetHeight))
     const wanted = top + (target - top) * eased
     this.el.scrollTop += turn.getBoundingClientRect().top - this.el.getBoundingClientRect().top - wanted
     this.pinned = this.atBottom()

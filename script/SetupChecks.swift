@@ -423,41 +423,111 @@ extension Assistant {
 
         let course = Bundle.main.bundleURL.deletingLastPathComponent().appendingPathComponent(
           "Calculus")
+        let course2 = Bundle.main.bundleURL.deletingLastPathComponent().appendingPathComponent(
+          "Physics")
         try FileManager.default.createDirectory(at: course, withIntermediateDirectories: false)
-        try Data("Synthetic course material".utf8).write(
+        try FileManager.default.createDirectory(at: course2, withIntermediateDirectories: false)
+        try Data("Synthetic calculus material".utf8).write(
           to: course.appendingPathComponent("Notes.md"))
+        try Data("Synthetic physics formulas".utf8).write(
+          to: course2.appendingPathComponent("Mechanics.md"))
         var courseDraft = settingsDraft
-        courseDraft.researchFolder = try Settings.CourseFolder(course)
+        let calculusFolder = try Settings.CourseFolder(course)
+        let physicsFolder = try Settings.CourseFolder(course2)
+        courseDraft.researchFolders = [calculusFolder, physicsFolder]
+        courseIndex.syncConfiguredFolders(courseDraft.researchFolders)
+        let deadlinePreindex = ContinuousClock.now + .seconds(10)
+        while courseIndex.instantPreindexed(for: courseDraft.researchFolders) == nil {
+          try check(ContinuousClock.now < deadlinePreindex, "background pre-indexing completes")
+          try await Task.sleep(for: .milliseconds(25))
+        }
         let coursePreview = SettingsController(
-          settings: courseDraft, setup: setup, zoomCompatible: false, initialTab: "research")
+          settings: courseDraft, setup: setup, zoomCompatible: false, initialTab: "research",
+          indexManager: courseIndex)
         coursePreview.window.appearance = NSAppearance(named: .aqua)
         coursePreview.window.orderFrontRegardless()
-        try await waitWeb(coursePreview.web, "return !!document.querySelector('[data-testid=\"course-folder\"]')")
+        try await waitWeb(
+          coursePreview.web,
+          "return document.querySelectorAll('[data-testid=\"course-folder-item\"]').length === 2")
         try await export(coursePreview.window, "research-settings")
         coursePreview.window.close()
         coursePreview.shutdown()
         let reloaded = try JSONDecoder().decode(
           Settings.self, from: JSONEncoder().encode(courseDraft))
-        let study = Research(
-          settings: reloaded, anchor: -1, snapshot: .text(""), subject: "",
-          shortcuts: setup.shortcuts)
-        while study.running { try await Task.sleep(for: .milliseconds(20)) }
+        try check(reloaded.researchFolders.count == 2, "multi-folder settings round-trip")
+        // Verify legacy single-folder JSON still migrates cleanly into researchFolders.
+        let legacyJSON = try JSONSerialization.data(withJSONObject: [
+          "researchFolder": try JSONSerialization.jsonObject(
+            with: JSONEncoder().encode(calculusFolder))
+        ])
+        let migrated = try JSONDecoder().decode(Settings.self, from: legacyJSON)
         try check(
-          study.state.folder == "Calculus" && study.state.phase == "ready"
-            && study.state.count.contains("1 file"), "saved folder opens on a fresh Research chat")
-        study.setDefaultFolder(nil)
-        try check(study.state.folder.isEmpty, "changing the default updates empty Research")
-        study.load(course)
-        study.setDefaultFolder(nil)
-        try check(study.state.folder == "Calculus", "explicit folder survives default changes")
-        study.shutdown()
+          migrated.researchFolders.count == 1 && migrated.researchFolders[0].name == "Calculus",
+          "legacy single researchFolder migrates to researchFolders")
+        // Opening Research with pre-indexed folders must be ready IMMEDIATELY on frame 0 (no re-indexing!).
+        let instantStudy = Research(
+          settings: reloaded, anchor: -1, snapshot: .text(""), subject: "",
+          shortcuts: setup.shortcuts, indexManager: courseIndex)
+        try check(
+          !instantStudy.running && instantStudy.state.phase == "ready"
+            && instantStudy.state.folders.count == 2
+            && instantStudy.state.count.contains("2 files"),
+          "pre-indexed multi-folder opens immediately without re-indexing")
+        instantStudy.setDefaultFolders([])
+        try check(
+          instantStudy.state.folder.isEmpty && instantStudy.state.folders.isEmpty,
+          "changing the default updates empty Research")
+        instantStudy.load(course)
+        instantStudy.setDefaultFolders([])
+        try check(instantStudy.state.folder == "Calculus", "explicit folder survives default changes")
+        instantStudy.shutdown()
+        // Deleting all files after pre-indexing must block Research once freshness check runs.
+        try FileManager.default.removeItem(at: course.appendingPathComponent("Notes.md"))
+        try FileManager.default.removeItem(at: course2.appendingPathComponent("Mechanics.md"))
+        let emptiedStudy = Research(
+          settings: reloaded, anchor: -1, snapshot: .text(""), subject: "",
+          shortcuts: setup.shortcuts, indexManager: courseIndex)
+        let deadlineEmptied = ContinuousClock.now + .seconds(5)
+        while emptiedStudy.state.phase != "blocked" {
+          try check(
+            ContinuousClock.now < deadlineEmptied,
+            "emptied pre-indexed folders transition Research to blocked")
+          try await Task.sleep(for: .milliseconds(25))
+        }
+        try check(!emptiedStudy.state.web, "emptied folders disable web while blocked")
+        emptiedStudy.shutdown()
+        courseIndex.syncConfiguredFolders([])
         try FileManager.default.removeItem(at: course)
+        try FileManager.default.removeItem(at: course2)
         let missing = Research(
           settings: reloaded, anchor: -1, snapshot: .text(""), subject: "",
-          shortcuts: setup.shortcuts)
+          shortcuts: setup.shortcuts, indexManager: courseIndex)
         try check(
-          missing.state.phase == "blocked" && !missing.state.web, "missing folder blocks research")
+          missing.state.phase == "blocked" && !missing.state.web,
+          "missing folders block research")
         missing.shutdown()
+        // Verify native drag region hit-testing respects regions, excluded controls, and open overlays.
+        panelBridge.web.updateDragRegions(
+          regions: [CGRect(x: 0, y: 0, width: 420, height: 46)],
+          excluded: [CGRect(x: 380, y: 8, width: 32, height: 32)],
+          overlayOpen: false)
+        let webHeight = panelBridge.web.bounds.height
+        let headerWindowPoint = panelBridge.web.convert(
+          NSPoint(x: 180, y: panelBridge.web.isFlipped ? 20 : webHeight - 20), to: nil)
+        let buttonWindowPoint = panelBridge.web.convert(
+          NSPoint(x: 396, y: panelBridge.web.isFlipped ? 20 : webHeight - 20), to: nil)
+        try check(
+          panelBridge.web.isPointInNativeDragRegion(headerWindowPoint)
+            && !panelBridge.web.isPointInNativeDragRegion(buttonWindowPoint),
+          "native drag hit-test matches header drag area and excludes interactive controls")
+        panelBridge.web.updateDragRegions(
+          regions: [CGRect(x: 0, y: 0, width: 420, height: 46)],
+          excluded: [],
+          overlayOpen: true)
+        try check(
+          !panelBridge.web.isPointInNativeDragRegion(headerWindowPoint),
+          "native drag pauses while a menu or dialog overlay is open")
+        panelBridge.web.clearDragRegions()
         settingsDraft.instructions = "Synthetic persistence check"
         var savedBeforePrompt = false
         setup.checkAccess = { false }

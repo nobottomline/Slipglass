@@ -1,8 +1,8 @@
 import type {
-  PageContent, PanelCommand, PanelState, QuickMessageAction, QuickState, ResearchMessage, ResearchMessageAction, ResearchState,
+  CourseFolderItem, PageContent, PanelCommand, PanelState, QuickMessageAction, QuickState, ResearchMessage, ResearchMessageAction, ResearchState,
 } from '../bridge/types'
 import {
-  CROSSINGS, FOLLOWUP, INTERSECTIONS, PANELS, QUICK_REPLIES, SCORE, SOURCES, STEERED, STEPS, emptyResearch, researchMessage,
+  CROSSINGS, FOLLOWUP, INTERSECTIONS, PANELS, QUICK_REPLIES, LIBRARY, SCORE, SOURCES, STEERED, STEPS, emptyResearch, folderItem, researchMessage, totals,
 } from './fixtures'
 import { problemPage, scoringScan } from './pages'
 import { uid } from './uid'
@@ -11,6 +11,14 @@ type Timer = ReturnType<typeof setTimeout>
 
 const wait = (ms: number, run: () => void) => setTimeout(run, ms)
 const clock = (seconds: number) => `0:${String(seconds).padStart(2, '0')}`
+
+// Resizes the page for a wide or a compact window and animates the frame around it.
+// Answers with both widths, or null when the window stays as it is.
+export type Reframe = (wide: boolean) => Promise<{ from: number; to: number } | null>
+
+// The frame takes as long as the page needs to show or hide Research.
+export const OPEN = 220
+export const CLOSE = 160
 
 // Plays the Swift side: owns the state, answers commands and pushes text in chunks.
 export class MockPanel {
@@ -22,7 +30,10 @@ export class MockPanel {
   // Versions and what followed them, per message id.
   private versions = new Map<string, string[]>()
 
-  constructor(private scenario: string, private notify: (event: string) => void) {
+  // Grows with every open and close, so a late step of an older one does nothing.
+  private turn = 0
+
+  constructor(private scenario: string, private notify: (event: string) => void, private reframe: Reframe) {
     this.state = (PANELS[scenario] ?? PANELS.empty)()
   }
 
@@ -37,6 +48,8 @@ export class MockPanel {
   }
 
   private push() {
+    const now = this.state.research
+    if (now) this.state = { ...this.state, research: { ...now, canEditFolders: !now.messages.length && ['ready', 'blocked'].includes(now.phase) } }
     window.lumaPanel?.setState(structuredClone(this.state))
     // An anchor belongs to a single push, as in the app.
     const { quick, research } = this.state
@@ -222,29 +235,65 @@ export class MockPanel {
 
   // --- Research
 
-  private openResearch(index?: number) {
+  private async openResearch(index?: number) {
+    const turn = ++this.turn
     const { quick } = this.state
     const anchor = index ?? quick.messages.length - 1
     const message = quick.messages[anchor]
-    this.layout({ researchOpen: true, quickInFront: false, activePane: 'research' })
+    const grown = await this.reframe(true)
+    if (turn !== this.turn) return
+    this.layout({
+      researchOpen: true, quickInFront: false, activePane: 'research', researchTransition: 'opening', quickShare: grown && grown.from / grown.to,
+    })
     this.state = {
       ...this.state,
       research: { ...emptyResearch, conversationId: uid(), anchor, subject: message ? message.userText || 'Captured question · 1 page' : '' },
     }
     this.push()
+    wait(OPEN, () => { if (turn === this.turn) this.settleLayout() })
   }
 
-  private closeResearch() {
-    clearTimeout(this.researchTimer)
-    this.layout({ researchOpen: false, quickInFront: true, activePane: 'quick' })
-    this.state = { ...this.state, research: null }
+  private settleLayout() {
+    this.layout({ researchTransition: 'idle', quickShare: null })
     this.push()
+  }
+
+  private async closeResearch() {
+    if (!this.state.layout.researchOpen || this.state.layout.researchTransition === 'closing') return
+    const turn = ++this.turn
+    clearTimeout(this.researchTimer)
+    clearTimeout(this.recordTimer)
+    const close = (from: number, to: number) => {
+      this.layout({ quickInFront: true, activePane: 'quick', researchTransition: 'closing', quickShare: to < from ? to / from : null })
+      this.push()
+    }
+    // The frame shrinks while Research leaves. The page follows once nothing of it shows.
+    const shrunk = await this.reframe(false)
+    if (turn !== this.turn) return
+    close(shrunk?.from ?? 1, shrunk?.to ?? 1)
+    // A little past the animation, so the page is narrow before Quick is alone in it.
+    await new Promise<void>(resolve => wait(CLOSE + 40, resolve))
+    if (turn !== this.turn) return
+    this.layout({ researchOpen: false })
+    this.state = { ...this.state, research: null }
+    this.settleLayout()
+  }
+
+  private setFolders(folders: CourseFolderItem[]) {
+    clearTimeout(this.researchTimer)
+    const indexing = folders.some(item => item.status === 'indexing')
+    this.research({
+      folders, phase: indexing ? 'indexing' : 'ready', error: null, webSearchEnabled: !indexing,
+      folderName: folders.length > 1 ? `${folders.length} folders` : folders[0]?.name ?? '',
+      folderCount: indexing || !folders.length ? '' : totals(folders),
+    })
+    this.push()
+    if (indexing) this.researchTimer = wait(1800, () => this.setFolders(folders.map(item => item.status === 'indexing' ? folderItem(item.id) : item)))
   }
 
   private indexThenAnswer() {
     this.researchTimer = wait(2200, () => {
-      this.research({ phase: 'ready', folderCount: '12 files · 184 pages', webSearchEnabled: true })
-      this.push()
+      this.setFolders([folderItem('stats')])
       this.researchTimer = wait(900, () => this.sendResearch(this.state.research!.subject))
     })
   }
@@ -379,16 +428,17 @@ export class MockPanel {
     await new Promise(resolve => setTimeout(resolve, 12))
     const { quick, research } = this.state
     switch (command.type) {
-      case 'windowDrag': return true
+      case 'windowDrag':
+      case 'setDragRegions': return true
       case 'setActivePane': this.layout({ activePane: command.pane, quickInFront: command.pane === 'quick' }); this.push(); return true
       case 'focusPane': this.layout({ activePane: command.pane }); this.push(); return true
-      case 'openResearch': this.openResearch(command.index); return true
-      case 'closeResearch': this.closeResearch(); return true
+      case 'openResearch': void this.openResearch(command.index); return true
+      case 'closeResearch': void this.closeResearch(); return true
       case 'openSettings': this.notify('Opens the Settings window. See it under Settings in the screen list.'); return true
       case 'hidePanel': this.notify('Panel hidden. Press ⌥Z to bring it back.'); return true
       case 'newChat':
         clearTimeout(this.quickTimer)
-        clearTimeout(this.researchTimer)
+        await this.closeResearch()
         this.state = PANELS.empty()
         this.quick({ revision: quick.revision + 1, draftRevision: quick.draftRevision + 1 })
         this.push()
@@ -450,17 +500,15 @@ export class MockPanel {
         return true
       }
       case 'research.stop': this.stopResearch(); return true
-      case 'research.chooseFolder':
-        this.research({ phase: 'indexing', folderName: 'Statistics', folderCount: '', error: null, webSearchEnabled: false })
-        this.push()
-        this.researchTimer = wait(1800, () => {
-          this.research({ phase: 'ready', folderCount: '12 files · 184 pages', webSearchEnabled: true })
-          this.push()
-        })
+      case 'research.chooseFolder': {
+        const known = research.folders.filter(item => item.status === 'ready')
+        const next = LIBRARY.find(({ id }) => !known.some(item => item.id === id))
+        if (next) this.setFolders([...known, folderItem(next.id, 'indexing')])
+        else this.notify('The demo has no more folders to add.')
         return true
+      }
       case 'research.removeFolder':
-        this.research({ phase: 'ready', folderName: '', folderCount: '', error: null, webSearchEnabled: true })
-        this.push()
+        this.setFolders(command.id ? research.folders.filter(item => item.id !== command.id) : [])
         return true
       case 'research.attach': {
         const n = research.attachments.length + 1

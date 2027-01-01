@@ -1,10 +1,12 @@
 import {
-  AppWindow, AudioLines, CircleCheck, Crop, Layers, Info, MonitorUp, PanelTop, PanelsTopLeft, Scan, Sparkles, X,
+  AppWindow, AudioLines, CircleAlert, CircleCheck, Crop, Folder, Info, Layers, MonitorUp, PanelTop, PanelsTopLeft, RotateCw, Scan,
+  Sparkles, X,
 } from 'lucide-react'
 import { useEffect } from 'react'
 import type {
-  CallSourceId, MenuIconVisibility, ReasoningEffort, SettingsState, SharingMode, ShortcutName, ShortcutSlot,
+  CallSourceId, CourseFolderItem, MenuIconVisibility, ReasoningEffort, SettingsState, SharingMode, ShortcutName, ShortcutSlot,
 } from '../bridge/types'
+import { IconButton } from '../components/icon-button'
 import { Spinner } from '../components/spinner'
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogTrigger,
@@ -148,32 +150,63 @@ export function Answers({ state, apiKey, onApiKey }: { state: SettingsState; api
   </Tabs>
 }
 
-function FolderArt({ empty }: { empty: boolean }) {
-  return <svg viewBox="0 0 64 52" width="52" height="42" className={cn('shrink-0', empty && 'opacity-40 grayscale')} aria-hidden>
-    {!empty && <>
-      <rect x="18" y="4" width="28" height="34" rx="3" fill="var(--color-float)" stroke="var(--color-edge)" />
-      <path d="M24 12h16M24 18h12" stroke="var(--color-faint)" strokeWidth="2" strokeLinecap="round" opacity="0.6" />
-    </>}
+const FolderArt = () =>
+  <svg viewBox="0 0 64 52" width="52" height="42" className="shrink-0" aria-hidden>
+    <rect x="18" y="4" width="28" height="34" rx="3" fill="var(--color-float)" stroke="var(--color-edge)" />
+    <path d="M24 12h16M24 18h12" stroke="var(--color-faint)" strokeWidth="2" strokeLinecap="round" opacity="0.6" />
     <path d="M5 17a4 4 0 0 1 4-4h12l5 5h29a4 4 0 0 1 4 4v3H5Z" fill="color-mix(in srgb, var(--color-solid) 62%, var(--color-sheet))" />
     <path d="M5 24h54v20a5 5 0 0 1-5 5H10a5 5 0 0 1-5-5Z" fill="var(--color-solid)" />
   </svg>
+
+const addFolders = () => { void sendSettings({ type: 'addCourseFolders' }) }
+
+function FolderRow({ folder: { id, name, detail, status } }: { folder: CourseFolderItem }) {
+  const warn = status === 'unavailable' || status === 'empty'
+  return <li className="flex min-h-[46px] items-center gap-3 border-t border-line py-1.5" data-testid="course-folder-item" data-status={status}>
+    <span className="grid size-[17px] shrink-0 place-items-center">
+      {status === 'indexing' ? <Spinner size={16} className="text-accent" />
+        : warn ? <CircleAlert size={17} strokeWidth={1.75} className="text-warn" aria-hidden />
+        : <Folder size={17} strokeWidth={1.75} className="text-accent" aria-hidden />}
+    </span>
+    <div className="min-w-0 flex-1">
+      <div className="truncate font-[540]">{name}</div>
+      <div className={cn('truncate text-sm tabular-nums', warn ? 'text-warn' : 'text-soft')}>{detail}</div>
+    </div>
+    <IconButton dense icon={X} label="Remove" aria-label={`Remove folder ${name}`} className="-mr-1.5"
+      onClick={() => sendSettings({ type: 'removeCourseFolder', id })} />
+  </li>
 }
 
+const SUMMARY = { idle: 'text-soft', indexing: 'text-soft', ready: 'text-accent-ink', partial: 'text-warn', error: 'text-warn' }
+
 export function ResearchTab({ state }: { state: SettingsState }) {
-  const name = state.draft.researchFolderName
+  const { draft: { researchFolders: folders }, researchIndexStatus: status, researchIndexSummary: summary } = state
+  const indexing = status === 'indexing'
   return <div className="space-y-3">
-    <Group className="flex min-h-[72px] flex-wrap items-center gap-x-3 gap-y-2 py-3">
-      <FolderArt empty={!name} />
-      <div className="min-w-[110px] flex-1">
-        <h2 className="text-sm text-soft">Default course folder</h2>
-        <span className="block truncate text-lg font-semibold" data-testid="course-folder">{name ?? 'No folder selected'}</span>
+    {!folders.length ? <Group testId="course-folder" className="flex flex-col items-center px-6 pt-6 pb-5 text-center">
+      <FolderArt />
+      <h2 className="mt-2.5 text-lg font-[620] tracking-[-0.01em]">Research folders</h2>
+      <p className="mt-0.5 max-w-[300px] text-pretty text-soft">Add folders of PDFs, Markdown or text files, and Research can look things up in them.</p>
+      <Button variant="primary" size="lg" className="mt-4" onClick={addFolders}>Add Folder…</Button>
+    </Group> : <Group testId="course-folder">
+      <div className="flex min-h-[56px] items-center gap-3 py-2">
+        <div className="min-w-0 flex-1">
+          <h2 className="truncate font-[620]">Research folders</h2>
+          <div role="status" data-testid="index-summary" className={cn('flex min-h-4 items-center gap-1.5 text-sm tabular-nums', SUMMARY[status])}>
+            {indexing && <Spinner size={12} className="text-accent" />}
+            <span className="min-w-0 text-pretty">{summary}</span>
+          </div>
+        </div>
+        <div className="flex shrink-0 items-center gap-1">
+          <IconButton icon={RotateCw} iconClass="size-[15px]" label="Index again" disabled={indexing}
+            onClick={() => sendSettings({ type: 'reindexCourseFolders' })} />
+          <Button onClick={addFolders}>Add Folder…</Button>
+        </div>
       </div>
-      <div className="flex gap-1.5">
-        {name && <Button onClick={() => sendSettings({ type: 'removeCourseFolder' })}>Remove</Button>}
-        <Button variant={name ? 'soft' : 'primary'} onClick={() => sendSettings({ type: 'chooseCourseFolder' })}>{name ? 'Change…' : 'Choose Folder…'}</Button>
-      </div>
-    </Group>
-    <Note>Research indexes PDFs, Markdown and text files on this Mac for each new chat. Quick doesn’t use this folder.</Note>
+      <ul aria-label="Research folders">{folders.map(folder => <FolderRow key={folder.id} folder={folder} />)}</ul>
+    </Group>}
+    <Note>LumaKey indexes these folders in the background on this Mac, so Research opens ready to use. It can search and run scripts
+      across all of them together. Quick doesn’t use these folders.</Note>
     <Note className="flex gap-2">
       <Info size={14} strokeWidth={1.75} className="mt-px shrink-0 text-faint" aria-hidden />
       <span>Your provider can request file names, excerpts and full pages. Web searches can include details from these files.</span>

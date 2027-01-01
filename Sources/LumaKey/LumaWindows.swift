@@ -1,7 +1,19 @@
 import AppKit
 import ImageIO
 import LumaCore
+import QuartzCore
 import WebKit
+
+struct DragRectPayload: Decodable {
+  let x: Double
+  let y: Double
+  let width: Double
+  let height: Double
+
+  var cgRect: CGRect {
+    CGRect(x: x, y: y, width: width, height: height)
+  }
+}
 
 enum PastedImages: Sendable {
   case files([URL])
@@ -134,13 +146,53 @@ extension NSTextView {
   return false
 }
 
-/// WKWebView subclass that tracks the latest mouseDown event so borderless windows
-/// can trigger native `NSWindow.performDrag(with:)` from HTML drag regions.
+/// WKWebView subclass that supports synchronous 0ms native window dragging on reported
+/// HTML drag regions (avoiding WebKit IPC races and scroll/selection conflicts), plus
+/// fallback `performWindowDrag()` for early clicks or previews.
 @MainActor final class LumaWebView: WKWebView {
   private(set) var lastMouseDownEvent: NSEvent?
+  private var dragRegions = [CGRect]()
+  private var excludedDragRects = [CGRect]()
+  private var overlayOpen = false
+
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+  func recordMouseDown(_ event: NSEvent) {
+    lastMouseDownEvent = event
+  }
+
+  func updateDragRegions(regions: [CGRect], excluded: [CGRect], overlayOpen: Bool) {
+    self.dragRegions = regions
+    self.excludedDragRects = excluded
+    self.overlayOpen = overlayOpen
+  }
+
+  func clearDragRegions() {
+    dragRegions.removeAll()
+    excludedDragRects.removeAll()
+    overlayOpen = false
+  }
+
+  func isPointInNativeDragRegion(_ windowPoint: NSPoint) -> Bool {
+    guard !overlayOpen, !dragRegions.isEmpty else { return false }
+    let local = convert(windowPoint, from: nil)
+    guard bounds.contains(local) else { return false }
+    let cssY = isFlipped ? local.y : (bounds.height - local.y)
+    let cssPoint = CGPoint(x: local.x, y: cssY)
+    guard dragRegions.contains(where: { $0.contains(cssPoint) }) else { return false }
+    return !excludedDragRects.contains(where: { $0.contains(cssPoint) })
+  }
 
   override func mouseDown(with event: NSEvent) {
     lastMouseDownEvent = event
+    if event.clickCount == 1,
+      !event.modifierFlags.contains(.control),
+      isPointInNativeDragRegion(event.locationInWindow),
+      let window
+    {
+      window.performDrag(with: event)
+      return
+    }
     super.mouseDown(with: event)
   }
 
@@ -157,11 +209,52 @@ extension NSTextView {
   var pasteImages: (() -> Bool)?
   var escape: (() -> Void)?
   var didHide: (() -> Void)?
+  var willLiveResize: (() -> Void)?
+  private let webView: LumaWebView
   private var compactSize: NSSize?
   private(set) var researchOnLeft = false
   private var galleryWatch: Task<Void, Never>?
+  private var transitionToken = UUID()
+  private var frameDisplayLink: CADisplayLink?
+  private var frameDeadline: Task<Void, Never>?
+  private var frameAnimation: FrameAnimation?
+
+  private struct FrameAnimation {
+    let token: UUID
+    let start: NSRect
+    let target: NSRect
+    let startTime: CFTimeInterval
+    let duration: TimeInterval
+    let completion: @MainActor () -> Void
+  }
+
+  private var animatingFrame: Bool { frameAnimation != nil }
+
+  /// Exact cubic-bezier(0.23, 1, 0.32, 1) matching CSS `--ease-snap`.
+  private static func easeSnap(_ x: Double) -> Double {
+    if x <= 0 { return 0 }
+    if x >= 1 { return 1 }
+    let x1 = 0.23, y1 = 1.0, x2 = 0.32, y2 = 1.0
+    var t = x
+    for _ in 0..<5 {
+      let mt = 1 - t
+      let bx = 3 * mt * mt * t * x1 + 3 * mt * t * t * x2 + t * t * t
+      let dx = 3 * mt * mt * x1 + 6 * mt * t * (x2 - x1) + 3 * t * t * (1 - x2)
+      if abs(dx) < 1e-6 { break }
+      t = min(1, max(0, t - (bx - x) / dx))
+    }
+    let mt = 1 - t
+    return 3 * mt * mt * t * y1 + 3 * mt * t * t * y2 + t * t * t
+  }
+
+  struct ExpansionPlan {
+    let targetFrame: NSRect
+    let quickShare: Double?
+    let willWiden: Bool
+  }
 
   init(webView: LumaWebView) {
+    self.webView = webView
     super.init(
       contentRect: NSRect(x: 0, y: 0, width: 420, height: 500),
       styleMask: [.borderless, .nonactivatingPanel, .resizable],
@@ -172,6 +265,9 @@ extension NSTextView {
     NSWorkspace.shared.notificationCenter.addObserver(
       self, selector: #selector(foregroundChanged),
       name: NSWorkspace.didActivateApplicationNotification, object: nil)
+    NotificationCenter.default.addObserver(
+      self, selector: #selector(handleLiveResizeStart),
+      name: NSWindow.willStartLiveResizeNotification, object: self)
     collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .canJoinAllApplications]
     hidesOnDeactivate = false
     minSize = NSSize(width: 330, height: 270)
@@ -181,6 +277,13 @@ extension NSTextView {
     }
   }
 
+  override func sendEvent(_ event: NSEvent) {
+    if event.type == .leftMouseDown {
+      webView.recordMouseDown(event)
+    }
+    super.sendEvent(event)
+  }
+
   override func performKeyEquivalent(with event: NSEvent) -> Bool {
     if let key = event.editingKey, routeEditingKey(key, in: self, pasteImages: pasteImages) {
       return true
@@ -188,28 +291,154 @@ extension NSTextView {
     return super.performKeyEquivalent(with: event)
   }
 
+  /// Computes the target expanded frame and side for Research without resizing yet,
+  /// so WebKit can render the final split layout once at the target width before the glide.
+  func prepareExpand() -> ExpansionPlan? {
+    guard let area = (screen ?? NSScreen.main)?.visibleFrame else { return nil }
+    let baseSize = compactSize ?? frame.size
+    if compactSize == nil {
+      compactSize = baseSize
+      researchOnLeft = frame.minX - area.minX > area.maxX - frame.maxX
+    }
+    let desired = NSSize(width: max(840, baseSize.width * 2), height: max(500, baseSize.height))
+    let rect = clampedRect(for: desired, in: area)
+    let willWiden = rect.width >= 674 && rect.width > frame.width + 2
+    let share: Double? =
+      willWiden
+      ? min(max(Double(baseSize.width / rect.width), 310.0 / Double(rect.width)), 1.0 - 310.0 / Double(rect.width))
+      : nil
+    return ExpansionPlan(targetFrame: rect, quickShare: share, willWiden: willWiden)
+  }
+
+  /// Pins WebKit to `plan.targetFrame.width` anchored to Quick's edge so WebKit renders
+  /// the split layout once with zero reflow while the window frame animates smoothly.
+  func pinForTransition(targetWidth: CGFloat) {
+    (contentView as? CaptureShield)?.pinContentWidth(targetWidth, anchorRight: researchOnLeft)
+  }
+
+  func unpinContent() {
+    (contentView as? CaptureShield)?.unpinContent()
+  }
+
+  /// Smoothly animates the panel frame to `rect` on the display refresh cycle using
+  /// cubic-bezier(0.23, 1, 0.32, 1). Cancels immediately and deterministically on interruption.
+  func animateFrame(
+    to rect: NSRect, duration: TimeInterval, animated: Bool, completion: @escaping @MainActor () -> Void
+  ) {
+    stopFrameAnimation()
+    let token = UUID()
+    transitionToken = token
+    let shouldAnimate =
+      animated && isVisible && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+      && duration > 0
+      && (abs(frame.width - rect.width) > 1 || abs(frame.height - rect.height) > 1
+        || abs(frame.origin.x - rect.origin.x) > 1 || abs(frame.origin.y - rect.origin.y) > 1)
+    guard shouldAnimate else {
+      setFrame(rect, display: true)
+      completion()
+      return
+    }
+    let anim = FrameAnimation(
+      token: token, start: frame, target: rect, startTime: CACurrentMediaTime(),
+      duration: duration, completion: completion)
+    frameAnimation = anim
+    let link = displayLink(target: self, selector: #selector(stepFrameAnimation(_:)))
+    link.add(to: .main, forMode: .common)
+    frameDisplayLink = link
+    // Safety fallback if the display sleeps or pauses CADisplayLink mid-transition.
+    frameDeadline = Task { [weak self] in
+      do { try await Task.sleep(for: .milliseconds(Int((duration + 0.12) * 1000))) } catch { return }
+      guard let self, self.frameAnimation?.token == token else { return }
+      self.finishFrameAnimation()
+    }
+  }
+
+  @objc private func stepFrameAnimation(_ link: CADisplayLink) {
+    guard let anim = frameAnimation else {
+      stopFrameAnimation()
+      return
+    }
+    let progress = min(1.0, max(0.0, (CACurrentMediaTime() - anim.startTime) / anim.duration))
+    if progress >= 1.0 {
+      finishFrameAnimation()
+      return
+    }
+    let e = Self.easeSnap(progress)
+    let w = (anim.start.width + (anim.target.width - anim.start.width) * e).rounded()
+    let h = (anim.start.height + (anim.target.height - anim.start.height) * e).rounded()
+    let x: CGFloat =
+      researchOnLeft
+      ? ((anim.start.maxX + (anim.target.maxX - anim.start.maxX) * e) - w).rounded()
+      : (anim.start.origin.x + (anim.target.origin.x - anim.start.origin.x) * e).rounded()
+    let y = ((anim.start.maxY + (anim.target.maxY - anim.start.maxY) * e) - h).rounded()
+    setFrame(NSRect(x: x, y: y, width: w, height: h), display: true)
+  }
+
+  private func finishFrameAnimation() {
+    guard let anim = frameAnimation else { return }
+    stopFrameAnimation()
+    setFrame(anim.target, display: true)
+    if transitionToken == anim.token {
+      anim.completion()
+    }
+  }
+
+  private func stopFrameAnimation() {
+    frameDisplayLink?.invalidate()
+    frameDisplayLink = nil
+    frameDeadline?.cancel()
+    frameDeadline = nil
+    frameAnimation = nil
+  }
+
+  func cancelTransition() {
+    transitionToken = UUID()
+    stopFrameAnimation()
+    unpinContent()
+  }
+
+  @objc private func handleLiveResizeStart() {
+    cancelTransition()
+    willLiveResize?()
+  }
+
+  func prepareCollapse() -> (targetFrame: NSRect, pinnedWidth: CGFloat, willShrink: Bool)? {
+    guard let size = compactSize else { return nil }
+    guard let area = (screen ?? NSScreen.main)?.visibleFrame else {
+      compactSize = nil
+      return nil
+    }
+    let rect = clampedRect(for: size, in: area)
+    let pinnedWidth = max(frame.width, webView.frame.width)
+    let willShrink = pinnedWidth >= 674 && frame.width > rect.width + 2
+    return (rect, pinnedWidth, willShrink)
+  }
+
+  func clearCompactSize() {
+    compactSize = nil
+  }
+
   func expand() {
-    guard compactSize == nil, let area = screen?.visibleFrame else { return }
-    compactSize = frame.size
-    researchOnLeft = frame.minX - area.minX > area.maxX - frame.maxX
-    resize(to: NSSize(width: max(840, frame.width * 2), height: max(540, frame.height)), in: area)
+    guard let plan = prepareExpand() else { return }
+    cancelTransition()
+    setFrame(plan.targetFrame, display: true)
   }
 
   func collapse() {
-    guard let size = compactSize else { return }
+    guard let info = prepareCollapse() else { return }
     compactSize = nil
-    if let area = screen?.visibleFrame { resize(to: size, in: area) }
+    cancelTransition()
+    setFrame(info.targetFrame, display: true)
   }
 
-  private func resize(to size: NSSize, in area: NSRect) {
+  private func clampedRect(for size: NSSize, in area: NSRect) -> NSRect {
     let w = min(size.width, area.width)
     let h = min(size.height, area.height)
     let x = researchOnLeft ? frame.maxX - w : frame.minX
-    let rect = NSRect(
+    return NSRect(
       x: max(area.minX, min(x, area.maxX - w)),
       y: max(area.minY, min(frame.maxY - h, area.maxY - h)),
       width: w, height: h)
-    setFrame(rect, display: true)
   }
 
   override func cancelOperation(_ sender: Any?) { escape?() }
@@ -240,6 +469,7 @@ extension NSTextView {
   }
 
   override func orderOut(_ sender: Any?) {
+    if animatingFrame { finishFrameAnimation() }
     galleryWatch?.cancel()
     galleryWatch = nil
     super.orderOut(sender)
@@ -249,7 +479,7 @@ extension NSTextView {
   func present() {
     (contentView as? CaptureShield)?.refresh()
     if isMiniaturized { deminiaturize(nil) }
-    if let screen = NSScreen.screens.first(where: {
+    if !animatingFrame, let screen = NSScreen.screens.first(where: {
       NSMouseInRect(NSEvent.mouseLocation, $0.frame, false)
     }) {
       let area = screen.visibleFrame
@@ -274,6 +504,14 @@ extension NSTextView {
   override var canBecomeMain: Bool { true }
   var isRecordingShortcut: (() -> Bool)?
   var cancelShortcutRecord: (() -> Void)?
+  weak var trackedWebView: LumaWebView?
+
+  override func sendEvent(_ event: NSEvent) {
+    if event.type == .leftMouseDown {
+      trackedWebView?.recordMouseDown(event)
+    }
+    super.sendEvent(event)
+  }
 
   override func performKeyEquivalent(with event: NSEvent) -> Bool {
     if isRecordingShortcut?() == true { return false }

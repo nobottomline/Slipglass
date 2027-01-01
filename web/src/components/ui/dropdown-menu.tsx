@@ -2,7 +2,7 @@ import * as Menu from '@radix-ui/react-dropdown-menu'
 import type { ComponentProps } from 'react'
 import { cn } from '../../lib/cn'
 
-// Not modal: a modal menu would block dragging the window by its header.
+// Not modal: the rest of the panel stays live, and a press on the header only closes the menu.
 export const DropdownMenu = (props: ComponentProps<typeof Menu.Root>) => <Menu.Root modal={false} {...props} />
 export const DropdownMenuTrigger = Menu.Trigger
 

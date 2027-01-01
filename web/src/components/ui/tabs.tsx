@@ -15,6 +15,6 @@ export function TabsList({ className, count, index, ...props }: ComponentProps<t
 
 export function TabsTrigger({ className, ...props }: ComponentProps<typeof Primitive.Trigger>) {
   return <Primitive.Trigger className={cn('press relative flex min-w-0 items-center justify-center gap-1.5 rounded-[12px] px-3 text-base ' +
-    'font-[540] whitespace-nowrap text-soft hover:text-ink active:bg-press aria-disabled:opacity-45 aria-disabled:hover:text-soft ' +
-    'aria-disabled:active:bg-transparent data-[state=active]:text-ink', className)} {...props} />
+    'font-[540] whitespace-nowrap text-soft hover:text-ink aria-disabled:opacity-45 aria-disabled:hover:text-soft ' +
+    'data-[state=active]:text-ink', className)} {...props} />
 }

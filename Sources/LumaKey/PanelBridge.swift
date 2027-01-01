@@ -112,6 +112,8 @@ struct ResearchStatePayload: Encodable {
   let subject: String
   let folderName: String
   let folderCount: String
+  let folders: [CourseFolderPayload]
+  let canEditFolders: Bool
   @JSONNullable var error: String? = nil
   let webSearchEnabled: Bool
   let effortLabel: String
@@ -132,6 +134,8 @@ struct PanelLayoutPayload: Encodable {
   let researchOnLeft: Bool
   let quickInFront: Bool
   let activePane: String
+  let researchTransition: String // "idle" | "opening" | "closing"
+  @JSONNullable var quickShare: Double? = nil
 }
 
 struct PanelStatePayload: Encodable {
@@ -157,6 +161,10 @@ struct PanelCommandEnvelope: Decodable {
   let text: String?
   let messageId: String?
   let key: String?
+  let id: String?
+  let regions: [DragRectPayload]?
+  let excluded: [DragRectPayload]?
+  let overlayOpen: Bool?
 }
 
 // MARK: - PanelBridge
@@ -249,6 +257,77 @@ struct PanelCommandEnvelope: Decodable {
     pushState(state)
   }
 
+  /// Publishes state and awaits one WebKit paint frame (with a tight timeout)
+  /// so an animated window reveal never opens onto a stale/unrendered frame.
+  func publishAndCommit(_ state: PanelStatePayload) async {
+    latestState = state
+    quickStreamPending?.cancel()
+    quickStreamPending = nil
+    pendingQuickDelta = nil
+    researchStreamPending?.cancel()
+    researchStreamPending = nil
+    pendingResearchDelta = nil
+    guard ready, let object = encodeToJSONObject(state) else { return }
+    await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+      var resumed = false
+      let resumeOnce: @MainActor () -> Void = {
+        guard !resumed else { return }
+        resumed = true
+        continuation.resume()
+      }
+      let timeout = Task { @MainActor in
+        try? await Task.sleep(for: .milliseconds(55))
+        resumeOnce()
+      }
+      self.web.callAsyncJavaScript(
+        """
+        await window.mathReady;
+        window.lumaPanel?.setState(state);
+        if (!document.hidden) {
+          await new Promise(resolve => requestAnimationFrame(() => resolve()));
+        }
+        """,
+        arguments: ["state": object], in: nil, in: .page
+      ) { _ in
+        MainActor.assumeIsolated {
+          timeout.cancel()
+          resumeOnce()
+        }
+      }
+    }
+  }
+
+  /// Waits one display frame (bounded to 35ms) after a geometry pin so WebKit's
+  /// synchronous resize handler paints the expanded split before the window opens.
+  func waitNextFrame() async {
+    guard ready else { return }
+    await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+      var resumed = false
+      let resumeOnce: @MainActor () -> Void = {
+        guard !resumed else { return }
+        resumed = true
+        continuation.resume()
+      }
+      let timeout = Task { @MainActor in
+        try? await Task.sleep(for: .milliseconds(35))
+        resumeOnce()
+      }
+      self.web.callAsyncJavaScript(
+        """
+        if (!document.hidden) {
+          await new Promise(resolve => requestAnimationFrame(() => resolve()));
+        }
+        """,
+        arguments: [:], in: nil, in: .page
+      ) { _ in
+        MainActor.assumeIsolated {
+          timeout.cancel()
+          resumeOnce()
+        }
+      }
+    }
+  }
+
   func pushStreamDelta(target: String, revision: Int, text: String) {
     let payload = StreamDeltaPayload(target: target, revision: revision, text: text)
     if target == "quick" {
@@ -334,6 +413,7 @@ struct PanelCommandEnvelope: Decodable {
 
   func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
     ready = false
+    web.clearDragRegions()
     quickStreamPending?.cancel()
     quickStreamPending = nil
     pendingQuickDelta = nil
@@ -360,6 +440,15 @@ struct PanelCommandEnvelope: Decodable {
       let command = try? JSONDecoder().decode(PanelCommandEnvelope.self, from: data)
     else {
       replyHandler(false, nil)
+      return
+    }
+    if command.type == "setDragRegions" {
+      web.updateDragRegions(
+        regions: (command.regions ?? []).map(\.cgRect),
+        excluded: (command.excluded ?? []).map(\.cgRect),
+        overlayOpen: command.overlayOpen ?? false
+      )
+      replyHandler(true, nil)
       return
     }
     if command.type == "windowDrag" {

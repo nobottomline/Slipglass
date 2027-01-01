@@ -120,24 +120,28 @@ The image picker accepts PNG, JPEG and HEIC. Images are sent with the question.
 The microphone adds a transcript to the Research draft for review. Escape
 discards an unsent recording. Option A and Option S always target Quick.
 
-To reuse a course, open **Settings → Research → Choose Folder…** and save.
-Each new Research chat opens that folder. Remove it in Settings to forget
-the default, or use × in Research to detach it from just that chat.
-If the saved folder is unavailable, choose another one or remove it to
-continue. Changing the default leaves existing conversations intact.
+To reuse courses or reference folders, open **Settings → Research → Add Folder…** and save.
+You can add multiple folders at once (up to 12). LumaKey pre-indexes added folders in the
+background on this Mac at launch and watches them for file changes, so each new Research chat
+opens ready without re-indexing every time. Remove a folder in Settings to forget the default,
+or add and remove individual folders right inside Research before sending your first question.
+If one saved folder becomes unavailable while others are intact, Research warns on that folder
+and keeps working with the remaining folders. Changing defaults leaves existing conversations intact.
 
-Click **Choose folder** in Research for a one-time selection. The macOS file picker
-can appear on a shared screen. LumaKey builds a temporary index on this Mac
-from PDFs, Markdown and text files in the folder and its subfolders. Once you submit,
-the model can request file names, excerpts, text sections, page previews and
-full page images. **Settings → Answers → Web search** also applies when a
-folder is open. With search on, Codex can compare course material with
+Click **Add Folder…** in Research for a one-time selection. The macOS file picker
+can appear on a shared screen. LumaKey builds an in-memory index on this Mac
+from PDFs, Markdown and text files across all selected folders and their subfolders,
+deduplicating overlapping files automatically. Once you submit,
+the model can search across all folders together, request file names, excerpts, text sections,
+page previews and full page images. **Settings → Answers → Web search** also applies when folders
+are open. With search on, Codex can compare your material with
 public sources. Search queries can include details from your files.
 
-Research can run Bash scripts and Python 3 with or without a folder. For
-example, ask it to verify a calculation using Python and cite both the
-lecture and a public reference. Bash works in a temporary directory on
-this Mac. It can read extracted course text, write scratch files and send
+Research can run Bash scripts and Python 3 with or without folders. For
+example, ask it to cross-reference values across several folders, verify a calculation using Python
+and cite both the lecture and a public reference. Bash works in a temporary directory on
+this Mac. It can read extracted text across all folders (`../course/D1.txt`, `D2.txt`, … and
+`../course/manifest.json` mapping IDs to folders and paths), write scratch files and send
 command results to the selected provider. It has no direct network access. Codex searches
 the web separately. Stop discards the working directory. Each command has
 20 seconds and 24 KB of output.
@@ -146,9 +150,9 @@ Python requires a local Python 3 runtime. LumaKey checks Command Line Tools,
 Xcode, then standard framework and Homebrew locations. Third-party Python
 packages may be unavailable. Quick chat never runs commands.
 
-For large courses, choose the smallest folder that covers the task. Each
-index holds up to 160 documents and 4,000 pages. LumaKey runs text recognition
-on the first 32 scanned pages it encounters. Research can still open a later
+For large collections, choose the folders that cover the task. Each combined
+index holds up to 240 documents and 6,000 pages (up to 256 MB total). LumaKey runs text recognition
+on the first 32 scanned pages per folder. Research can still open a later
 page as an image if you give it the document name and page number.
 
 Click the step count to see what the agent did. Click a numbered reference
@@ -160,7 +164,8 @@ images and any call transcripts. An unfinished Quick answer is excluded. Both
 panes then proceed independently. To include later pages, open Research from
 the latest Quick answer. This replaces the previous Research conversation.
 Copy, retry, version switching and editing work within each pane. Option Z
-hides both panes together. Closing Research discards its chat and index.
+hides both panes together. Closing Research discards its chat while keeping
+pre-indexed default folders warm in memory for the next session.
 
 ## Reasoning and web search
 

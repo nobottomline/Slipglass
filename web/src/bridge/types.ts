@@ -3,6 +3,24 @@
 
 export type PaneId = 'quick' | 'research';
 
+export type ResearchTransition = 'idle' | 'opening' | 'closing';
+
+export interface DragRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export type FolderStatus = 'ready' | 'indexing' | 'unavailable' | 'empty';
+
+export interface CourseFolderItem {
+  id: string;
+  name: string; // Disambiguated basename (never a full filesystem path)
+  status: FolderStatus;
+  detail: string; // e.g. "12 files · 184 pages", "Indexing…", "Folder unavailable"
+}
+
 export interface QuickMessage {
   id: string;
   userText: string;
@@ -66,6 +84,7 @@ export interface LectureSource {
   document: string;
   title: string;
   page: number;
+  folder?: string | null;
 }
 
 export interface ResearchMessage {
@@ -98,6 +117,8 @@ export interface ResearchState {
   subject: string;
   folderName: string;
   folderCount: string;
+  folders: CourseFolderItem[];
+  canEditFolders: boolean;
   error: string | null;
   webSearchEnabled: boolean;
   effortLabel: string;
@@ -118,6 +139,8 @@ export interface PanelLayoutState {
   researchOnLeft: boolean;
   quickInFront: boolean;
   activePane: PaneId;
+  researchTransition: ResearchTransition;
+  quickShare: number | null; // Optional exact ratio during animated open/close so Quick stays pixel-anchored
 }
 
 export interface PanelState {
@@ -144,6 +167,7 @@ export type ResearchMessageAction = 'copy' | 'copyPrompt' | 'edit' | 'retry' | '
 
 export type PanelCommand =
   | { type: 'windowDrag' }
+  | { type: 'setDragRegions'; regions: DragRect[]; excluded: DragRect[]; overlayOpen: boolean }
   | { type: 'setActivePane'; pane: PaneId }
   | { type: 'focusPane'; pane: PaneId }
   | { type: 'openResearch'; index?: number }
@@ -175,7 +199,7 @@ export type PanelCommand =
   | { type: 'research.steer'; text: string; messageId: string }
   | { type: 'research.stop' }
   | { type: 'research.chooseFolder' }
-  | { type: 'research.removeFolder' }
+  | { type: 'research.removeFolder'; id?: string }
   | { type: 'research.attach' }
   | { type: 'research.detach'; key: string }
   | { type: 'research.micStart' }
@@ -221,8 +245,10 @@ export interface SettingsDraft {
   instructions: string;
   sharingMode: SharingMode;
   menuIcon: MenuIconVisibility;
-  researchFolderName: string | null;
+  researchFolders: CourseFolderItem[];
 }
+
+export type ResearchIndexStatus = 'idle' | 'indexing' | 'ready' | 'partial' | 'error';
 
 export interface SettingsState {
   version: number;
@@ -239,20 +265,24 @@ export interface SettingsState {
   catalogError: string | null;
   shortcuts: ShortcutSlot[];
   hasUnavailableShortcuts: boolean;
+  researchIndexStatus: ResearchIndexStatus;
+  researchIndexSummary: string;
   statusMessage: string | null;
   statusIsError: boolean;
 }
 
-export type SettingsDraftPatch = Partial<Omit<SettingsDraft, 'researchFolderName'>>;
+export type SettingsDraftPatch = Partial<Omit<SettingsDraft, 'researchFolders'>>;
 
 export type SettingsCommand =
   | { type: 'windowDrag' }
+  | { type: 'setDragRegions'; regions: DragRect[]; excluded: DragRect[]; overlayOpen: boolean }
   | { type: 'close' }
   | { type: 'setTab'; tab: SettingsTab }
   | { type: 'updateDraft'; patch: SettingsDraftPatch }
   | { type: 'deleteApiKey' }
-  | { type: 'chooseCourseFolder' }
-  | { type: 'removeCourseFolder' }
+  | { type: 'addCourseFolders' }
+  | { type: 'removeCourseFolder'; id: string }
+  | { type: 'reindexCourseFolders' }
   | { type: 'beginShortcutRecord'; name: ShortcutName }
   | { type: 'cancelShortcutRecord' }
   | { type: 'clearShortcut'; name: ShortcutName }

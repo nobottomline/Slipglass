@@ -9,7 +9,7 @@ import { Tabs, TabsContent, TabsPrimitiveList, TabsPrimitiveTrigger } from '../c
 import { TooltipProvider } from '../components/ui/tooltip'
 import { sendSettings, sendSettingsBool } from '../lib/bridge'
 import { cn } from '../lib/cn'
-import { composing, useWidth, useWindowDrag } from '../lib/hooks'
+import { composing, useDragRegions, useWidth, useWindowDrag } from '../lib/hooks'
 import { useStore } from '../lib/store'
 import { openTab, settingsStore } from './store'
 import { Answers, Overview, ResearchTab, Sharing, Shortcuts } from './tabs'
@@ -33,6 +33,7 @@ export function SettingsApp() {
 function Preferences({ state }: { state: SettingsState }) {
   const drag = useWindowDrag(sendSettings)
   const [root, width] = useWidth<HTMLDivElement>()
+  useDragRegions(sendSettings, root)
   const compact = width < COMPACT
   // The key stays in this component. It leaves only inside the save command.
   const [apiKey, setApiKey] = useState('')

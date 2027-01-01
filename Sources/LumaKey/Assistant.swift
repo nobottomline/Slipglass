@@ -53,7 +53,13 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
   private var quickChooser: NSOpenPanel?
 
   let panelBridge = PanelBridge()
+  let courseIndex = CourseIndexManager()
   private(set) var research: Research?
+  private var researchTransition = "idle"
+  private var transitionQuickShare: Double?
+  private var closingResearchSnapshot: ResearchStatePayload?
+  private var researchTransitionToken = UUID()
+  private var researchTransitionTask: Task<Void, Never>?
   lazy var panel = AnswerPanel(webView: panelBridge.web)
   let setup = SetupStatus()
   var settingsController: SettingsController?
@@ -118,7 +124,7 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
   // MARK: - Panel State Projection
 
-  func publishPanel(bumpQuickRevision: Bool = false, anchor: Int = -1) {
+  func makePanelStatePayload(bumpQuickRevision: Bool = false, anchor: Int = -1) -> PanelStatePayload {
     if bumpQuickRevision { quickRevision += 1 }
     if anchor >= 0 { pendingAnchorIndex = anchor }
     let anchorToSend = pendingAnchorIndex
@@ -194,20 +200,25 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
       audio: audioBanner
     )
 
+    let visualResearch = research?.payload(retaining: retainedImages) ?? closingResearchSnapshot
     let layout = PanelLayoutPayload(
-      researchOpen: research != nil,
+      researchOpen: visualResearch != nil,
       researchOnLeft: panel.researchOnLeft,
       quickInFront: quickInFront,
-      activePane: activePane
+      activePane: activePane,
+      researchTransition: researchTransition,
+      quickShare: transitionQuickShare
     )
 
-    panelBridge.publish(
-      PanelStatePayload(
-        layout: layout,
-        quick: quickPayload,
-        research: research?.payload(retaining: retainedImages)
-      )
+    return PanelStatePayload(
+      layout: layout,
+      quick: quickPayload,
+      research: visualResearch
     )
+  }
+
+  func publishPanel(bumpQuickRevision: Bool = false, anchor: Int = -1) {
+    panelBridge.publish(makePanelStatePayload(bumpQuickRevision: bumpQuickRevision, anchor: anchor))
   }
 
   // MARK: - Lifecycle
@@ -228,6 +239,9 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
       self?.publishPanel()
       self?.settingsController?.refresh()
     }
+    courseIndex.onChange = { [weak self] in
+      self?.settingsController?.refresh()
+    }
     #if SETUP_CHECK
       runSetupChecks()
       return
@@ -237,6 +251,9 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
       setup.refreshAccess()
       menu()
       publishPanel()
+      if !CommandLine.arguments.contains("--demo") {
+        courseIndex.syncConfiguredFolders(settings.researchFolders)
+      }
       if (!configured || !setup.screenAllowed || !setup.unavailable.isEmpty)
         && !CommandLine.arguments.contains("--demo")
       {
@@ -282,6 +299,17 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
       return self.pasteImagesIntoFocusedPane()
     }
     panel.escape = { [weak self] in self?.cancel() }
+    panel.willLiveResize = { [weak self] in
+      guard let self, self.researchTransition != "idle" else { return }
+      self.researchTransitionToken = UUID()
+      self.researchTransitionTask?.cancel()
+      self.researchTransitionTask = nil
+      self.closingResearchSnapshot = nil
+      if self.research == nil { self.panel.clearCompactSize() }
+      self.researchTransition = "idle"
+      self.transitionQuickShare = nil
+      self.publishPanel()
+    }
     panel.didHide = { [weak self] in
       self?.regionPicker?.cancelSelection()
       self?.dismissQuickChooser()
@@ -299,7 +327,8 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
   }
 
   func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-    endResearch()
+    endResearch(animated: false)
+    courseIndex.shutdown()
     let quick = codex
     stopWork()
     settingsController?.shutdown()
@@ -315,7 +344,8 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
   }
 
   func applicationWillTerminate(_ notification: Notification) {
-    endResearch()
+    endResearch(animated: false)
+    courseIndex.shutdown()
     setup.shortcuts.stop()
     stopWork()
     settingsController?.shutdown()
@@ -323,6 +353,11 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
   }
 
   // MARK: - Panel Command Router
+
+  private var isStackedLayout: Bool {
+    if researchTransition == "opening" && transitionQuickShare != nil { return false }
+    return max(panel.frame.width, panelBridge.web.frame.width) < 674
+  }
 
   private func handlePanelCommand(_ command: PanelCommandEnvelope) async -> Any {
     // The panel is transparent during selection. Reject even commands that
@@ -351,7 +386,7 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
       if let index = command.index {
         return showResearch(at: index)
       }
-      if research == nil || (quickInFront && panel.frame.width < 674) {
+      if research == nil || (quickInFront && isStackedLayout) {
         revealResearch()
       } else {
         endResearch()
@@ -442,7 +477,7 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
     case "research.chooseFolder":
       return await research?.command("chooseFolder") ?? false
     case "research.removeFolder":
-      return await research?.command("removeFolder") ?? false
+      return await research?.command("removeFolder", text: command.id ?? "") ?? false
     case "research.attach":
       return await research?.command("attach") ?? false
     case "research.detach":
@@ -540,15 +575,16 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
     prior.menuIcon = newValue.menuIcon
     prior.codexEffort = newValue.codexEffort
     prior.webSearch = newValue.webSearch
-    prior.researchFolder = newValue.researchFolder
+    prior.researchFolders = newValue.researchFolders
     if prior != newValue {
       clearChat()
     }
     if settings.searchEnabled != newValue.searchEnabled || settings.effort != newValue.effort {
-      endResearch()
+      endResearch(animated: false)
     }
-    if settings.researchFolder != newValue.researchFolder {
-      research?.setDefaultFolder(newValue.researchFolder)
+    if settings.researchFolders != newValue.researchFolders {
+      courseIndex.syncConfiguredFolders(newValue.researchFolders)
+      research?.setDefaultFolders(newValue.researchFolders)
     }
     canResearch = true
     settings = newValue
@@ -577,7 +613,7 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
     if !busy { panel.orderOut(nil) }
     if settingsController == nil {
       let controller = SettingsController(
-        settings: settings, setup: setup, zoomCompatible: compatible)
+        settings: settings, setup: setup, zoomCompatible: compatible, indexManager: courseIndex)
       controller.onSave = { [weak self] newValue, key, requestAccess in
         try self?.commit(newValue, key: key, requestAccess: requestAccess)
       }
@@ -603,7 +639,7 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
   func pasteImagesIntoFocusedPane() -> Bool {
     let target: Research?
-    if let research, (panel.frame.width < 674 ? !quickInFront : activePane == "research") {
+    if let research, (isStackedLayout ? !quickInFront : activePane == "research") {
       target = research
     } else {
       target = nil
@@ -732,7 +768,7 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
         + (last.isEmpty || latestHasPages ? "" : " · " + last)
     let next = Research(
       settings: settings, anchor: target, snapshot: .combined(transcript, images: images),
-      subject: title, shortcuts: setup.shortcuts)
+      subject: title, shortcuts: setup.shortcuts, indexManager: courseIndex)
     researchRevision = sourceRevision
     next.app = self
     next.close = { [weak self] in self?.endResearch() }
@@ -740,10 +776,47 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
     next.onStreamDelta = { [weak self] version, answer in
       self?.panelBridge.pushStreamDelta(target: "research", revision: version, text: answer)
     }
+    researchTransitionTask?.cancel()
+    researchTransitionTask = nil
+    closingResearchSnapshot = nil
+    panel.cancelTransition()
     research?.shutdown()
-    panel.expand()
+
+    let plan = panel.prepareExpand()
     research = next
-    publishPanel()
+
+    if let plan, plan.willWiden, panel.isVisible,
+      !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+    {
+      let token = UUID()
+      researchTransitionToken = token
+      researchTransition = "opening"
+      transitionQuickShare = plan.quickShare
+      let openingState = makePanelStatePayload()
+      researchTransitionTask = Task { [weak self] in
+        guard let self else { return }
+        // Publish pending state FIRST while WebKit is still at compact width so Quick never
+        // lays out at 840px and reading position stays locked to 0px.
+        await self.panelBridge.publishAndCommit(openingState)
+        guard !Task.isCancelled, self.researchTransitionToken == token else { return }
+        self.panel.pinForTransition(targetWidth: plan.targetFrame.width)
+        await self.panelBridge.waitNextFrame()
+        guard !Task.isCancelled, self.researchTransitionToken == token else { return }
+        self.panel.animateFrame(to: plan.targetFrame, duration: 0.24, animated: true) { [weak self] in
+          guard let self, self.researchTransitionToken == token else { return }
+          self.panel.unpinContent()
+          self.researchTransition = "idle"
+          self.transitionQuickShare = nil
+          self.researchTransitionTask = nil
+          self.publishPanel()
+        }
+      }
+    } else {
+      researchTransition = "idle"
+      transitionQuickShare = nil
+      panel.expand()
+      publishPanel()
+    }
     return true
   }
 
@@ -762,14 +835,53 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
     activePane = "research"
   }
 
-  func endResearch() {
-    guard let research else { return }
-    research.shutdown()
-    self.research = nil
+  func endResearch(animated: Bool = true) {
+    guard research != nil || closingResearchSnapshot != nil else { return }
+    if animated && research == nil && closingResearchSnapshot != nil { return }
+    let activePages: [Data] =
+      isStreamingQuick ? (pendingQuestion?.images ?? draftImages) : []
+    let retainedImages = Set(
+      history.flatMap { $0.question.images } + activePages + draftImages
+        + (research?.retainedImages ?? []))
+    let snapshot = research?.payload(retaining: retainedImages) ?? closingResearchSnapshot
+
+    research?.shutdown()
+    research = nil
     activePane = "quick"
     quickInFront = true
-    panel.collapse()
-    publishPanel()
+
+    researchTransitionTask?.cancel()
+    researchTransitionTask = nil
+
+    if animated, let collapse = panel.prepareCollapse(), collapse.willShrink, panel.isVisible,
+      !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, let snapshot
+    {
+      let token = UUID()
+      researchTransitionToken = token
+      closingResearchSnapshot = snapshot
+      researchTransition = "closing"
+      // Leave quickShare nil while closing so React keeps the user's current splitter share
+      // instead of forcing Quick to re-wrap right at the start of the close glide.
+      transitionQuickShare = nil
+      panel.pinForTransition(targetWidth: collapse.pinnedWidth)
+      publishPanel()
+      panel.animateFrame(to: collapse.targetFrame, duration: 0.19, animated: true) { [weak self] in
+        guard let self, self.researchTransitionToken == token else { return }
+        self.panel.clearCompactSize()
+        self.panel.unpinContent()
+        self.closingResearchSnapshot = nil
+        self.researchTransition = "idle"
+        self.transitionQuickShare = nil
+        self.publishPanel()
+      }
+    } else {
+      researchTransitionToken = UUID()
+      closingResearchSnapshot = nil
+      researchTransition = "idle"
+      transitionQuickShare = nil
+      panel.collapse()
+      publishPanel()
+    }
   }
 
   // MARK: - Quick Chat, Screen Capture & Audio
@@ -784,7 +896,7 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
   #endif
 
   func clearChat(keepResearch: Bool = false) {
-    if !keepResearch { endResearch() }
+    if !keepResearch { endResearch(animated: false) }
     resetConversation()
     draftImages = []
     replaceDraft("")
@@ -867,7 +979,7 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
       endAudio(generation)
       return
     }
-    if let research, panel.frame.width < 674 ? !quickInFront : activePane == "research" {
+    if let research, isStackedLayout ? !quickInFront : activePane == "research" {
       if research.running { research.stop() } else { endResearch() }
       return
     }
@@ -1194,7 +1306,7 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
       return
     }
     let chatVisible = panel.isVisible
-    if panel.frame.width < 674 { research?.cancelMic() }
+    if isStackedLayout { research?.cancelMic() }
     quickInFront = true
     activePane = "quick"
     let prior = history.flatMap { $0.question.images }

@@ -1,10 +1,10 @@
 import {
-  BookOpen, Check, ChevronRight, CircleAlert, Folder, FolderPlus, Globe, GlobeOff, MessageSquareText, RotateCw, X,
+  BookOpen, Check, ChevronRight, CircleAlert, Folder, FolderPlus, Folders, Globe, GlobeOff, MessageSquareText, Plus, RotateCw, X,
 } from 'lucide-react'
 import { memo, useMemo, useRef, useState, type RefObject } from 'react'
-import type { ResearchMessage, ResearchMessageAction, ResearchState } from '../bridge/types'
+import type { CourseFolderItem, ResearchMessage, ResearchMessageAction, ResearchState } from '../bridge/types'
 import { Answer } from '../components/answer'
-import { Composer, DraftImages } from '../components/composer'
+import { Composer, DraftImages, RemoveButton } from '../components/composer'
 import { CopyButton } from '../components/copy-button'
 import { Capsule, Dock } from '../components/dock'
 import { IconButton } from '../components/icon-button'
@@ -16,6 +16,7 @@ import { Spinner } from '../components/spinner'
 import { StoppedPrompt } from '../components/stopped'
 import { Button } from '../components/ui/button'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '../components/ui/collapsible'
+import { Tooltip } from '../components/ui/tooltip'
 import { Versions } from '../components/versions'
 import { sendPanel, sendPanelBool } from '../lib/bridge'
 import { sourceKey } from '../lib/citations'
@@ -67,10 +68,12 @@ interface TurnProps {
   running: boolean
   locked: boolean
   courseOnly: boolean
+  // Sources name their folder once there is more than one.
+  manyFolders: boolean
   onOpen: (selection: Selection) => void
 }
 
-const Turn = memo(function Turn({ message, index, running, locked, courseOnly, onOpen }: TurnProps) {
+const Turn = memo(function Turn({ message, index, running, locked, courseOnly, manyFolders, onOpen }: TurnProps) {
   const { question, previews, attachmentNames, answer, steps, sources } = message
   const citations = useMemo(() => ({ sources, courseOnly }), [sources, courseOnly])
   const open = (at: number, from: HTMLElement) => { if (sources[at]) onOpen(selectPage(sources[at], index, from)) }
@@ -89,12 +92,13 @@ const Turn = memo(function Turn({ message, index, running, locked, courseOnly, o
     </p>}
     {sources.length > 0 && <div className="sources mt-3 flex flex-wrap gap-1.5" data-testid="sources">
       {sources.map((source, i) => <button key={sourceKey(source)} type="button" onClick={event => open(i, event.currentTarget)}
-        aria-label={`Open source ${i + 1}: ${source.title}, page ${source.page}`}
+        aria-label={`Open source ${i + 1}: ${source.title}${manyFolders && source.folder ? `, ${source.folder}` : ''}, page ${source.page}`}
         className={'press flex h-7 max-w-full items-center gap-[7px] rounded-[9px] bg-hover pr-2.5 pl-1.5 text-sm ' +
           'text-soft hover:bg-press hover:text-ink active:bg-edge'}>
         <span className={'grid h-[17px] min-w-[17px] place-items-center rounded-[6px] bg-accent-fill px-1 text-[11px] leading-none ' +
           'font-[620] text-accent-ink tabular-nums'}>{i + 1}</span>
         <span className="truncate">{source.title}</span>
+        {manyFolders && source.folder && <span className="max-w-[35%] shrink-0 truncate text-faint" data-testid="source-folder">{source.folder}</span>}
         <span className="shrink-0 tabular-nums">p. {source.page}</span>
       </button>)}
     </div>}
@@ -107,39 +111,76 @@ const Turn = memo(function Turn({ message, index, running, locked, courseOnly, o
   </section>
 })
 
-function FolderRow({ research, removable }: { research: ResearchState; removable: boolean }) {
-  const { phase, folderName, folderCount } = research
-  const indexing = phase === 'indexing'
-  const blocked = phase === 'blocked'
-  return <div className="folder flex h-[34px] items-center gap-2" data-testid="folder">
-    {indexing ? <Spinner size={15} className="text-accent" />
-      : <Folder size={15} strokeWidth={1.75} className={cn('shrink-0', blocked ? 'text-warn' : 'text-accent')} aria-hidden />}
-    <span className="min-w-0 truncate font-medium">{folderName}</span>
-    <span className={cn('min-w-0 flex-1 truncate text-sm tabular-nums', blocked ? 'text-warn' : 'text-soft')}
-      role={indexing ? 'status' : undefined}>{indexing ? 'Indexing on this Mac…' : folderCount}</span>
-    {removable && <IconButton dense icon={X} label="Remove folder" onClick={() => sendPanel({ type: 'research.removeFolder' })} />}
+const troubled = ({ status }: CourseFolderItem) => status === 'unavailable' || status === 'empty'
+
+// Documents picked for one chat have a name and a count but no folder behind them.
+const hasFiles = ({ folders, folderName }: ResearchState) => folders.length > 0 || !!folderName
+
+const addFolders = () => { void sendPanel({ type: 'research.chooseFolder' }) }
+
+function FolderChip({ folder, editable }: { folder: CourseFolderItem; editable: boolean }) {
+  const { id, name, detail, status } = folder
+  const warn = troubled(folder)
+  return <li className={cn('flex h-[26px] max-w-full min-w-0 items-center gap-1.5 rounded-[8px] pl-2 text-sm',
+    warn ? 'bg-warn-fill text-warn' : 'bg-hover text-ink', editable ? 'pr-1' : 'pr-2')} data-testid="folder-chip" data-status={status}>
+    <Tooltip label={detail}>
+      <span className="flex min-w-0 items-center gap-1.5">
+        {status === 'indexing' ? <Spinner size={12} className="text-accent" />
+          : warn && <CircleAlert size={12} strokeWidth={2} className="shrink-0" aria-hidden />}
+        <span className="truncate">{name}</span>
+        <span className="sr-only">{detail}</span>
+      </span>
+    </Tooltip>
+    {editable && <RemoveButton label={`Remove folder ${name}`} onClick={() => sendPanel({ type: 'research.removeFolder', id })}
+      className={cn('relative shrink-0 after:absolute after:-inset-1 hover:bg-press active:bg-edge', warn ? 'text-warn' : 'text-faint hover:text-ink')} />}
+  </li>
+}
+
+function Files({ research, removable }: { research: ResearchState; removable: boolean }) {
+  const { phase, folderName, folderCount, folders, canEditFolders } = research
+  const only = folders.length === 1 ? folders[0] : null
+  const many = folders.length > 1
+  const indexing = phase === 'indexing' || only?.status === 'indexing'
+  const warn = phase === 'blocked' || (!!only && troubled(only))
+  const Icon = many ? Folders : Folder
+  return <div className="folder" data-testid="folder">
+    <div className="flex h-[34px] items-center gap-2">
+      {indexing ? <Spinner size={15} className="text-accent" />
+        : <Icon size={15} strokeWidth={1.75} className={cn('shrink-0', warn ? 'text-warn' : 'text-accent')} aria-hidden />}
+      <span className={cn('truncate font-medium', many ? 'shrink-0' : 'min-w-0')}>{many ? `${folders.length} folders` : only?.name ?? folderName}</span>
+      <span className={cn('min-w-0 flex-1 truncate text-sm tabular-nums', warn ? 'text-warn' : 'text-soft')}
+        role={indexing ? 'status' : undefined}>{indexing ? 'Indexing on this Mac…' : folderCount || only?.detail}</span>
+      {folders.length > 0 && canEditFolders && <IconButton dense icon={Plus} label="Add folders" onClick={addFolders} />}
+      {only ? canEditFolders && <IconButton dense icon={X} label="Remove folder" className="-ml-1.5"
+        onClick={() => sendPanel({ type: 'research.removeFolder', id: only.id })} />
+        : !many && removable && <IconButton dense icon={X} label="Remove documents" onClick={() => sendPanel({ type: 'research.removeFolder' })} />}
+    </div>
+    {many && <ul className="flex flex-wrap gap-1.5 pr-1.5 pb-2.5" aria-label="Folders">
+      {folders.map(folder => <FolderChip key={folder.id} folder={folder} editable={canEditFolders} />)}
+    </ul>}
   </div>
 }
 
 function Setup({ research }: { research: ResearchState }) {
-  const { phase, folderName, subject, webSearchEnabled: web, providerLabel } = research
+  const { phase, subject, webSearchEnabled: web, providerLabel } = research
   const blocked = phase === 'blocked'
   const indexing = phase === 'indexing'
-  const title = blocked ? 'Choose another folder' : folderName ? 'Ask about your files' : subject ? 'Check this answer' : 'Search your notes'
+  const files = hasFiles(research)
+  const title = blocked ? 'Choose another folder' : files ? 'Ask about your files' : subject ? 'Check this answer' : 'Search your notes'
   const text = blocked ? 'You can also remove the folder and continue without it.'
-    : folderName ? `${providerLabel} can request file names, excerpts and pages, and run scripts on the text.`
-    : 'Add a folder of PDFs, Markdown or text files.'
+    : files ? `${providerLabel} can request file names, excerpts and pages, and run scripts on the text.`
+    : 'Add folders of PDFs, Markdown or text files.'
   const Web = web ? Globe : GlobeOff
   return <div className="setup m-auto flex w-full max-w-[280px] flex-col items-center py-4 text-center">
     <BookOpen size={28} strokeWidth={1.5} className={blocked ? 'text-warn' : 'text-accent'} aria-hidden />
     <h1 className="mt-2.5 text-[20px] leading-[25px] font-[620] tracking-[-0.017em]">{title}</h1>
     <p className="mt-1.5 text-pretty text-soft">{text}</p>
-    {(!folderName || blocked) && <Button variant="tint" size="lg" className="choose mt-4" onClick={() => sendPanel({ type: 'research.chooseFolder' })}>
-      <FolderPlus size={16} strokeWidth={1.75} aria-hidden />Choose Folder…
+    {(!files || blocked) && <Button variant="tint" size="lg" className="choose mt-4" onClick={addFolders}>
+      <FolderPlus size={16} strokeWidth={1.75} aria-hidden />{blocked ? 'Choose Folder…' : 'Add Folder…'}
     </Button>}
     {!blocked && !indexing && <p className="web mt-4 flex items-center gap-1.5 text-sm text-faint">
       <Web size={13} strokeWidth={1.75} className="shrink-0" aria-hidden />
-      {web ? folderName ? 'Web on · Searches can include file details' : 'Web on · Bash available' : 'Web off · Bash available'}
+      {web ? files ? 'Web on · Searches can include file details' : 'Web on · Bash available' : 'Web off · Bash available'}
     </p>}
   </div>
 }
@@ -168,7 +209,8 @@ export function ResearchPane({ research, split, viewer, closing, onView, onBack,
   const scroll = useThreadScroll('research')
   const field = useRef<HTMLTextAreaElement>(null) as RefObject<HTMLTextAreaElement | null>
   const draft = useDraft(research.draft, research.draftRevision, pushDraft, field)
-  const { messages, phase, folderName, subject, mic, attachments, attachmentPreviews } = research
+  const withFiles = hasFiles(research)
+  const { messages, phase, folders, subject, mic, attachments, attachmentPreviews } = research
 
   const first = !messages.length
   const recording = !!mic?.active
@@ -196,17 +238,17 @@ export function ResearchPane({ research, split, viewer, closing, onView, onBack,
     <div className="absolute inset-0" inert={!!viewer && !closing}>
       <main ref={scroll} data-testid="research-thread" className="thread">
         <div className="thread-inner">
-          {(subject || folderName) && <div className="mb-4 shrink-0 rounded-[12px] bg-hover py-0.5 pr-1.5 pl-3">
+          {(subject || withFiles) && <div className="mb-4 shrink-0 rounded-[12px] bg-hover py-0.5 pr-1.5 pl-3">
             {subject && <div className="context flex h-[34px] items-center gap-2 text-soft" data-testid="context">
               <MessageSquareText size={15} strokeWidth={1.75} className="shrink-0 text-faint" aria-hidden />
               <span className="truncate"><span className="sr-only">From Quick: </span>{subject}</span>
             </div>}
-            {folderName && <FolderRow research={research} removable={first && !busy} />}
+            {withFiles && <Files research={research} removable={first && !busy} />}
           </div>}
           {first && !research.stoppedPrompt && <Setup research={research} />}
           {messages.map((message, index) => <Turn key={index} message={message} index={index} locked={locked}
-            running={phase === 'running' && index === messages.length - 1} courseOnly={!!folderName && !research.webSearchEnabled}
-            onOpen={onView} />)}
+            running={phase === 'running' && index === messages.length - 1} courseOnly={withFiles && !research.webSearchEnabled}
+            manyFolders={folders.length > 1} onOpen={onView} />)}
         </div>
       </main>
       {split && <ResearchHeader research={research} />}
@@ -223,7 +265,7 @@ export function ResearchPane({ research, split, viewer, closing, onView, onBack,
             canSubmit={canSubmit} steering={steering} sendLabel={first ? 'Start research' : 'Send'} sendText={useSubject ? 'Start' : undefined}
             busy={busy} importing={phase === 'importing'} onStop={() => sendPanel({ type: 'research.stop' })}
             onDictate={() => sendPanel({ type: 'research.micStart' })}
-            attachLabel={first && !folderName ? 'Attach images or documents' : 'Attach images'} attachDisabled={busy}
+            attachLabel={first && !withFiles ? 'Attach images or documents' : 'Attach images'} attachDisabled={busy}
             onAttach={() => sendPanel({ type: 'research.attach' })}
             attachments={<DraftImages images={attachmentPreviews} names={attachments} disabled={locked}
               onRemove={key => sendPanel({ type: 'research.detach', key })} />} />
@@ -231,6 +273,7 @@ export function ResearchPane({ research, split, viewer, closing, onView, onBack,
       </Dock>
     </div>
     {viewer && <PageViewer key={viewer.index + sourceKey(viewer.source)} selection={viewer} closing={closing} under={!split}
+      folder={folders.length > 1 ? viewer.source.folder : null}
       onBack={onBack} onClosed={onClosed} />}
   </>
 }

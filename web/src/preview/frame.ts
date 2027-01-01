@@ -5,7 +5,7 @@ import { mountPanel } from '../panel/mount'
 import { mountSettings } from '../settings/mount'
 import { MockPanel } from './mock-panel'
 import { MockSettings } from './mock-settings'
-import type { FrameEvent } from './scenarios'
+import type { FrameEvent, HostEvent } from './scenarios'
 
 const query = new URLSearchParams(location.search)
 const step = query.get('step') ?? 'empty'
@@ -18,9 +18,18 @@ const setTheme = (theme: string) => {
   document.documentElement.classList.add(theme)
 }
 setTheme(query.get('theme') ?? 'light')
-window.addEventListener('message', event => {
-  if (event.origin === location.origin && event.data?.kind === 'theme') setTheme(event.data.theme)
+let reframed: ((sizes: { from: number; to: number } | null) => void) | undefined
+window.addEventListener('message', (event: MessageEvent<HostEvent>) => {
+  if (event.origin !== location.origin) return
+  if (event.data?.kind === 'theme') setTheme(event.data.theme)
+  if (event.data?.kind === 'reframed') reframed?.(event.data.from === event.data.to ? null : event.data)
 })
+// Opened on its own, the page has no window around it to resize.
+const reframe = (wide: boolean) => parent === window ? Promise.resolve(null)
+  : new Promise<{ from: number; to: number } | null>(resolve => {
+    reframed = resolve
+    tell({ kind: 'reframe', wide })
+  })
 
 function drag() {
   const move = (event: MouseEvent) => {
@@ -51,7 +60,7 @@ document.addEventListener('click', event => {
 })
 
 const isSettings = query.get('app') === 'settings'
-const mock = isSettings ? new MockSettings(step, notify) : new MockPanel(step, notify)
+const mock = isSettings ? new MockSettings(step, notify) : new MockPanel(step, notify, reframe)
 Object.defineProperty(window, 'webkit', {
   configurable: true,
   value: {

@@ -461,3 +461,37 @@ Preserve every trust boundary and desktop invariant:
   right-aligned minimalist user prompt bubbles with image thumbnails in both
   Quick and Research, and sidebar-driven Settings with native dropdown controls
   (no schematic illustrations or endpoint presets).
+
+### Multi-folder pre-indexing, zero-reflow transitions and native window drag
+
+- **Background pre-indexing and multi-folder support (`CourseLibraryCache`, `CourseIndexManager`):**
+  Re-parsing PDFs and running Vision OCR every time Research opened added seconds
+  of repeated wait. Default folders now support up to 12 directories (migrating
+  legacy single `researchFolder` JSON automatically into `researchFolders`) and
+  are pre-indexed in memory at app launch, on Settings changes, and on filesystem
+  updates via a debounced `FSEventStream`. Each parsed folder stays cached in
+  memory keyed by a fast stat-only metadata fingerprint `(relativePath, size,
+  mtime, dev, ino)`, preserving the invariant that no course text or OCR cache is
+  ever written to disk. Overlapping or nested folders are deduplicated by
+  `(st_dev, st_ino)`. `ResearchShell` writes `../course/manifest.json` alongside
+  `D1.txt`, `D2.txt`, … so Python and Bash tools can cross-reference and operate
+  across all selected folders without exposing host paths.
+- **Zero-reflow Research open/close transitions:**
+  Previously `AnswerPanel.expand()` / `collapse()` snapped the window frame
+  synchronously while WebKit updated asynchronously, double-reflowing Quick and
+  flashing stacked narrow tabs on close. `CaptureShield` now wraps `LumaWebView`
+  in a clipping container and pins the WebView's width to Quick's anchored edge
+  during interruptible `NSAnimationContext` frame glides (240 ms open / 190 ms
+  close, strong ease-out, instant under Reduce Motion). On open, Swift waits one
+  paint frame (`publishAndCommit`) before widening; on close, Swift stops the
+  Research session immediately while gliding the frozen visual pane away so
+  narrow stacked mode never flashes.
+- **Synchronous native window dragging:**
+  Relying solely on an async JS `onMouseDown → postMessage('windowDrag')`
+  round-trip caused window drags to race with WebKit scrolling, heavy KaTeX
+  re-renders, and `focusPane` updates when Research had solved answers. Both
+  WebViews now publish header/tray drag rects, excluded interactive rects, and
+  open-overlay state (`setDragRegions`) to `LumaWebView`, which calls
+  `window.performDrag(with: event)` synchronously inside `mouseDown(with:)` at
+  0 ms latency while still routing button clicks and open-menu dismissals to
+  WebKit.

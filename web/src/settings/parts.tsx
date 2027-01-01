@@ -3,8 +3,8 @@ import type { ReactNode } from 'react'
 import { cn } from '../lib/cn'
 
 // A sheet of related settings.
-export const Group = ({ children, className }: { children: ReactNode; className?: string }) =>
-  <div className={cn('rounded-[14px] bg-sheet px-3.5 py-1 shadow-lift', className)}>{children}</div>
+export const Group = ({ children, className, testId }: { children: ReactNode; className?: string; testId?: string }) =>
+  <div data-testid={testId} className={cn('rounded-[14px] bg-sheet px-3.5 py-1 shadow-lift', className)}>{children}</div>
 
 const tones = { warn: 'text-warn', accent: 'text-accent-ink' }
 
