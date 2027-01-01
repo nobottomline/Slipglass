@@ -128,6 +128,11 @@ build_dmg() {
   ditto "$app" "$dmg_src/Slipglass.app"
   ln -s /Applications "$dmg_src/Applications"
   hdiutil create -volname "Slipglass ${version}" -srcfolder "$dmg_src" -ov -format UDZO "$dmg_path" >/dev/null
+  if [[ "$is_developer_id" -eq 1 ]]; then
+    codesign --force --timestamp --sign "$sign_identity" "$dmg_path"
+  else
+    codesign --force --sign "$sign_identity" "$dmg_path"
+  fi
 }
 
 build_zip
@@ -155,6 +160,7 @@ fi
 
 if [[ "$is_developer_id" -eq 1 && -n "$notary_profile" ]]; then
   spctl --assess --type execute --verbose=2 "$app"
+  spctl --assess --type open --context context:primary-signature --verbose=2 "$dmg_path"
 fi
 
 if [[ -z "$sparkle_key_file" && -f "$HOME/.config/slipglass/sparkle_ed25519.key" ]]; then
