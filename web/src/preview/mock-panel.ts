@@ -97,19 +97,21 @@ export class MockPanel {
     this.push()
   }
 
-  private submitQuick(text: string) {
+  private submitQuick(text: string): boolean {
     const { quick } = this.state
     const value = text.trim()
     if (quick.acceptsSteer) {
-      if (!value) return
+      if (!value) return false
       this.quick({ pendingUserText: [quick.pendingUserText, value].filter(Boolean).join('\n'), draft: '', draftRevision: quick.draftRevision + 1 })
-      return this.answerQuick(STEERED)
+      this.answerQuick(STEERED)
+      return true
     }
-    if (quick.busy || (!value && !quick.draftImages.length)) return
+    if (quick.busy || (!value && !quick.draftImages.length)) return false
     this.quick({
       pendingUserText: value, pendingPreviews: quick.draftImages.map(image => image.preview), draft: '', draftRevision: quick.draftRevision + 1,
     })
     this.answerQuick(QUICK_REPLIES[this.replies++ % QUICK_REPLIES.length])
+    return true
   }
 
   private stopQuick() {
@@ -209,12 +211,11 @@ export class MockPanel {
   }
 
   private cancelQuick() {
-    const { quick, layout } = this.state
+    const { quick } = this.state
     if (quick.audio) {
       clearTimeout(this.recordTimer)
       this.quick({ audio: null, busy: false, status: 'Ready' })
     } else if (quick.busy) return this.stopQuick()
-    else if (layout.researchOpen) return this.closeResearch()
     else return this.notify('Panel hidden. Press ⌥Z to bring it back.')
     this.push()
   }
@@ -393,7 +394,10 @@ export class MockPanel {
         this.push()
         return true
       case 'quick.setDraft': this.quick({ draft: command.text }); return true
-      case 'quick.submit': this.submitQuick(command.text ?? quick.draft); return true
+      case 'quick.submit':
+        if (command.revision !== quick.revision || command.draftRevision !== quick.draftRevision ||
+          command.steering !== quick.acceptsSteer) return false
+        return this.submitQuick(command.text)
       case 'quick.stop': this.stopQuick(); return true
       case 'quick.cancel': this.cancelQuick(); return true
       case 'quick.attachFiles':
@@ -419,6 +423,7 @@ export class MockPanel {
         this.record('call')
         return true
       case 'quick.removeDraftImage':
+        if (quick.busy || !quick.draftImages.some(page => page.id === command.key)) return false
         this.quick({ draftImages: quick.draftImages.filter(page => page.id !== command.key) })
         this.push()
         return true
@@ -467,6 +472,8 @@ export class MockPanel {
         return true
       }
       case 'research.detach':
+        if (research.mic?.active || ['running', 'importing', 'indexing'].includes(research.phase) ||
+          !research.attachmentPreviews.some(page => page.id === command.key)) return false
         this.research({
           attachments: research.attachments.filter((_, i) => research.attachmentPreviews[i]?.id !== command.key),
           attachmentPreviews: research.attachmentPreviews.filter(page => page.id !== command.key),
