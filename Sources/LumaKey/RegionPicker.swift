@@ -13,6 +13,8 @@ import LumaCore
     super.init(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel],
       backing: .buffered, defer: false)
     isReleasedWhenClosed = false
+    sharingType = .none
+    acceptsMouseMovedEvents = true
     backgroundColor = .clear
     isOpaque = false
     hasShadow = false
@@ -52,7 +54,17 @@ private final class SelectionView: NSView {
 
   override var isFlipped: Bool { true }
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-  override func resetCursorRects() { addCursorRect(bounds, cursor: .crosshair) }
+  override func viewDidMoveToWindow() {
+    super.viewDidMoveToWindow()
+    if window != nil && trackingAreas.isEmpty {
+      addTrackingArea(NSTrackingArea(rect: .zero,
+        options: [.activeAlways, .inVisibleRect, .cursorUpdate, .mouseEnteredAndExited],
+        owner: self, userInfo: nil))
+    }
+  }
+
+  override func cursorUpdate(with event: NSEvent) { NSCursor.crosshair.set() }
+  override func mouseEntered(with event: NSEvent) { NSCursor.crosshair.set() }
   override func rightMouseDown(with event: NSEvent) { window?.cancelOperation(nil) }
 
   override func mouseDown(with event: NSEvent) {

@@ -71,6 +71,15 @@ import AudioToolbox
 
   private static func target() -> CGWindowID? { foregroundWindow()?.id }
 
+  public static var pointerDisplay: NSScreen? {
+    let point = NSEvent.mouseLocation
+    let screens = NSScreen.screens
+    return screens.first { NSMouseInRect(point, $0.frame, false) } ?? screens.first {
+      let frame = $0.frame
+      return (frame.minX...frame.maxX).contains(point.x) && (frame.minY...frame.maxY).contains(point.y)
+    }
+  }
+
   public struct Region: Sendable {
     public let displayID: CGDirectDisplayID
     public let screenFrame: CGRect
@@ -79,7 +88,8 @@ import AudioToolbox
     // The picker is flipped. Both it and ScreenCaptureKit use display-local
     // points measured from the top left, even for Retina and secondary displays.
     public init?(displayID: CGDirectDisplayID, screenFrame: CGRect, from: CGPoint, to: CGPoint) {
-      guard [from.x, from.y, to.x, to.y, screenFrame.width, screenFrame.height].allSatisfy(\.isFinite),
+      guard [from.x, from.y, to.x, to.y, screenFrame.origin.x, screenFrame.origin.y,
+        screenFrame.width, screenFrame.height].allSatisfy(\.isFinite),
         screenFrame.width > 0, screenFrame.height > 0 else { return nil }
       let bounds = CGRect(origin: .zero, size: screenFrame.size)
       let drag = CGRect(x: min(from.x, to.x), y: min(from.y, to.y),
@@ -111,12 +121,12 @@ import AudioToolbox
     guard CGPreflightScreenCaptureAccess() else {
       throw AssistantError("Allow screen recording for LumaKey in System Settings.")
     }
-    let unavailable = AssistantError("Switch to the window you want to capture and try again.")
+    let unavailable = AssistantError(region == nil
+      ? "Switch to the window you want to capture and try again."
+      : "The display is unavailable. Select the area again.")
     let windowID = display ? nil : target()
-    let pt = NSEvent.mouseLocation
     let screenID = region?.displayID ??
-      (NSScreen.screens.first { NSMouseInRect(pt, $0.frame, false) }?
-      .deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID)
+      (pointerDisplay?.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID)
     guard display || windowID != nil else { throw unavailable }
     let content = try await SCShareableContent.excludingDesktopWindows(
       false, onScreenWindowsOnly: true)

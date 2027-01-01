@@ -197,15 +197,16 @@ function Recorder({ item, name }: { item: ShortcutSlot; name: string }) {
       window.removeEventListener('pointerdown', cancel)
     }
   }, [item.recording, item.name])
-  return <div data-recorder={item.name} className={cn('press relative flex h-[38px] w-[122px] items-center rounded-[11px]',
+  const compact = (item.label.match(/[⌃⌥⇧⌘]/g)?.length ?? 0) >= 3
+  return <div data-recorder={item.name} className={cn('press relative flex h-[38px] min-w-[122px] shrink-0 items-center rounded-[11px]',
     item.recording ? 'bg-accent-fill shadow-[inset_0_0_0_1.5px_var(--color-accent)]'
       : item.unavailable ? 'bg-well shadow-[inset_0_0_0_1px_var(--color-warn)]' : 'bg-well shadow-rim')}>
     <button type="button" aria-label={item.recording ? `Recording a shortcut for ${name}. Press Escape to cancel`
         : `${name}: ${item.label || 'no shortcut'}. Change`} aria-pressed={item.recording}
-      className="press flex h-full min-w-0 flex-1 items-center justify-center rounded-[11px] px-1 hover:bg-hover active:bg-press"
+      className="press flex h-full flex-1 items-center justify-center rounded-[11px] px-1 hover:bg-hover active:bg-press"
       onClick={() => sendSettings(item.recording ? { type: 'cancelShortcutRecord' } : { type: 'beginShortcutRecord', name: item.name })}>
       {item.recording ? <span className="whitespace-nowrap text-accent-ink">Press keys</span>
-        : item.label ? <Kbd keys={item.label} size="md" className={cn(item.label.length > 3 ? 'h-5 min-w-5 rounded-[6px]' : 'h-6 min-w-6 rounded-[7px] text-[13px]',
+        : item.label ? <Kbd keys={item.label} size={compact ? 'sm' : 'md'} className={cn(!compact && 'h-6 min-w-6 rounded-[7px] text-[13px]',
           item.unavailable ? 'text-warn' : item.tested && 'bg-solid text-on-solid')} />
         : <span className="text-soft">Record</span>}
     </button>

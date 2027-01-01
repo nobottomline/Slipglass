@@ -164,7 +164,7 @@ export function QuickHeader({ quick, researchOpen, hasDraft }: { quick: QuickSta
         {!researchOpen && <span className="hidden @min-[400px]:inline">Research</span>}
       </Button>
     </Tooltip>
-    <IconButton icon={SquarePen} label="New chat" disabled={quick.busy || !(hasQuickContent(quick) || hasDraft || researchOpen)}
+    <IconButton icon={SquarePen} label="New chat" disabled={quick.collecting || quick.busy || !(hasQuickContent(quick) || hasDraft || researchOpen)}
       onClick={() => sendPanel({ type: 'newChat' })} />
     <IconButton icon={SlidersHorizontal} label="Settings" onClick={() => sendPanel({ type: 'openSettings' })} />
     <IconButton icon={Minus} label="Hide LumaKey" onClick={() => sendPanel({ type: 'hidePanel' })} />
@@ -221,7 +221,7 @@ export function QuickPane({ quick, researchOpen, split }: { quick: QuickState; r
           <span role="status" className="min-w-0 truncate font-medium">{busy
             ? quick.sendingPages ? 'Preparing to send…' : 'Capturing…'
             : quick.draftImages.length === 1 ? '1 page' : `${quick.draftImages.length} pages`}</span>
-          {!empty && !busy && !quick.error && quick.captureShortcut && <Kbd size="sm" keys={quick.captureShortcut} />}
+          {!empty && !busy && !quick.error && quick.captureShortcut && <span className="inline-flex items-center gap-1 text-soft">Send <Kbd size="sm" keys={quick.captureShortcut} /></span>}
           <span className="flex-1" />
           <Button variant="ghost" size="sm" onClick={() => sendPanel({ type: 'quick.cancel' })}>Cancel</Button>
         </div>}

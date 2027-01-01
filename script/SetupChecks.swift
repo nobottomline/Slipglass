@@ -1008,7 +1008,15 @@ extension Assistant {
     await job?.value
     try check(collecting && shots == 1 && draftImages == [sample] && history.isEmpty && !busy,
       "holding Add captures once without submitting")
+    toggle()
+    try check(!panel.isVisible && collecting && draftImages == [sample], "hiding preserves collected pages")
+    toggle()
+    captureScreen(usingDraft: true)
+    try check(collecting && !busy, "a delayed capture tile cannot submit collected pages")
     try dispatchPress(select)
+    removeDraftImage(at: 0)
+    try check(regionPicker != nil && collecting && draftImages == [sample] && !submit(),
+      "invisible composer refuses removal and Send during selection")
     try escape()
     try check(collecting && regionPicker == nil && panel.alphaValue == 1 && regions.isEmpty,
       "Escape dismisses just the picker while collecting")
@@ -1066,6 +1074,8 @@ extension Assistant {
     }
     try dispatchPress(add)
     try dispatchPress(add)
+    draft = "Just the diagrams"
+    let beforeSend = quickDraftRevision
     try dispatchPress(send)
     try dispatchPress(send)
     let collectingJob = job
@@ -1075,8 +1085,12 @@ extension Assistant {
     try check(ordinal == 2 && history.count == 1 && history.first?.question.images == [sample, second]
       && draft.isEmpty && !collecting && !busy, "queued Send waits for all pages and submits once")
 
+    try check(history.first?.userText == "Just the diagrams" && quickDraftRevision == beforeSend + 1,
+      "sending a collection started while hidden consumes its caption exactly once")
     clearChat()
+    draft = "Keep my caption"
     try dispatchPress(select)
+    try check(!submit() && !busy && draft == "Keep my caption", "Return cannot send during standalone selection")
     try drag()
     await job?.value
     try check(history.count == 1 && history.first?.question.images == [second] && regions.count == 2
@@ -1092,12 +1106,23 @@ extension Assistant {
       && regions.count == 3 && ordinal == 3, "area selection works before the preceding page finishes")
     clearChat()
     draft = "Keep this"
+    try dispatchPress(add)
+    try dispatchPress(select)
+    await job?.value
+    try escape()
+    try await waitWeb(panelBridge.web, """
+      const quick = document.querySelector('[data-pane=quick]');
+      return quick.querySelector('[data-testid=collection]') && !quick.querySelector('[data-testid=send]').disabled;
+      """)
+    try check(canSubmit && collecting, "cancelling a picker re-enables Send after a page finishes")
+    try escape()
     capture = { _ in throw AssistantError("Unavailable") }
     try dispatchPress(add)
     try dispatchPress(send)
     await job?.value
+    toggle()
     try dispatchPress(send)
-    try check(collecting && history.isEmpty && draft == "Keep this" && problem != nil
+    try check(panel.isVisible && collecting && history.isEmpty && draft == "Keep this" && problem != nil
       && !busy && !canSubmit, "Send after a failed first page never submits a draft or takes another shot")
     capture = { _ in sample }
     try dispatchPress(add)
@@ -1131,9 +1156,18 @@ extension Assistant {
     for _ in 0..<9 { try dispatchPress(add) }
     await job?.value
     try dispatchPress(send)
+    try dispatchPress(select)
+    try check(regionPicker == nil, "a full collection rejects the picker before a drag starts")
     try check(!busy && draftImages.count == 8 && problem != nil && history.isEmpty,
       "a ninth page is refused before capture")
     try escape()
+    let previous = KeyboardShortcuts.Name.askScreen.shortcut
+    KeyboardShortcuts.setShortcut(KeyboardShortcuts.Name.askRegion.initialShortcut, for: .askScreen)
+    setup.retry()
+    try check(setup.shortcuts.eventID(for: .askScreen) != nil && setup.unavailable.contains(.askRegion),
+      "an existing custom binding takes priority over a new default")
+    KeyboardShortcuts.setShortcut(previous, for: .askScreen)
+    setup.retry()
   }
 
   private func checkResearchFeatures(session: URLSession, check: (Bool, String) throws -> Void)

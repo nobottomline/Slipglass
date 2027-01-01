@@ -51,11 +51,14 @@ final class SetupStatus: ObservableObject {
 
   func refreshKeys() {
     guard !editing else { return }
-    shortcuts.register(
-      Self.names.filter { name in
-        guard let shortcut = name.shortcut else { return false }
-        return !duplicate(shortcut, for: name)
-      })
+    // An existing assignment wins over a newly introduced default on upgrade.
+    let assigned = Self.names.filter { $0.shortcut != $0.initialShortcut }
+    let defaults = Self.names.filter { $0.shortcut == $0.initialShortcut }
+    var taken = Set<KeyboardShortcuts.Shortcut>()
+    shortcuts.register((assigned + defaults).filter { name in
+      guard let shortcut = name.shortcut else { return false }
+      return taken.insert(shortcut).inserted
+    })
     var failed = Set<Name>()
     var keys = [Name: String]()
     for name in Self.names {

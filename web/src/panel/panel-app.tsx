@@ -65,7 +65,7 @@ function SwitcherHeader({ state, front, pinnedPane, onSwitch }: {
       <DropdownMenuContent align="end">
         <ModelFacts quick={quick} />
         <DropdownMenuSeparator />
-        <DropdownMenuItem disabled={quick.busy} onSelect={() => sendPanel({ type: 'newChat' })}>
+        <DropdownMenuItem disabled={quick.busy || quick.collecting} onSelect={() => sendPanel({ type: 'newChat' })}>
           <SquarePen size={15} strokeWidth={1.75} aria-hidden />New Chat
         </DropdownMenuItem>
         <DropdownMenuItem onSelect={() => sendPanel({ type: 'openSettings' })}>

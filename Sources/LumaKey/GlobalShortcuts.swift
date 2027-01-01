@@ -95,7 +95,6 @@ final class GlobalShortcuts {
     }
     if match.key == .askCall {
       if down {
-        guard voiceDown == nil else { return noErr }
         voiceDown = time
       } else {
         let start = voiceDown
@@ -137,9 +136,13 @@ final class GlobalShortcuts {
     }
   }
 
-  func releaseKeys() {
+  func resetHeldKeys() {
     held.removeAll()
     voiceDown = nil
+  }
+
+  func releaseKeys() {
+    resetHeldKeys()
     for binding in bindings.values { UnregisterEventHotKey(binding.reference) }
     bindings.removeAll()
   }

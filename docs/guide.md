@@ -51,7 +51,8 @@ between presses. Quick keeps the pages in memory and shows thumbnails in order.
 Remove any unwanted page with its ×, add a question if needed, then press
 Option A once. It waits for pending captures and sends the set without taking
 another picture. If a page fails, retry it or click Send to use the pages shown.
-Escape, Cancel, hiding Quick or opening Settings discards the collection.
+Option Z hides Quick without losing the collection. Escape, Cancel or opening
+Settings discards it.
 
 **Select an area.** Press Option R on the display under the pointer. Drag a
 rectangle and release to send just that area. During collection the crop joins

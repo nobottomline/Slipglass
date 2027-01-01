@@ -301,8 +301,13 @@ Quick starts each capture on the key press and drains results in press order.
 A pending Send waits for the queue. A failure stops submission until the user
 retries the capture or explicitly sends the thumbnails they can see. A batch
 started from a hidden panel keeps the previous draft aside until Send or Cancel.
-Escape belongs to the picker first, then to the batch. Neither requires a global
-keyboard monitor.
+Hiding Quick preserves the batch so the user can turn the page. Opening Settings,
+ending the session or putting the display to sleep discards it. Escape belongs
+to the picker first, then to the batch. Neither requires a global keyboard monitor.
+While the picker is open, reject commands from the transparent composer.
+The picker requests window sharing protection, but its controls must remain
+visible locally throughout the drag. Never promise that other recorders will
+omit the cursor or rectangle.
 
 The picker uses a flipped AppKit view on the display under the pointer. Pass
 the clipped rectangle in display-local points to ScreenCaptureKit. Only the
