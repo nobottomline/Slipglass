@@ -476,16 +476,21 @@ Preserve every trust boundary and desktop invariant:
   `(st_dev, st_ino)`. `ResearchShell` writes `../course/manifest.json` alongside
   `D1.txt`, `D2.txt`, … so Python and Bash tools can cross-reference and operate
   across all selected folders without exposing host paths.
-- **Zero-reflow Research open/close transitions:**
-  Previously `AnswerPanel.expand()` / `collapse()` snapped the window frame
-  synchronously while WebKit updated asynchronously, double-reflowing Quick and
-  flashing stacked narrow tabs on close. `CaptureShield` now wraps `LumaWebView`
-  in a clipping container and pins the WebView's width to Quick's anchored edge
-  during interruptible `NSAnimationContext` frame glides (240 ms open / 190 ms
-  close, strong ease-out, instant under Reduce Motion). On open, Swift waits one
-  paint frame (`publishAndCommit`) before widening; on close, Swift stops the
-  Research session immediately while gliding the frozen visual pane away so
-  narrow stacked mode never flashes.
+- **Keep Quick stationary when Research opens or closes.**
+  The panel changes width at its current height. Swift sends the compact width
+  in points throughout both transitions. React keeps Quick alone at that width
+  and uses the same inset for its split column, preserving the reader's divider
+  adjustment on close. The thread stays opaque. A fade based on intermediate
+  React widths dimmed content even when its final bounds never changed.
+
+  When Research opens on the left, shifting the WebView origin moves the old
+  backing surface outside the visible clip before WebKit paints its replacement.
+  Waiting after the resize alone leaves transparent frames. During that handoff
+  the clip holds a native-resolution snapshot of its visible WebKit content
+  inside the existing capture mask. It exists only in memory. The bridge checks
+  the viewport and pane layout and lets a paint pass before releasing the cover.
+  A timeout handles suspended pages. The live view stays pinned during the
+  CADisplayLink glide (240 ms open, 190 ms close). Reduce Motion skips the glide.
 - **Synchronous native window dragging:**
   Relying solely on an async JS `onMouseDown → postMessage('windowDrag')`
   round-trip caused window drags to race with WebKit scrolling, heavy KaTeX

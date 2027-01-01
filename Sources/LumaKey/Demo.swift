@@ -132,7 +132,7 @@ extension Assistant {
             """
             const thread = document.querySelector('[data-testid="quick-thread"]');
             const base = {
-              layout: { researchOpen: false, researchOnLeft: false, quickInFront: true, activePane: 'quick', researchTransition: 'idle', quickShare: null },
+              layout: { researchOpen: false, researchOnLeft: false, quickInFront: true, activePane: 'quick', researchTransition: 'idle', compactWidth: null },
               research: null,
               quick: {
                 revision: 100, messages: [], pendingUserText: 'Why?', pendingPreviews: [],

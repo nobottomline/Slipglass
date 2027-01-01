@@ -135,7 +135,7 @@ struct PanelLayoutPayload: Encodable {
   let quickInFront: Bool
   let activePane: String
   let researchTransition: String // "idle" | "opening" | "closing"
-  @JSONNullable var quickShare: Double? = nil
+  @JSONNullable var compactWidth: Double? = nil
 }
 
 struct PanelStatePayload: Encodable {
@@ -257,49 +257,9 @@ struct PanelCommandEnvelope: Decodable {
     pushState(state)
   }
 
-  /// Publishes state and awaits one WebKit paint frame (with a tight timeout)
-  /// so an animated window reveal never opens onto a stale/unrendered frame.
-  func publishAndCommit(_ state: PanelStatePayload) async {
-    latestState = state
-    quickStreamPending?.cancel()
-    quickStreamPending = nil
-    pendingQuickDelta = nil
-    researchStreamPending?.cancel()
-    researchStreamPending = nil
-    pendingResearchDelta = nil
-    guard ready, let object = encodeToJSONObject(state) else { return }
-    await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-      var resumed = false
-      let resumeOnce: @MainActor () -> Void = {
-        guard !resumed else { return }
-        resumed = true
-        continuation.resume()
-      }
-      let timeout = Task { @MainActor in
-        try? await Task.sleep(for: .milliseconds(55))
-        resumeOnce()
-      }
-      self.web.callAsyncJavaScript(
-        """
-        await window.mathReady;
-        window.lumaPanel?.setState(state);
-        if (!document.hidden) {
-          await new Promise(resolve => requestAnimationFrame(() => resolve()));
-        }
-        """,
-        arguments: ["state": object], in: nil, in: .page
-      ) { _ in
-        MainActor.assumeIsolated {
-          timeout.cancel()
-          resumeOnce()
-        }
-      }
-    }
-  }
-
-  /// Waits one display frame (bounded to 35ms) after a geometry pin so WebKit's
-  /// synchronous resize handler paints the expanded split before the window opens.
-  func waitNextFrame() async {
+  // A resize event and React's layout must run before the first paint. The
+  // following frame lets WebKit submit that paint before we expose the view.
+  func waitForLayout(width: CGFloat, split: Bool) async {
     guard ready else { return }
     await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
       var resumed = false
@@ -309,16 +269,23 @@ struct PanelCommandEnvelope: Decodable {
         continuation.resume()
       }
       let timeout = Task { @MainActor in
-        try? await Task.sleep(for: .milliseconds(35))
+        do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
         resumeOnce()
       }
-      self.web.callAsyncJavaScript(
+      web.callAsyncJavaScript(
         """
-        if (!document.hidden) {
-          await new Promise(resolve => requestAnimationFrame(() => resolve()));
+        const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
+        const deadline = performance.now() + 250;
+        while (!document.hidden && performance.now() < deadline) {
+          await frame();
+          const panes = document.querySelector('.panes');
+          if (innerWidth === width && panes && (split ? panes.dataset.split === 'side' : !panes.dataset.split)) {
+            await frame();
+            break;
+          }
         }
         """,
-        arguments: [:], in: nil, in: .page
+        arguments: ["width": width.rounded(), "split": split], in: nil, in: .page
       ) { _ in
         MainActor.assumeIsolated {
           timeout.cancel()

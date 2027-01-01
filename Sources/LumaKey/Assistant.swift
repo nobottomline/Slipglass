@@ -56,7 +56,7 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
   let courseIndex = CourseIndexManager()
   private(set) var research: Research?
   private var researchTransition = "idle"
-  private var transitionQuickShare: Double?
+  private var transitionCompactWidth: Double?
   private var closingResearchSnapshot: ResearchStatePayload?
   private var researchTransitionToken = UUID()
   private var researchTransitionTask: Task<Void, Never>?
@@ -228,7 +228,7 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
       quickInFront: quickInFront,
       activePane: activePane,
       researchTransition: researchTransition,
-      quickShare: transitionQuickShare
+      compactWidth: transitionCompactWidth
     )
 
     return PanelStatePayload(
@@ -344,7 +344,7 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
       self.closingResearchSnapshot = nil
       if self.research == nil { self.panel.clearCompactSize() }
       self.researchTransition = "idle"
-      self.transitionQuickShare = nil
+      self.transitionCompactWidth = nil
       self.publishPanel()
     }
     panel.didHide = { [weak self] in
@@ -397,7 +397,7 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
   // MARK: - Panel Command Router
 
   private var isStackedLayout: Bool {
-    if researchTransition == "opening" && transitionQuickShare != nil { return false }
+    if researchTransition == "opening" && transitionCompactWidth != nil { return false }
     return max(panel.frame.width, panelBridge.web.frame.width) < 674
   }
 
@@ -859,44 +859,50 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
     researchTransitionTask?.cancel()
     researchTransitionTask = nil
     closingResearchSnapshot = nil
-    panel.cancelTransition()
+    panel.cancelTransition(keepLayout: true)
     research?.shutdown()
 
     let plan = panel.prepareExpand()
     research = next
 
-    if let plan, plan.willWiden, panel.isVisible,
-      !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-    {
+    if let plan, plan.willWiden, panel.isVisible {
       let token = UUID()
       researchTransitionToken = token
       researchTransition = "opening"
-      transitionQuickShare = plan.quickShare
-      let openingState = makePanelStatePayload()
+      transitionCompactWidth = plan.compactWidth
+      publishPanel()
       researchTransitionTask = Task { [weak self] in
-        guard let self else { return }
-        // Publish pending state FIRST while WebKit is still at compact width so Quick never
-        // lays out at 840px and reading position stays locked to 0px.
-        await self.panelBridge.publishAndCommit(openingState)
-        guard !Task.isCancelled, self.researchTransitionToken == token else { return }
-        self.panel.pinForTransition(targetWidth: plan.targetFrame.width)
-        await self.panelBridge.waitNextFrame()
-        guard !Task.isCancelled, self.researchTransitionToken == token else { return }
+        guard let self, !Task.isCancelled else { return }
+        guard await self.resizePanelContent(to: plan.targetFrame.width, opening: true, token: token) else { return }
         self.panel.animateFrame(to: plan.targetFrame, duration: 0.24, animated: true) { [weak self] in
           guard let self, self.researchTransitionToken == token else { return }
           self.panel.unpinContent()
           self.researchTransition = "idle"
-          self.transitionQuickShare = nil
+          self.transitionCompactWidth = nil
           self.researchTransitionTask = nil
           self.publishPanel()
         }
       }
     } else {
       researchTransition = "idle"
-      transitionQuickShare = nil
+      transitionCompactWidth = nil
       panel.expand()
       publishPanel()
     }
+    return true
+  }
+
+  // The window stays still while WebKit switches between compact and split.
+  // An interruption hands the existing pin and cover to the next transition.
+  private func resizePanelContent(to width: CGFloat, opening: Bool, token: UUID) async -> Bool {
+    if panelBridge.web.frame.width != width {
+      await panel.coverQuickIfNeeded()
+      guard !Task.isCancelled, researchTransitionToken == token else { return false }
+    }
+    if opening { panel.pinForTransition(targetWidth: width) } else { panel.unpinContent() }
+    await panelBridge.waitForLayout(width: width, split: opening)
+    guard !Task.isCancelled, researchTransitionToken == token else { return false }
+    panel.uncoverQuick()
     return true
   }
 
@@ -934,31 +940,33 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
     researchTransitionTask = nil
 
     if animated, let collapse = panel.prepareCollapse(), collapse.willShrink, panel.isVisible,
-      !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, let snapshot
+      let snapshot
     {
       let token = UUID()
       researchTransitionToken = token
       closingResearchSnapshot = snapshot
       researchTransition = "closing"
-      // Leave quickShare nil while closing so React keeps the user's current splitter share
-      // instead of forcing Quick to re-wrap right at the start of the close glide.
-      transitionQuickShare = nil
+      transitionCompactWidth = collapse.targetFrame.width
       panel.pinForTransition(targetWidth: collapse.pinnedWidth)
       publishPanel()
       panel.animateFrame(to: collapse.targetFrame, duration: 0.19, animated: true) { [weak self] in
         guard let self, self.researchTransitionToken == token else { return }
-        self.panel.clearCompactSize()
-        self.panel.unpinContent()
-        self.closingResearchSnapshot = nil
-        self.researchTransition = "idle"
-        self.transitionQuickShare = nil
-        self.publishPanel()
+        self.researchTransitionTask = Task { [weak self] in
+          guard let self, !Task.isCancelled else { return }
+          guard await self.resizePanelContent(to: collapse.targetFrame.width, opening: false, token: token) else { return }
+          self.panel.clearCompactSize()
+          self.closingResearchSnapshot = nil
+          self.researchTransition = "idle"
+          self.transitionCompactWidth = nil
+          self.researchTransitionTask = nil
+          self.publishPanel()
+        }
       }
     } else {
       researchTransitionToken = UUID()
       closingResearchSnapshot = nil
       researchTransition = "idle"
-      transitionQuickShare = nil
+      transitionCompactWidth = nil
       panel.collapse()
       publishPanel()
     }

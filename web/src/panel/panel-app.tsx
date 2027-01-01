@@ -145,19 +145,6 @@ interface Page {
 
 type Mode = 'solo' | 'side' | 'stack'
 
-// Quick wraps anew when Research opens or closes and Quick's actual width changes.
-// An anchored change (where Quick keeps its width) needs no cover.
-function useSettle(mode: Mode, quickWidth: number) {
-  const [was, setWas] = useState<{ mode: Mode; quickWidth: number; settle?: Mode }>({ mode, quickWidth })
-  if (was.mode === mode) {
-    if (was.quickWidth !== quickWidth) setWas({ ...was, quickWidth })
-    return was.settle
-  }
-  const rewrapped = was.mode !== 'stack' && mode !== 'stack' && Math.abs(was.quickWidth - quickWidth) > 2
-  setWas({ mode, quickWidth, settle: rewrapped ? mode : undefined })
-  return was.settle
-}
-
 function Panel({ state, researchKey }: { state: PanelState; researchKey: number }) {
   const { layout, quick } = state
   const closing = layout.researchTransition === 'closing'
@@ -168,20 +155,18 @@ function Panel({ state, researchKey }: { state: PanelState; researchKey: number 
 
   const [root, width] = useWidth<HTMLDivElement>()
   useDragRegions(sendPanel, root)
-  const anchor = layout.quickShare ?? null
-  const split = !!research && width >= SPLIT
-  // With a share but without the room, the window is still on its way to or from its
-  // wide size. Quick stays alone for that moment, or the narrow tabs would flash.
-  const pending = !!research && !split && anchor !== null
+  // State and a viewport resize arrive independently. While the page is compact,
+  // Quick owns it, even when it is wide enough to fit two panes or Research is leaving.
+  const compact = layout.compactWidth
+  const pending = !!research && compact != null && width <= compact
+  const split = !!research && !pending && width >= SPLIT
   const mode: Mode = !research || pending ? 'solo' : split ? 'side' : 'stack'
   const [share, setShare] = useState(0.5)
-  // Swift sends the part of the window Quick had to itself. Its text then ends 8px before
-  // that edge, as it does alone. The share stays when the transition is over.
-  const anchored = split && anchor !== null ? clampShare(anchor - HALF_GAP / width, width) : null
+  // In split mode the gap replaces half the solo padding on Quick's inner edge.
+  // A closing transition preserves any splitter adjustment made by the reader.
+  const anchored = split && !closing && compact != null ? clampShare((compact - HALF_GAP) / width, width) : null
   if (anchored !== null && anchored !== share) setShare(anchored)
-  const held = clampShare(share, width)
-  const quickWidth = mode === 'side' ? Math.round(held * width) - HALF_GAP - 8 : width - 16
-  const settle = useSettle(mode, quickWidth)
+  const held = anchored ?? clampShare(share, width)
 
   const [front, setFront] = useEcho<PaneId>(research && !layout.quickInFront ? 'research' : 'quick')
   // The pane the user last touched. Swift routes a pasted image there, and side by side it is the raised one.
@@ -204,6 +189,9 @@ function Panel({ state, researchKey }: { state: PanelState; researchKey: number 
   const dropPage = useCallback(() => setView(null), [])
 
   const touch = (pane: PaneId) => (event: SyntheticEvent) => {
+    // Focusing Quick on pointer-down would raise its sheet and recolor the
+    // tiles until the click closes Research. The toggle owns that change.
+    if ((event.target as Element).closest('[data-research-toggle]')) return
     // Grabbing a header moves the window. It does not pick a pane.
     if (active === pane || isDragPress(event.target)) return
     setActive(pane)
@@ -240,7 +228,7 @@ function Panel({ state, researchKey }: { state: PanelState; researchKey: number 
 
   const transition = layout.researchTransition
   return <div ref={root} className="panes relative h-full overflow-hidden" data-split={mode === 'solo' ? undefined : mode}
-    data-front={sheet} data-flip={layout.researchOnLeft || undefined} data-settle={settle}
+    data-front={sheet} data-flip={layout.researchOnLeft || undefined}
     data-transition={transition === 'idle' ? undefined : transition}
     // Whole pixels, so text lands exactly where it was. A percentage follows a live resize
     // by itself. A fixed length holds Quick while the page takes its wide or compact size.

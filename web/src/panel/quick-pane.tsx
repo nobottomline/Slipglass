@@ -158,10 +158,10 @@ export function QuickHeader({ quick, researchOpen, hasDraft }: { quick: QuickSta
     <span className="min-w-1 flex-1" />
     <Tooltip label={researchOpen ? 'Close Research' : 'Check it against your files'}>
       <Button variant="ghost" className="h-[30px] min-w-[30px] rounded-[10px] px-[7px]" aria-label={researchOpen ? 'Close Research' : 'Research'}
-        aria-pressed={researchOpen} disabled={audio || quick.importing || quick.collecting}
+        data-research-toggle="" aria-pressed={researchOpen} disabled={audio || quick.importing || quick.collecting}
         onClick={() => sendPanel({ type: researchOpen ? 'closeResearch' : 'openResearch' })}>
         <BookOpen size={16} strokeWidth={1.75} aria-hidden />
-        {!researchOpen && <span className="hidden @min-[382px]:inline">Research</span>}
+        <span className="hidden @min-[382px]:inline">Research</span>
       </Button>
     </Tooltip>
     <IconButton icon={SquarePen} label="New chat" disabled={quick.collecting || quick.busy || !(hasQuickContent(quick) || hasDraft || researchOpen)}

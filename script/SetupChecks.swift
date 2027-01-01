@@ -1456,6 +1456,66 @@ extension Assistant {
     popup.orderOut(nil)
 
     clearChat()
+    if let area = panel.screen?.visibleFrame, area.width >= 840 {
+      let original = panel.frame
+      defer { panel.setFrame(original, display: true) }
+      panel.setFrame(NSRect(x: area.maxX - 420, y: area.maxY - 500, width: 420, height: 500), display: true)
+      panel.present()
+      try await waitWeb(panelBridge.web, """
+        return innerWidth === 420 && document.querySelectorAll('.tile').length === 3;
+        """)
+      try check(await quickJS("""
+        const root = document.querySelector('.panes');
+        const thread = root.querySelector('[data-pane=quick] .thread');
+        const tiles = [...thread.querySelectorAll('.tile')];
+        const toggle = root.querySelector('[data-research-toggle]');
+        const geometry = () => JSON.stringify(tiles.map(tile => {
+          const r = tile.getBoundingClientRect();
+          return [innerWidth - r.right, r.top, r.width, r.height, getComputedStyle(tile).backgroundColor];
+        }));
+        const initial = geometry();
+        const probe = window.quickProbe = { stable: true, frames: 0, modes: new Set() };
+        function measure() {
+          probe.modes.add(root.dataset.transition ?? 'idle');
+          probe.stable &&= tiles.every(tile => tile.isConnected) && geometry() === initial &&
+            getComputedStyle(thread).opacity === '1' && root.dataset.split !== 'stack';
+        }
+        // Occluded WebViews pause animation frames. Check every layout commit
+        // as well, including transitions that finish while the Mac is locked.
+        probe.observer = new MutationObserver(measure);
+        probe.observer.observe(root, { attributeFilter: ['data-transition', 'data-split'] });
+        function observe() {
+          if (window.quickProbe !== probe) return;
+          probe.frames++;
+          measure();
+          requestAnimationFrame(observe);
+        }
+        requestAnimationFrame(observe);
+        toggle.click();
+        return true;
+        """), "open Research from the empty Quick header")
+      try await waitWeb(panelBridge.web, """
+        return !!document.querySelector('.panes[data-split=side]:not([data-transition])');
+        """)
+      try check(await quickJS("""
+        const toggle = document.querySelector('[data-research-toggle]');
+        toggle.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+        toggle.click();
+        return true;
+        """), "close Research from the Quick header")
+      try await waitWeb(panelBridge.web, """
+        return innerWidth === 420 && !!document.querySelector('.panes:not([data-split]):not([data-transition])');
+        """)
+      try check(await quickJS("""
+        const {stable, frames, modes, observer} = window.quickProbe;
+        observer.disconnect();
+        delete window.quickProbe;
+        return stable && modes.has('opening') && modes.has('closing') && modes.has('idle') &&
+          (document.hidden || frames > 0);
+        """), "Quick tiles keep their position, color and opacity while Research opens and closes")
+      try check(panel.frame.width == 420 && (panel.contentView as? CaptureShield)?.isCovered == false,
+        "the compact panel returns to live WebKit content")
+    }
     let failingCall = RecorderFixture()
     failingCall.failStart = true
     let makeCall = makeRecorder

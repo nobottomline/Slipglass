@@ -140,7 +140,7 @@ export interface PanelLayoutState {
   quickInFront: boolean;
   activePane: PaneId;
   researchTransition: ResearchTransition;
-  quickShare: number | null; // Optional exact ratio during animated open/close so Quick stays pixel-anchored
+  compactWidth: number | null; // Width of Quick alone during a native resize
 }
 
 export interface PanelState {

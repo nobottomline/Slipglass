@@ -249,7 +249,7 @@ extension NSTextView {
 
   struct ExpansionPlan {
     let targetFrame: NSRect
-    let quickShare: Double?
+    let compactWidth: CGFloat
     let willWiden: Bool
   }
 
@@ -300,14 +300,26 @@ extension NSTextView {
       compactSize = baseSize
       researchOnLeft = frame.minX - area.minX > area.maxX - frame.maxX
     }
-    let desired = NSSize(width: max(840, baseSize.width * 2), height: max(500, baseSize.height))
+    let desired = NSSize(width: max(840, baseSize.width * 2), height: frame.height)
     let rect = clampedRect(for: desired, in: area)
     let willWiden = rect.width >= 674 && rect.width > frame.width + 2
-    let share: Double? =
-      willWiden
-      ? min(max(Double(baseSize.width / rect.width), 310.0 / Double(rect.width)), 1.0 - 310.0 / Double(rect.width))
-      : nil
-    return ExpansionPlan(targetFrame: rect, quickShare: share, willWiden: willWiden)
+    return ExpansionPlan(targetFrame: rect, compactWidth: baseSize.width, willWiden: willWiden)
+  }
+
+  // When Quick is on the right the old WebKit surface moves out of the clip
+  // before its replacement arrives. Keep the last visible pixels in the same
+  // protected container across this change of coordinate systems.
+  func coverQuickIfNeeded() async {
+    guard researchOnLeft, isVisible, let shield = contentView as? CaptureShield, !shield.isCovered else { return }
+    let config = WKSnapshotConfiguration()
+    config.rect = webView.convert(shield.bounds, from: shield).intersection(webView.bounds)
+    guard !config.rect.isEmpty, let image = try? await webView.takeSnapshot(configuration: config),
+      !Task.isCancelled else { return }
+    shield.coverContent(with: image)
+  }
+
+  func uncoverQuick() {
+    (contentView as? CaptureShield)?.uncoverContent()
   }
 
   /// Pins WebKit to `plan.targetFrame.width` anchored to Quick's edge so WebKit renders
@@ -391,9 +403,11 @@ extension NSTextView {
     frameAnimation = nil
   }
 
-  func cancelTransition() {
+  func cancelTransition(keepLayout: Bool = false) {
     transitionToken = UUID()
     stopFrameAnimation()
+    if keepLayout { return }
+    uncoverQuick()
     unpinContent()
   }
 
@@ -408,9 +422,9 @@ extension NSTextView {
       compactSize = nil
       return nil
     }
-    let rect = clampedRect(for: size, in: area)
+    let rect = clampedRect(for: NSSize(width: size.width, height: frame.height), in: area)
     let pinnedWidth = max(frame.width, webView.frame.width)
-    let willShrink = pinnedWidth >= 674 && frame.width > rect.width + 2
+    let willShrink = pinnedWidth >= 674 && pinnedWidth > rect.width + 2
     return (rect, pinnedWidth, willShrink)
   }
 

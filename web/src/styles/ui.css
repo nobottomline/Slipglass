@@ -75,9 +75,6 @@
 @keyframes pop-out { to { opacity: 0; scale: 0.98 } }
 @keyframes fade-in { from { opacity: 0 } }
 @keyframes live { 50% { opacity: 0.35 } }
-/* Two names for one move, so either one starts when the other is still attached. */
-@keyframes settle-side { from { opacity: 0.3 } }
-@keyframes settle-solo { from { opacity: 0.3 } }
 
 @layer base {
   :root {
@@ -151,7 +148,7 @@
 [data-hidden] ::after { animation-duration: 0s !important; animation-delay: 0s !important }
 
 @media (prefers-reduced-motion: reduce) {
-  *, ::before, ::after { transition-duration: 0.01ms !important; transition-delay: 0s !important }
+  *, ::before, ::after { transition: none !important }
   [data-pop][data-state="open"], [data-pop][data-state="delayed-open"] { animation: fade-in 120ms linear }
   [data-pop][data-state="closed"] { animation: none }
   .animate-spin { animation-duration: 2.4s }
@@ -232,9 +229,6 @@
   }
   /* Mounted, but the window has not reached its width yet. */
   .pane[data-pending] { visibility: hidden; opacity: 0; transform: translateX(var(--aside)); transition: none }
-  /* A window that keeps its width makes Quick wrap anew. Ease the text in, not the jump. */
-  [data-settle="side"] > [data-pane="quick"] .thread { animation: settle-side 180ms ease-out }
-  [data-settle="solo"] > [data-pane="quick"] .thread { animation: settle-solo 180ms ease-out }
 
   /* One pane leaves before the other arrives, each on its own side of the switcher, so
      two texts never show through each other. The composers share a spot and just swap.

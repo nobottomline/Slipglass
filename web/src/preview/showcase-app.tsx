@@ -49,7 +49,7 @@ function Window({ scenario, step, theme, width, height, scale, room, onNote }: {
   useEffect(() => tell({ kind: 'theme', theme }), [theme])
 
   // As in the app, the page takes its new width in one step and only the frame around
-  // it moves. It grows before Research appears and shrinks for good after it has left.
+  // it moves. Quick has already published its compact width when the page grows.
   const [native, setNative] = useState<{ page: number; frame: number; ms: number } | null>(null)
   useEffect(() => setNative(null), [width])
   const page = native?.page ?? width
@@ -58,9 +58,10 @@ function Window({ scenario, step, theme, width, height, scale, room, onNote }: {
   useEffect(() => () => clearTimeout(shrink.current), [])
   reframe.current = wide => {
     clearTimeout(shrink.current)
-    const to = wide ? Math.min(Math.max(WIDE, page * 2), room) : Math.min(COMPACT, page)
+    const to = wide ? Math.min(Math.max(WIDE, page * 2), Math.floor(room)) : native ? width : Math.min(COMPACT, page)
     if (wide ? to < SPLIT || to <= page : page < SPLIT) return tell({ kind: 'reframed', from: page, to: page })
-    setNative({ page: wide ? to : page, frame: to, ms: wide ? OPEN : CLOSE })
+    const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches
+    setNative({ page: wide ? to : page, frame: to, ms: reduce ? 0 : wide ? OPEN : CLOSE })
     if (!wide) shrink.current = setTimeout(() => setNative({ page: to, frame: to, ms: 0 }), CLOSE)
     requestAnimationFrame(() => tell({ kind: 'reframed', from: page, to }))
   }

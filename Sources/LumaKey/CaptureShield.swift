@@ -9,6 +9,8 @@ import AppKit
   private let maskLayer = AVSampleBufferDisplayLayer()
   private let clipContainer: NSView
   private let protectedContent: NSView
+  private var cover: CALayer?
+  var isCovered: Bool { cover != nil }
   private var pinnedLayout: (width: CGFloat, anchorRight: Bool)?
   private var zoomCompatibility = false
   private var recovery: Task<Void, Never>?
@@ -58,6 +60,20 @@ import AppKit
   }
 
   required init?(coder: NSCoder) { nil }
+
+  func coverContent(with image: NSImage) {
+    uncoverContent()
+    let layer = CALayer()
+    layer.frame = clipContainer.bounds
+    layer.contents = image.cgImage(forProposedRect: nil, context: nil, hints: nil)
+    clipContainer.layer?.addSublayer(layer)
+    cover = layer
+  }
+
+  func uncoverContent() {
+    cover?.removeFromSuperlayer()
+    cover = nil
+  }
 
   /// Pins the embedded WebView to a fixed target width anchored to Quick's edge while the
   /// window frame smoothly expands or collapses, preventing mid-flight text reflow and layout flashes.

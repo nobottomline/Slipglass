@@ -17,8 +17,8 @@ const clock = (seconds: number) => `0:${String(seconds).padStart(2, '0')}`
 export type Reframe = (wide: boolean) => Promise<{ from: number; to: number } | null>
 
 // The frame takes as long as the page needs to show or hide Research.
-export const OPEN = 220
-export const CLOSE = 160
+export const OPEN = 240
+export const CLOSE = 190
 
 // Plays the Swift side: owns the state, answers commands and pushes text in chunks.
 export class MockPanel {
@@ -242,21 +242,23 @@ export class MockPanel {
     const { quick } = this.state
     const anchor = index ?? quick.messages.length - 1
     const message = quick.messages[anchor]
-    const grown = await this.reframe(true)
-    if (turn !== this.turn) return
+    const compactWidth = window.innerWidth
     this.layout({
-      researchOpen: true, quickInFront: false, activePane: 'research', researchTransition: 'opening', quickShare: grown && grown.from / grown.to,
+      researchOpen: true, quickInFront: false, activePane: 'research', researchTransition: 'opening', compactWidth,
     })
     this.state = {
       ...this.state,
       research: { ...emptyResearch, conversationId: uid(), anchor, subject: message ? message.userText || 'Captured question · 1 page' : '' },
     }
     this.push()
+    const grown = await this.reframe(true)
+    if (turn !== this.turn) return
+    if (!grown) return this.settleLayout()
     wait(OPEN, () => { if (turn === this.turn) this.settleLayout() })
   }
 
   private settleLayout() {
-    this.layout({ researchTransition: 'idle', quickShare: null })
+    this.layout({ researchTransition: 'idle', compactWidth: null })
     this.push()
   }
 
@@ -266,7 +268,7 @@ export class MockPanel {
     clearTimeout(this.researchTimer)
     clearTimeout(this.recordTimer)
     const close = (from: number, to: number) => {
-      this.layout({ quickInFront: true, activePane: 'quick', researchTransition: 'closing', quickShare: to < from ? to / from : null })
+      this.layout({ quickInFront: true, activePane: 'quick', researchTransition: 'closing', compactWidth: to < from ? to : null })
       this.push()
     }
     // The frame shrinks while Research leaves. The page follows once nothing of it shows.

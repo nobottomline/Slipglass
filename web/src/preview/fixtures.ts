@@ -168,7 +168,7 @@ const kestrelQuick: QuickState = {
 }
 
 const layout: PanelLayoutState = {
-  researchOpen: false, researchOnLeft: false, quickInFront: true, activePane: 'quick', researchTransition: 'idle', quickShare: null,
+  researchOpen: false, researchOnLeft: false, quickInFront: true, activePane: 'quick', researchTransition: 'idle', compactWidth: null,
 }
 const beside: PanelLayoutState = { ...layout, researchOpen: true, quickInFront: false }
 
