@@ -7,7 +7,7 @@
 **An invisible AI overlay for macOS, hidden from screen sharing.**<br>
 Ask about your window, a few pages, or a call without leaving the app you’re working in.
 
-[Download](https://github.com/nobottomline/Slipglass/releases/latest) · [User guide](docs/guide.md) · [Screen sharing](docs/guide.md#sharing-a-monitor) · [Privacy](docs/guide.md#privacy) · [Testing](docs/testing.md) · [Design decisions](docs/decisions.md)
+[Download](#install) · [User guide](docs/guide.md) · [Screen sharing](docs/guide.md#sharing-a-monitor) · [Privacy](docs/guide.md#privacy) · [Testing](docs/testing.md) · [Design decisions](docs/decisions.md)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/slipglass.png">
@@ -16,31 +16,6 @@ Ask about your window, a few pages, or a call without leaving the app you’re w
 </picture>
 
 </div>
-
-| Shortcut | What it does |
-| --- | --- |
-| <kbd>⌥ A</kbd> | Send the collected pages, or capture and send the active window if there are none |
-| <kbd>⌥ ⇧ A</kbd> | Add the current page without sending it |
-| <kbd>⌥ R</kbd> | Drag over part of the screen to send it or add it to a collection |
-| <kbd>⌥ S</kbd> | Record call or system audio from any app or browser (tap to start/stop, or hold and release) |
-| <kbd>⌥ Z</kbd> | Hide the overlay or bring the conversation back, even mid-answer |
-
-## Install
-
-Requires **macOS 15 or later** (Apple Silicon and Intel).
-
-1. Download the DMG from [Releases](https://github.com/nobottomline/Slipglass/releases/latest) and drag **Slipglass** into **Applications**.
-2. Open **Slipglass**, allow **Screen & System Audio** and **Microphone**, and choose **Codex** (signed in with ChatGPT) or your own **OpenAI-compatible API**.
-
-Slipglass checks for updates automatically and updates in one click from the menu bar or Settings.
-
-## Screen sharing
-
-Slipglass stays out of screen sharing and recordings, and floats without stealing keyboard focus from the window behind it. Check what others see from another device before sharing sensitive content.
-
-- **Capture protection** depends on the recorder and macOS version. The pointer and area selection can still appear on stream.
-- **Zoom and browser sharing:** turn on **Sharing compatibility** in **Settings → Sharing** (**While Zoom is open** with Zoom’s **Use Mac System Picker for screen sharing**, or **Always** for browser sharing).
-- **Menu bar icon:** hide it while Zoom is open or turn it off completely. Open the overlay anytime with <kbd>⌥ Z</kbd>.
 
 ## On a Zoom call
 
@@ -66,6 +41,33 @@ When a quick answer needs verification, click **Research** to open it beside **Q
 - Run sandboxed **Python** or **Bash** to check calculations.
 - Plot interactive function graphs with hover coordinates and zoom.
 - Point Research at up to 12 folders of local PDFs, Markdown, or text notes (pre-indexed in the background) and click any citation to open the original page.
+
+## Screen sharing
+
+Slipglass stays out of screen sharing and recordings, and floats without stealing keyboard focus from the window behind it. Check what others see from another device before sharing sensitive content.
+
+- **Capture protection** depends on the recorder and macOS version. The pointer and area selection can still appear on stream.
+- **Zoom and browser sharing:** turn on **Sharing compatibility** in **Settings → Sharing** (**While Zoom is open** with Zoom’s **Use Mac System Picker for screen sharing**, or **Always** for browser sharing).
+- **Menu bar icon:** hide it while Zoom is open or turn it off completely. Open the overlay anytime with <kbd>⌥ Z</kbd>.
+
+## Shortcuts
+
+| Shortcut | What it does |
+| --- | --- |
+| <kbd>⌥ A</kbd> | Send the collected pages, or capture and send the active window if there are none |
+| <kbd>⌥ ⇧ A</kbd> | Add the current page without sending it |
+| <kbd>⌥ R</kbd> | Drag over part of the screen to send it or add it to a collection |
+| <kbd>⌥ S</kbd> | Record call or system audio from any app or browser (tap to start/stop, or hold and release) |
+| <kbd>⌥ Z</kbd> | Hide the overlay or bring the conversation back, even mid-answer |
+
+## Install
+
+Requires **macOS 15 or later** (Apple Silicon and Intel).
+
+1. Download the DMG from [Releases](https://github.com/nobottomline/Slipglass/releases/latest) and drag **Slipglass** into **Applications**.
+2. Open **Slipglass**, allow **Screen & System Audio** and **Microphone**, and choose **Codex** (signed in with ChatGPT) or your own **OpenAI-compatible API**.
+
+Slipglass checks for updates automatically and updates in one click from the menu bar or Settings.
 
 ## Build from source
 
