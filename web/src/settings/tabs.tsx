@@ -1,5 +1,5 @@
 import {
-  AudioLines, CircleAlert, Crop, Folder, Info, Layers, MonitorUp, PanelTop, PanelsTopLeft, RotateCw, Scan,
+  AudioLines, CircleAlert, Crop, Download, Folder, Info, Layers, MonitorUp, PanelTop, PanelsTopLeft, RotateCw, Scan,
   Sparkles, X,
 } from 'lucide-react'
 import { useEffect, type ReactNode } from 'react'
@@ -69,6 +69,14 @@ export function Overview({ state, unsaved, onAccess }: { state: SettingsState; u
           onChange={value => choose({ display: value === 'display' })}
           options={[{ value: 'window', label: 'Active window' }, { value: 'display', label: 'Full display' }]} />
       </Row>
+      {state.updatesConfigured && (
+        <Row testId="updates" icon={Download} title="Updates"
+          detail={state.automaticUpdateChecks ? `v${state.appVersion} · Checks automatically` : `v${state.appVersion} · Manual checks`}>
+          <Button disabled={!state.canCheckForUpdates} onClick={() => sendSettings({ type: 'checkForUpdates' })}>
+            Check Now
+          </Button>
+        </Row>
+      )}
     </Group>
   </div>
 }

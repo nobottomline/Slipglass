@@ -7,11 +7,12 @@ out=$(mktemp -d "$PWD/.build/research.XXXXXXXX")
 trap 'rm -rf "$out"' EXIT
 app="$out/Slipglass.app"
 ditto dist/Slipglass.app "$app"
+rm -rf "$app/Contents/Frameworks/Sparkle.framework"
 plutil -replace CFBundleIdentifier -string com.greatlove.slipglass.qa.research "$app/Contents/Info.plist"
 swiftc -j 4 -swift-version 6 -target "$(uname -m)-apple-macos15.0" -D SETUP_CHECK -I "$bin" \
   Sources/LumaKey/*.swift script/ResearchChecks.swift "$bin"/{KeyboardShortcuts,LumaCore}.o \
   -o "$app/Contents/MacOS/Slipglass"
-codesign --force --sign - "$app"
+./script/sign_app.sh "$app" -
 open -W -n "$app"
 cat "$out/report"
 grep -q '^PASS research' "$out/report"

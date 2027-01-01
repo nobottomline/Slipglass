@@ -554,3 +554,16 @@ Preserve every trust boundary and desktop invariant:
   during setup rather than on their first shortcut press. Accessory windows are
   explicitly brought back to the front after modal TCC/`replayd` alerts dismiss,
   while background permission polling never steals focus from System Settings.
+- **One-click auto-updates with Sparkle 2 and GitHub Releases:**
+  Integrated `Sparkle 2` (`2.11.2`) as a SwiftPM binary framework bundled inside
+  `Contents/Frameworks/Sparkle.framework` with inside-out signing
+  (`script/sign_app.sh`) and Hardened Runtime entitlements
+  (`Assets/Entitlements.plist`). Updates are verified cryptographically with
+  EdDSA (`SUPublicEDKey` in `Info.plist`) against an `appcast.xml` published
+  alongside GitHub Releases (`nobottomline/Slipglass`). Background update checks
+  are deferred while onboarding, screen-sharing compatibility, or audio
+  recording is active, and manual checks activate the accessory app cleanly so
+  Sparkle's update sheet appears in front. `script/release.sh` packages
+  Universal (`arm64` + `x86_64`) `.zip` and `.dmg` artifacts, notarizes and
+  staples them when configured, signs the archive with EdDSA, and writes
+  `appcast.xml`.

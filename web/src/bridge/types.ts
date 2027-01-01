@@ -276,6 +276,9 @@ export interface SettingsState {
   screenRequested: boolean;
   screenCaptureStatus: ScreenCaptureStatus;
   micStatus: MicAccessStatus;
+  updatesConfigured: boolean;
+  canCheckForUpdates: boolean;
+  automaticUpdateChecks: boolean;
   availableEfforts: ReasoningEffort[];
   effortsLoading: boolean;
   catalogError: string | null;
@@ -310,6 +313,7 @@ export type SettingsCommand =
   | { type: 'requestScreenAccess' }
   | { type: 'requestMicAccess' }
   | { type: 'relaunchApp' }
+  | { type: 'checkForUpdates' }
   | { type: 'save'; apiKeyInput: string; requestAccess: boolean }
   | { type: 'quitApp' };
 

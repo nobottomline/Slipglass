@@ -5,9 +5,9 @@
 **Ask about a window, a few pages, or a question from a call.**<br>
 Slipglass answers in a floating macOS panel while you keep working in the original app.
 
-[Run from source](#run-from-source) · [User guide](docs/guide.md) · [Screen sharing](docs/guide.md#sharing-a-monitor) · [Privacy](docs/guide.md#privacy) · [Testing](docs/testing.md) · [Design decisions](docs/decisions.md)
+[Download](#install) · [User guide](docs/guide.md) · [Screen sharing](docs/guide.md#sharing-a-monitor) · [Privacy](docs/guide.md#privacy) · [Testing](docs/testing.md) · [Design decisions](docs/decisions.md)
 
-![Slipglass floating overlay on macOS with Quick on the left and Research on the right](docs/images/lumakey.png)
+![Slipglass floating overlay on macOS with Quick on the left and Research on the right](docs/images/slipglass.png)
 
 </div>
 
@@ -18,6 +18,14 @@ Slipglass answers in a floating macOS panel while you keep working in the origin
 | <kbd>⌥ R</kbd> | Drag over part of the screen to send it or add it to a collection |
 | <kbd>⌥ S</kbd> | Record live call or system audio from any app or browser (tap to start/stop, or hold and release) |
 | <kbd>⌥ Z</kbd> | Hide the overlay or bring the conversation back, even mid-answer |
+
+## Install
+
+Requires **macOS 15 Sequoia or later** (Universal binary for Apple Silicon and Intel Macs).
+
+1. Download `Slipglass-<version>.dmg` from [GitHub Releases](https://github.com/nobottomline/Slipglass/releases/latest) and drag **Slipglass** into **Applications**.
+2. Open **Slipglass** and complete the two-step setup: grant **Screen & System Audio** and **Microphone** access, then choose **Codex subscription** (signed in to Codex CLI with ChatGPT) or an **OpenAI-compatible API** (OpenAI, OpenRouter, DeepSeek, or any custom endpoint).
+3. **One-click updates:** Slipglass checks GitHub Releases automatically via Sparkle 2 (verified with EdDSA) and can update in place from the menu bar (**Check for Updates…**) or **Settings → Overview**.
 
 ## Screen sharing
 
@@ -46,13 +54,13 @@ You’re on a Discord call or streaming your screen when a multi-part worksheet 
 
 ## Go deeper with Research
 
-When a quick answer needs verification, click the book icon below it to open **Research** beside **Quick** with the same question and screenshots.
+When a quick answer needs verification, click **Research** to open it beside **Quick** with the same question and screenshots.
 
 - Run sandboxed **Python** or **Bash** to check calculations.
 - Plot interactive function graphs with hover coordinates and zoom.
-- Point Research at a folder of local PDFs, Markdown, or text notes and click any citation to open the original page.
+- Point Research at up to 12 folders of local PDFs, Markdown, or text notes (pre-indexed in the background) and click any citation to open the original page.
 
-## Run from source
+## Build from source
 
 You’ll need macOS 15 or later, Swift 6.2 or later with the macOS SDK, Node.js 22+, and npm.
 
@@ -60,7 +68,14 @@ You’ll need macOS 15 or later, Swift 6.2 or later with the macOS SDK, Node.js 
 ./script/build_and_run.sh
 ```
 
-1. In the two-step setup, grant **Screen & System Audio** and **Microphone** access, then choose **Codex subscription** (signed in to Codex CLI with ChatGPT) or an **OpenAI-compatible API** with your base URL, key, and model (including OpenRouter and DeepSeek).
-2. In **Settings → Sharing**, keep **All system audio** (or isolate a single open app) and configure your **Screen sharing** and **Menu bar icon** preferences, then click **Save**.
+To package a Universal signed release (`.dmg`, `.zip`, and Sparkle `appcast.xml`):
 
-[Setup guide](docs/guide.md#build-and-launch) · [Call audio and dictation](docs/guide.md#call-audio-and-dictation) · [Screen sharing](docs/guide.md#sharing-a-monitor) · [Testing](docs/testing.md)
+```sh
+./script/release.sh --notary-profile <notarytool-keychain-profile>
+```
+
+[Setup guide](docs/guide.md#build-and-launch) · [Call audio and dictation](docs/guide.md#call-audio-and-dictation) · [Screen sharing](docs/guide.md#sharing-a-monitor) · [Testing](docs/testing.md) · [Changelog](CHANGELOG.md)
+
+## License
+
+MIT — see [LICENSE](LICENSE).

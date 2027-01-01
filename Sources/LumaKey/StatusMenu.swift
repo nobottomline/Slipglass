@@ -183,6 +183,12 @@ extension Assistant {
     menu.addItem(.separator())
     if audio == nil && !recording {
       add("Settings…", #selector(preferences))
+      if updater.isConfigured {
+        let updateItem = menu.addItem(
+          withTitle: "Check for Updates…", action: #selector(checkForUpdates), keyEquivalent: "")
+        updateItem.target = self
+        updateItem.isEnabled = updater.canCheckForUpdates
+      }
     } else {
       add("Show Recording", #selector(preferences))
     }

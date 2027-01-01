@@ -54,6 +54,9 @@ struct SettingsStatePayload: Encodable {
   let screenRequested: Bool
   let screenCaptureStatus: String
   let micStatus: String
+  let updatesConfigured: Bool
+  let canCheckForUpdates: Bool
+  let automaticUpdateChecks: Bool
   let availableEfforts: [String]
   let effortsLoading: Bool
   @JSONNullable var catalogError: String? = nil
@@ -101,6 +104,7 @@ struct SettingsCommandEnvelope: Decodable {
   let window: SettingsWindow
   let web: LumaWebView
   private let setup: SetupStatus
+  private let updater: AppUpdater
   private let indexManager: CourseIndexManager
   private var draft: Settings
   private let baseline: Settings
@@ -149,13 +153,15 @@ struct SettingsCommandEnvelope: Decodable {
   }
 
   init(
-    settings: Settings, setup: SetupStatus, zoomCompatible: Bool, initialTab: String = "overview",
+    settings: Settings, setup: SetupStatus, updater: AppUpdater = AppUpdater(),
+    zoomCompatible: Bool, initialTab: String = "overview",
     mode: String = "settings", onboardingStep: String = "permissions",
     probeScreenCaptureOnAppear: Bool = false, indexManager: CourseIndexManager = CourseIndexManager()
   ) {
     self.draft = settings
     self.baseline = settings
     self.setup = setup
+    self.updater = updater
     self.indexManager = indexManager
     self.mode = mode
     self.onboardingStep = onboardingStep
@@ -712,6 +718,9 @@ struct SettingsCommandEnvelope: Decodable {
       screenRequested: setup.requested,
       screenCaptureStatus: effectiveCaptureStatus,
       micStatus: setup.micStatus.rawValue,
+      updatesConfigured: updater.isConfigured,
+      canCheckForUpdates: updater.canCheckForUpdates,
+      automaticUpdateChecks: updater.automaticallyChecksForUpdates,
       availableEfforts: availableEfforts.map(\.rawValue),
       effortsLoading: effortsLoading,
       catalogError: catalogError,
@@ -920,6 +929,9 @@ struct SettingsCommandEnvelope: Decodable {
     case "relaunchApp":
       onMarkPermissionRelaunch?(mode == "onboarding" ? "onboarding" : activeTab)
       onRelaunch?()
+      return true
+    case "checkForUpdates":
+      updater.checkForUpdates()
       return true
     case "save":
       stopShortcutRecording()

@@ -187,6 +187,9 @@ export class MockSettings {
         Object.assign(state, { screenAllowed: true, screenCaptureStatus: 'verified' })
         this.notify('Slipglass restarted and opened here again.')
         break
+      case 'checkForUpdates':
+        this.notify('Slipglass is up to date.')
+        return true
       case 'setOnboardingStep': Object.assign(state, { onboardingStep: command.step, statusMessage: null, statusIsError: false }); break
       case 'openFullSettings':
         Object.assign(state, { mode: 'settings', activeTab: command.tab ?? 'overview', statusMessage: null, statusIsError: false })

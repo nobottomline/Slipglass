@@ -9,11 +9,16 @@
 <key>CFBundleExecutable</key><string>Slipglass</string>
 <key>CFBundleIconFile</key><string>AppIcon</string>
 <key>CFBundleShortVersionString</key><string>0.7.0</string>
-<key>CFBundleVersion</key><string>26</string>
+<key>CFBundleVersion</key><string>27</string>
 <key>LSMinimumSystemVersion</key><string>15.0</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>NSPrincipalClass</key><string>NSApplication</string>
 <key>LSUIElement</key><true/>
+<key>SUFeedURL</key><string>https://github.com/nobottomline/Slipglass/releases/latest/download/appcast.xml</string>
+<key>SUPublicEDKey</key><string>ttS2WwMuXeiOMG9eCDOGbOBN/abDJk1MSNX/o0PiLDw=</string>
+<key>SUEnableAutomaticChecks</key><true/>
+<key>SUScheduledCheckInterval</key><integer>86400</integer>
+<key>SUAutomaticallyUpdate</key><false/>
 <key>NSMicrophoneUsageDescription</key><string>Record speech when you click the microphone. Transcribe sends the audio to your selected provider.</string>
 <key>NSAudioCaptureUsageDescription</key><string>Capture call or system audio while recording a question.</string>
 <key>NSScreenCaptureUsageDescription</key><string>Capture the active window, display or selected area for a question when you request it.</string>

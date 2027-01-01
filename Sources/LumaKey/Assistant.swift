@@ -62,6 +62,7 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
   private var researchTransitionTask: Task<Void, Never>?
   lazy var panel = AnswerPanel(webView: panelBridge.web)
   let setup = SetupStatus()
+  let updater = AppUpdater()
   var settingsController: SettingsController?
   var prefs: NSWindow? { settingsController?.window }
   var item: NSStatusItem?
@@ -273,6 +274,16 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
       menu()
       publishPanel()
       if !CommandLine.arguments.contains("--demo") {
+        updater.shouldDeferBackgroundCheck = { [weak self] in
+          guard let self else { return true }
+          return self.settingsController?.isOnboarding == true || self.audioActive
+            || self.research?.dictating == true || self.compatible || self.regionPicker != nil
+        }
+        updater.onChange = { [weak self] in
+          self?.menu()
+          self?.settingsController?.refresh()
+        }
+        updater.startIfEligible()
         courseIndex.syncConfiguredFolders(settings.researchFolders)
         let defaults = UserDefaults.standard
         let reopenTarget = defaults.string(forKey: Self.reopenAfterPermissionKey)
@@ -674,6 +685,11 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
     if !panel.isVisible { NSApp.deactivate() }
   }
 
+  @objc func checkForUpdates() {
+    guard audio == nil && !recording else { return }
+    updater.checkForUpdates()
+  }
+
   @objc func preferences() {
     openSettingsWindow(mode: "settings", initialTab: "overview", forceActivate: false)
   }
@@ -702,8 +718,8 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
       }
     } else {
       let controller = SettingsController(
-        settings: settings, setup: setup, zoomCompatible: compatible, initialTab: initialTab,
-        mode: mode, onboardingStep: onboardingStep,
+        settings: settings, setup: setup, updater: updater, zoomCompatible: compatible,
+        initialTab: initialTab, mode: mode, onboardingStep: onboardingStep,
         probeScreenCaptureOnAppear: probeScreenCapture, indexManager: courseIndex)
       controller.onSave = { [weak self] newValue, key, requestAccess, tab in
         try self?.commit(newValue, key: key, requestAccess: requestAccess, returnTab: tab)

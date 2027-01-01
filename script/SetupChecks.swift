@@ -721,10 +721,16 @@ extension Assistant {
           "completing onboarding saves settings, marks done, and opens panel")
         panel.orderOut(nil)
 
-        // Verify Settings mode displays version, mic row, and universal All system audio source.
+        // Verify Settings mode displays version, mic row, updates row, and universal All system audio source.
         mockScreen = false
         mockMic = .denied
         setup.requestMicAccess = { completion in completion(false) }
+        var updateCheckCount = 0
+        updater.onCheckForUpdates = { updateCheckCount += 1 }
+        menu()
+        try check(
+          item?.menu?.items.contains(where: { $0.title == "Check for Updates…" }) == true,
+          "menu bar exposes Check for Updates item")
         preferences()
         guard let settingsWin2 = prefs, let settingsCtrl2 = settingsController else {
           throw CocoaError(.coderInvalidValue)
@@ -734,8 +740,14 @@ extension Assistant {
           settingsWeb2,
           """
           return (document.querySelector('[data-testid="app-version"]')?.textContent ?? '').includes('0.7.0')
-            && !!document.querySelector('[data-testid="mic-access"]');
+            && !!document.querySelector('[data-testid="mic-access"]')
+            && !!document.querySelector('[data-testid="updates"]');
           """)
+        try await waitWeb(
+          settingsWeb2,
+          "return await webkit.messageHandlers.lumaSettings.postMessage({type:'checkForUpdates'});")
+        try check(updateCheckCount == 1, "Settings updates row triggers Check for Updates")
+        updater.onCheckForUpdates = nil
         let frontBeforeDeniedMic = settingsCtrl2.bringToFrontCount
         try await waitWeb(
           settingsWeb2,

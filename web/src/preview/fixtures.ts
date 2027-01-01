@@ -262,6 +262,7 @@ export const settings: SettingsState = {
   },
   hasUnsavedChanges: false, hasStoredApiKey: false, codexInstalled: true, providerDisplay: 'Codex', screenAllowed: true,
   screenRequested: false, screenCaptureStatus: 'verified', micStatus: 'allowed',
+  updatesConfigured: true, canCheckForUpdates: true, automaticUpdateChecks: true,
   audioSources: [
     { id: 'system', label: 'All system audio' }, { id: 'ru.keepcoder.Telegram', label: 'Telegram' },
     { id: 'com.microsoft.teams2', label: 'Microsoft Teams' }, { id: 'com.google.Chrome', label: 'Google Chrome' },
