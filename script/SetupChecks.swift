@@ -1005,6 +1005,33 @@ extension Assistant {
     path = "hold"
     makeRecorder = makeCall
     clearChat()
+    var completeSelection: (@MainActor ([URL]) -> Void)?
+    var picker: NSOpenPanel?
+    chooseQuickImages { picker = $0; completeSelection = $1 }
+    clearChat()
+    completeSelection?([root.appendingPathComponent("setup.png")])
+    try check(picker != nil && completeSelection != nil && !importing && job == nil,
+      "a delayed Attach cannot add images to a new chat")
+    picker = nil
+    completeSelection = nil
+    chooseQuickImages { picker = $0; completeSelection = $1 }
+    let slots = panelBridge.thumbnails(
+      for: [sample, Data(), sample].map(DraftPage.init), retaining: [sample])
+    let intact = slots.count == 3 && Set(slots.map(\.id)).count == 3
+    let single = await quickJS("""
+      const request = { type: 'quick.submit', text: 'First', revision: \(quickRevision),
+                        draftRevision: \(quickDraftRevision), steering: false };
+      const channel = webkit.messageHandlers.lumaPanel;
+      const answers = await Promise.all([channel.postMessage(request), channel.postMessage(request)]);
+      return answers[0] && !answers[1];
+      """)
+    try check(intact && slots[1].preview.isEmpty, "duplicate and unavailable previews retain separate slots")
+    try check(single && pendingText == "First", "a repeated submit cannot turn into a clarification")
+    completeSelection?([root.appendingPathComponent("setup.png")])
+    try check(picker != nil && completeSelection != nil && !importing && busy && acceptsSteer,
+      "a delayed Attach cannot replace an active reply")
+    picker = nil
+    clearChat()
     clipboard.clearContents()
     clipboard.setString("Text only", forType: .string)
     try check(panel.pasteImages?() == false, "plain text uses the native paste action")
@@ -1158,8 +1185,16 @@ extension Assistant {
         && history[0].userText == "Which setting should I change?",
       "a second page keeps the caption of the unfinished question")
     try check(act("edit", at: 0), "edit combined question")
-    removeDraftImage(at: 1)
-    try check(draftImages == [sample], "remove only the selected page")
+    try await wait("two identical pages are independently removable") {
+      await quickJS("return document.querySelectorAll('[data-testid=draft-images] button').length === 2")
+    }
+    try check(await quickJS("""
+      const first = document.querySelector('[data-testid=draft-images] button');
+      first.click(); first.click(); return true;
+      """), "repeat the same remove action before the next render")
+    try await wait("a stale removal cannot remove the other page") {
+      self.draftImages == [sample] && !self.busy
+    }
     removeDraftImage(at: 0)
     try check(draftImages.isEmpty && !draft.isEmpty, "removing a screenshot keeps the draft")
     path = "hold"
@@ -1219,6 +1254,9 @@ extension Assistant {
     try await wait("Research composer rendered") {
       await js("return !!document.querySelector('[data-pane=\"research\"] textarea')")
     }
+    try check(await js("return await webkit.messageHandlers.lumaPanel.postMessage({type:'quick.cancel'})")
+      && self.research === side, "Quick Escape preserves the Research session")
+    panel.present()
     _ = clipboard.copyQuestion("", images: [sample])
     panel.makeFirstResponder(panelBridge.web)
     try check(
@@ -1228,10 +1266,12 @@ extension Assistant {
     try await wait("pasted page stays in Research only") {
       !side.running && side.state.attachments.count == 1 && self.draftImages.isEmpty
     }
-    try await wait("remove pasted image") {
-      await js("return await webkit.messageHandlers.lumaPanel.postMessage({type:'research.detach',index:0})")
-        && side.state.attachments.isEmpty
+    try await wait("Research attachment has a remove button") {
+      await js("return !!document.querySelector('[data-testid=attachments] button')")
     }
+    try check(await js("document.querySelector('[data-testid=attachments] button').click(); return true"),
+      "click remove in Research")
+    try await wait("remove pasted image") { side.state.attachments.isEmpty }
     let mic = RecorderFixture()
     makeMicrophone = { _ in mic }
     path = "spoken"

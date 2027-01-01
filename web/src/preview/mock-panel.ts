@@ -419,7 +419,7 @@ export class MockPanel {
         this.record('call')
         return true
       case 'quick.removeDraftImage':
-        this.quick({ draftImages: quick.draftImages.filter((_, i) => i !== command.index) })
+        this.quick({ draftImages: quick.draftImages.filter(page => page.id !== command.key) })
         this.push()
         return true
       case 'quick.dictate': this.record('dictation'); return true
@@ -468,8 +468,8 @@ export class MockPanel {
       }
       case 'research.detach':
         this.research({
-          attachments: research.attachments.filter((_, i) => i !== command.index),
-          attachmentPreviews: research.attachmentPreviews.filter((_, i) => i !== command.index),
+          attachments: research.attachments.filter((_, i) => research.attachmentPreviews[i]?.id !== command.key),
+          attachmentPreviews: research.attachmentPreviews.filter(page => page.id !== command.key),
         })
         this.push()
         return true

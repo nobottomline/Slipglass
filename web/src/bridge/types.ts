@@ -149,14 +149,14 @@ export type PanelCommand =
   | { type: 'hidePanel' }
   | { type: 'newChat' }
   | { type: 'quick.setDraft'; text: string }
-  | { type: 'quick.submit'; text?: string }
+  | { type: 'quick.submit'; text: string; revision: number; draftRevision: number; steering: boolean }
   | { type: 'quick.stop' }
   | { type: 'quick.cancel' }
   | { type: 'quick.attachFiles' }
   | { type: 'quick.capture' }
   | { type: 'quick.paste' }
   | { type: 'quick.recordCall' }
-  | { type: 'quick.removeDraftImage'; index: number }
+  | { type: 'quick.removeDraftImage'; key: string }
   | { type: 'quick.dictate' }
   | { type: 'quick.stopRecording' }
   | { type: 'quick.copyStopped' }
@@ -174,7 +174,7 @@ export type PanelCommand =
   | { type: 'research.chooseFolder' }
   | { type: 'research.removeFolder' }
   | { type: 'research.attach' }
-  | { type: 'research.detach'; index: number }
+  | { type: 'research.detach'; key: string }
   | { type: 'research.micStart' }
   | { type: 'research.micFinish' }
   | { type: 'research.micCancel' }

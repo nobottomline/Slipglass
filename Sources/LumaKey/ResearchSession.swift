@@ -44,7 +44,11 @@ import UniformTypeIdentifiers
   let settings: Settings
   private let snapshot: Question
   private var pendingAnchorIndex = -1
-  private var pending = [Data]()
+  private var pendingPages = [DraftPage]()
+  private var pending: [Data] {
+    get { pendingPages.map(\.data) }
+    set { pendingPages = newValue.map(DraftPage.init) }
+  }
   private var retryBackup: [Message]?
   private var apiInput: HTTPProvider.ResearchInput?
   private var tools: StudyTools?
@@ -150,7 +154,7 @@ import UniformTypeIdentifiers
       restoreMode: state.restoreMode,
       restoredText: state.restored,
       attachments: state.attachments,
-      attachmentPreviews: bridge?.thumbnails(for: pending, retaining: retained) ?? [],
+      attachmentPreviews: bridge?.thumbnails(for: pendingPages, retaining: retained) ?? [],
       stoppedPrompt: state.stopped,
       mic: micPayload
     )
@@ -405,7 +409,7 @@ import UniformTypeIdentifiers
         let imported = try await (pasted ?? .files(pics)).load()
         guard let self, self.stamp == ticket, !self.closed else { return }
         try Question.validateImages(self.images + self.pending + imported)
-        self.pending += imported
+        self.pendingPages += imported.map(DraftPage.init)
         self.state.attachments += pics.map(\.lastPathComponent)
         for _ in imported where pasted != nil {
           self.state.attachments.append("Pasted image \(self.state.attachments.count + 1)")
@@ -681,8 +685,9 @@ import UniformTypeIdentifiers
     case "micFinish": finishDictation()
     case "micCancel": cancelMic()
     case "attach": chooseFiles()
-    case "detach" where !running && pending.indices.contains(index):
-      pending.remove(at: index)
+    case "detach" where !running:
+      guard let index = pendingPages.firstIndex(where: { $0.id == text }) else { return false }
+      pendingPages.remove(at: index)
       state.attachments.remove(at: index)
       publish()
     case "editStopped" where !state.stopped.isEmpty:

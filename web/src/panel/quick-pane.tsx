@@ -2,7 +2,7 @@ import { BookOpen, BookOpenCheck, CircleAlert, Globe, Minus, RotateCw, SlidersHo
 import { memo, useRef, useState, type ReactNode } from 'react'
 import type { QuickMessageAction, QuickState } from '../bridge/types'
 import { Answer } from '../components/answer'
-import { Composer, RemoveButton } from '../components/composer'
+import { Composer, DraftImages } from '../components/composer'
 import { CopyButton } from '../components/copy-button'
 import { Capsule, Dock } from '../components/dock'
 import { IconButton } from '../components/icon-button'
@@ -170,15 +170,23 @@ export function QuickPane({ quick, researchOpen, split }: { quick: QuickState; r
   const { audio, messages, busy } = quick
   const live = liveTurn(quick)
   const recording = !!audio?.active
-    const filled = !!draft.value.trim()
+  const filled = !!draft.value.trim()
   // Same rule as Swift, applied to the text on screen rather than its last echo.
   const canSubmit = quick.acceptsSteer ? filled : !busy && (filled || quick.draftImages.length > 0)
   const empty = !messages.length && !live
 
+  const submitting = useRef(false)
   async function submit() {
-    if (!canSubmit) return
-    draft.submitted(draft.value)
-    await sendPanel({ type: 'quick.submit', text: draft.value })
+    if (!canSubmit || submitting.current) return
+    submitting.current = true
+    const text = draft.value
+    draft.submitted(text)
+    try {
+      const accepted = await sendPanelBool({
+        type: 'quick.submit', text, revision: quick.revision, draftRevision: quick.draftRevision, steering: quick.acceptsSteer,
+      })
+      if (accepted) draft.cleared(text)
+    } finally { submitting.current = false }
   }
 
   const turns = messages.map((message, index) => <Turn key={index} index={index} text={message.userText} previews={message.previews}
@@ -212,16 +220,8 @@ export function QuickPane({ quick, researchOpen, split }: { quick: QuickState; r
           canSubmit={canSubmit} steering={quick.acceptsSteer} sendLabel="Send" busy={busy} importing={quick.importing}
           onStop={() => sendPanel({ type: 'quick.stop' })} onDictate={() => sendPanel({ type: 'quick.dictate' })}
           attachLabel="Attach images" attachDisabled={busy} onAttach={() => sendPanel({ type: 'quick.attachFiles' })}
-          attachments={quick.draftImages.length > 0 && <div data-testid="draft-images"
-            className="flex gap-2.5 overflow-x-auto px-1.5 pt-2 pb-1.5 [scrollbar-width:none]">
-            {quick.draftImages.map((image, index) => <div key={image.id} className="relative shrink-0">
-              <img src={'data:image/jpeg;base64,' + image.preview} alt={`Page ${index + 1}`} draggable={false}
-                className="h-12 w-[72px] rounded-[8px] bg-fill object-cover object-top shadow-[0_0_0_0.5px_var(--color-edge)]" />
-              <RemoveButton label={`Remove page ${index + 1}`} disabled={busy}
-                className="absolute -top-1.5 -right-1.5 bg-ink text-sheet active:bg-soft"
-                onClick={() => sendPanel({ type: 'quick.removeDraftImage', index })} />
-            </div>)}
-          </div>} />
+          attachments={<DraftImages images={quick.draftImages} disabled={busy}
+            onRemove={key => sendPanel({ type: 'quick.removeDraftImage', key })} />} />
       </Capsule>
     </Dock>
   </>

@@ -1,10 +1,10 @@
 import {
-  BookOpen, Check, ChevronRight, CircleAlert, Folder, FolderPlus, Globe, GlobeOff, Image, MessageSquareText, RotateCw, X,
+  BookOpen, Check, ChevronRight, CircleAlert, Folder, FolderPlus, Globe, GlobeOff, MessageSquareText, RotateCw, X,
 } from 'lucide-react'
 import { memo, useMemo, useRef, useState, type RefObject } from 'react'
 import type { ResearchMessage, ResearchMessageAction, ResearchState } from '../bridge/types'
 import { Answer } from '../components/answer'
-import { Composer, RemoveButton } from '../components/composer'
+import { Composer, DraftImages } from '../components/composer'
 import { CopyButton } from '../components/copy-button'
 import { Capsule, Dock } from '../components/dock'
 import { IconButton } from '../components/icon-button'
@@ -232,25 +232,8 @@ export function ResearchPane({ research, split, viewer, closing, onView, onBack,
             onDictate={() => sendPanel({ type: 'research.micStart' })}
             attachLabel={first && !folderName ? 'Attach images or documents' : 'Attach images'} attachDisabled={busy}
             onAttach={() => sendPanel({ type: 'research.attach' })}
-            attachments={attachments.length > 0 && <div data-testid="attachments"
-              className={cn('attachments flex overflow-x-auto [scrollbar-width:none]',
-                attachmentPreviews.length > 0 ? 'gap-2.5 px-1.5 pt-2 pb-1.5' : 'gap-1.5 px-1.5 pt-1.5 pb-1.5')}>
-              {attachmentPreviews.length > 0
-                ? attachmentPreviews.map((image, index) => <div key={image.id} className="relative shrink-0">
-                  <img src={'data:image/jpeg;base64,' + image.preview} alt={attachments[index] ?? `Attachment ${index + 1}`} draggable={false}
-                    className="h-12 w-[72px] rounded-[8px] bg-fill object-cover object-top shadow-[0_0_0_0.5px_var(--color-edge)]" />
-                  <RemoveButton label={`Remove ${attachments[index] ?? `attachment ${index + 1}`}`} disabled={locked}
-                    className="absolute -top-1.5 -right-1.5 bg-ink text-sheet active:bg-soft"
-                    onClick={() => sendPanel({ type: 'research.detach', index })} />
-                </div>)
-                : attachments.map((name, index) => <span key={index}
-                  className="flex h-[26px] max-w-[200px] shrink-0 items-center gap-1.5 rounded-[9px] bg-hover pr-1 pl-2 text-sm text-ink">
-                  <Image size={13} strokeWidth={1.75} className="shrink-0 text-faint" aria-hidden />
-                  <span className="truncate">{name}</span>
-                  <RemoveButton label={`Remove ${name}`} disabled={locked} className="text-faint hover:bg-press hover:text-ink active:bg-edge"
-                    onClick={() => sendPanel({ type: 'research.detach', index })} />
-                </span>)}
-            </div>} />
+            attachments={<DraftImages images={attachmentPreviews} names={attachments} disabled={locked}
+              onRemove={key => sendPanel({ type: 'research.detach', key })} />} />
         </Capsule>
       </Dock>
     </div>

@@ -402,6 +402,13 @@ Preserve every trust boundary and desktop invariant:
   and full-resolution screenshots. WebViews receive display strings and
   downscaled JPEG thumbnails only; API keys and filesystem paths never cross
   the bridge.
+- Each draft attachment has its own ID. The JPEG cache can share identical
+  bytes, but removing a page must still target the selected copy even if
+  WebKit is a render behind or a preview failed.
+- Quick sends the displayed conversation and draft revisions with each submit.
+  Swift rejects a stale send before changing the draft, so a repeated Return
+  cannot steer the reply it just started. Changing chats or starting work
+  invalidates any outstanding Quick file selection.
 - Production assets compile to classic IIFE scripts (no `type="module"` over
   `file://`), ship woff2-only KaTeX fonts and enforce `default-src 'none'`
   CSP. Interactive UI tooltips stay inside the DOM (Radix) because native HTML

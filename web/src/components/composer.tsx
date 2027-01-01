@@ -1,5 +1,6 @@
-import { ArrowUp, Mic, Paperclip, Square, X } from 'lucide-react'
+import { ArrowUp, Image, Mic, Paperclip, Square, X } from 'lucide-react'
 import { useLayoutEffect, type ReactNode, type RefObject } from 'react'
+import type { DraftThumbnail } from '../bridge/types'
 import { cn } from '../lib/cn'
 import { composing } from '../lib/hooks'
 import { IconButton } from './icon-button'
@@ -72,7 +73,7 @@ export function Composer(props: ComposerProps) {
           onKeyDown={event => {
             if (event.key !== 'Enter' || event.shiftKey || composing(event.nativeEvent)) return
             event.preventDefault()
-            props.onSubmit()
+            if (!event.repeat) props.onSubmit()
           }}
           className={'block min-w-0 flex-1 resize-none bg-transparent px-1.5 py-1.5 text-lg text-ink outline-none select-text ' +
             'placeholder:whitespace-nowrap'} />
@@ -104,4 +105,32 @@ export function RemoveButton({ label, onClick, disabled, className }: {
     className={cn('press grid size-[18px] place-items-center rounded-full disabled:opacity-40', className)}>
     <X size={11} strokeWidth={2.25} aria-hidden />
   </button>
+}
+
+export function DraftImages({ images, names, disabled, onRemove }: {
+  images: DraftThumbnail[]
+  names?: string[]
+  disabled: boolean
+  onRemove: (id: string) => void
+}) {
+  if (!images.length) return null
+  return <div data-testid={names ? 'attachments' : 'draft-images'}
+    className={cn(names && 'attachments', 'flex gap-2.5 overflow-x-auto px-1.5 pt-2 pb-1.5 [scrollbar-width:none]')}>
+    {images.map(({ id, preview }, index) => {
+      const name = names?.[index]
+      const label = name ?? `Page ${index + 1}`
+      return <div key={id} className="relative shrink-0">
+        {preview
+          ? <img src={'data:image/jpeg;base64,' + preview} alt={label} draggable={false}
+              className="h-12 w-[72px] rounded-[8px] bg-fill object-cover object-top shadow-[0_0_0_0.5px_var(--color-edge)]" />
+          : <span className="flex h-12 w-[72px] flex-col items-center justify-center rounded-[8px] bg-fill px-1.5 text-soft">
+              <Image size={16} aria-hidden />
+              <span className="max-w-full truncate text-xs">{label}</span>
+            </span>}
+        <RemoveButton label={`Remove ${name ?? 'page ' + (index + 1)}`} disabled={disabled}
+          className="absolute -top-1.5 -right-1.5 bg-ink text-sheet active:bg-soft"
+          onClick={() => onRemove(id)} />
+      </div>
+    })}
+  </div>
 }

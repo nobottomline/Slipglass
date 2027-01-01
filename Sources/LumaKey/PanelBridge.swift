@@ -28,6 +28,12 @@ struct QuickMessagePayload: Encodable {
   let count: Int
 }
 
+// Identical pages can occur more than once, even in the same draft.
+struct DraftPage {
+  let id = UUID().uuidString
+  let data: Data
+}
+
 struct DraftThumbnailPayload: Encodable {
   let id: String
   let preview: String
@@ -142,6 +148,8 @@ struct PanelCommandEnvelope: Decodable {
   let pane: String?
   let index: Int?
   let revision: Int?
+  let draftRevision: Int?
+  let steering: Bool?
   let action: String?
   let text: String?
   let messageId: String?
@@ -158,7 +166,7 @@ struct PanelCommandEnvelope: Decodable {
   private var researchStreamPending: Task<Void, Never>?
   private var pendingQuickDelta: StreamDeltaPayload?
   private var pendingResearchDelta: StreamDeltaPayload?
-  private var thumbnailCache = [Data: (id: String, base64: String)]()
+  private var thumbnailCache = [Data: String]()
 
   var onCommand: ((PanelCommandEnvelope) async -> Any?)?
   var onContentProcessTerminated: (() -> Void)?
@@ -198,17 +206,16 @@ struct PanelCommandEnvelope: Decodable {
 
   // MARK: - Thumbnail cache (only small <=300px JPEGs ever cross into WebKit)
 
-  func thumbnails(for images: [Data], retaining activeImages: Set<Data>) -> [DraftThumbnailPayload] {
+  func thumbnails(for images: [DraftPage], retaining activeImages: Set<Data>) -> [DraftThumbnailPayload] {
     pruneThumbnails(retaining: activeImages)
-    return images.compactMap { data in
-      let entry = cachedThumbnail(for: data)
-      return entry.map { DraftThumbnailPayload(id: $0.id, preview: $0.base64) }
+    return images.map { page in
+      DraftThumbnailPayload(id: page.id, preview: cachedThumbnail(for: page.data) ?? "")
     }
   }
 
   func previewStrings(for images: [Data], retaining activeImages: Set<Data>) -> [String] {
     pruneThumbnails(retaining: activeImages)
-    return images.compactMap { cachedThumbnail(for: $0)?.base64 }
+    return images.compactMap { cachedThumbnail(for: $0) }
   }
 
   private func pruneThumbnails(retaining activeImages: Set<Data>) {
@@ -217,10 +224,10 @@ struct PanelCommandEnvelope: Decodable {
     }
   }
 
-  private func cachedThumbnail(for data: Data) -> (id: String, base64: String)? {
+  private func cachedThumbnail(for data: Data) -> String? {
     if let existing = thumbnailCache[data] { return existing }
     guard let jpeg = ScreenshotPreview.jpeg(data) else { return nil }
-    let entry = (id: UUID().uuidString, base64: jpeg.base64EncodedString())
+    let entry = jpeg.base64EncodedString()
     thumbnailCache[data] = entry
     return entry
   }

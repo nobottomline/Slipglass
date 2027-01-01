@@ -8,7 +8,7 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
   var settings = Settings.load() ?? Settings()
   var text = ""
   private var syncingDraftFromWeb = false
-  private var quickDraftRevision = 0
+  private(set) var quickDraftRevision = 0
   var draft = "" {
     didSet {
       if !syncingDraftFromWeb && draft != oldValue {
@@ -27,11 +27,17 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
   private var researchRevision: UUID?
   private(set) var quickInFront = false
   private(set) var activePane = "quick"
-  private(set) var draftImages = [Data]()
+  private var draftPages = [DraftPage]()
+  private(set) var draftImages: [Data] {
+    get { draftPages.map(\.data) }
+    set { draftPages = newValue.map(DraftPage.init) }
+  }
   private(set) var importing = false
   private(set) var stoppedPrompt = ""
   var problem: String?
-  var busy = false
+  var busy = false {
+    didSet { if busy { dismissQuickChooser() } }
+  }
   var recording = false
   var status = "Ready"
   private(set) var quickRevision = 0
@@ -156,7 +162,7 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
       draftRevision: quickDraftRevision,
       draftImages: busy
         ? []
-        : panelBridge.thumbnails(for: draftImages, retaining: retainedImages),
+        : panelBridge.thumbnails(for: draftPages, retaining: retainedImages),
       stoppedPrompt: stoppedPrompt,
       busy: busy,
       importing: importing,
@@ -260,8 +266,7 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
     panel.escape = { [weak self] in self?.cancel() }
     panel.didHide = { [weak self] in
-      self?.quickChooser?.cancel(nil)
-      self?.quickChooser = nil
+      self?.dismissQuickChooser()
       self?.research?.dismissChooser()
       self?.research?.cancelMic()
       guard let self, self.item == nil, self.audio != nil || self.recording else { return }
@@ -354,6 +359,8 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
       }
       return true
     case "quick.submit":
+      guard command.revision == quickRevision, command.draftRevision == quickDraftRevision,
+        command.steering == acceptsSteer, !busy || acceptsSteer else { return false }
       if let value = command.text {
         syncingDraftFromWeb = true
         draft = value
@@ -364,7 +371,7 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
       stopReply()
       return true
     case "quick.cancel":
-      cancel()
+      cancelQuick()
       return true
     case "quick.attachFiles":
       chooseQuickImages()
@@ -379,7 +386,10 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
       voice()
       return true
     case "quick.removeDraftImage":
-      if let index = command.index { removeDraftImage(at: index) }
+      guard !busy, let index = draftPages.firstIndex(where: { $0.id == command.key }) else {
+        return false
+      }
+      removeDraftImage(at: index)
       return true
     case "quick.dictate":
       dictate()
@@ -416,7 +426,7 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
     case "research.attach":
       return await research?.command("attach") ?? false
     case "research.detach":
-      return await research?.command("detach", index: command.index ?? -1) ?? false
+      return await research?.command("detach", text: command.key ?? "") ?? false
     case "research.micStart":
       return await research?.command("micStart") ?? false
     case "research.micFinish":
@@ -593,20 +603,31 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
     return true
   }
 
-  private func chooseQuickImages() {
+  private func dismissQuickChooser() {
+    let chooser = quickChooser
+    quickChooser = nil
+    chooser?.cancel(nil)
+  }
+
+  func chooseQuickImages(
+    present: (NSOpenPanel, @escaping @MainActor ([URL]) -> Void) -> Void = { picker, complete in
+      NSApp.activate(ignoringOtherApps: true)
+      picker.begin { response in complete(response == .OK ? picker.urls : []) }
+    }
+  ) {
     guard quickChooser == nil, !busy else { return }
     let openPanel = NSOpenPanel()
     openPanel.level = NSWindow.Level(rawValue: panel.level.rawValue + 1)
     openPanel.allowsMultipleSelection = true
     openPanel.allowedContentTypes = [.png, .jpeg, .heic]
     openPanel.prompt = "Attach"
+    let id = generation
     quickChooser = openPanel
-    NSApp.activate(ignoringOtherApps: true)
-    openPanel.begin { [weak self, weak openPanel] response in
+    present(openPanel) { [weak self, weak openPanel] urls in
       guard let self, let openPanel, self.quickChooser === openPanel else { return }
       self.quickChooser = nil
-      if response == .OK, !openPanel.urls.isEmpty {
-        self.importDraftImages(from: .files(openPanel.urls))
+      if self.generation == id, !self.busy, !urls.isEmpty {
+        self.importDraftImages(from: .files(urls))
       }
     }
   }
@@ -624,7 +645,7 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard generation == id else { return }
         try Question.validateImages(
           history.flatMap { $0.question.images } + draftImages + images)
-        draftImages += images
+        draftPages += images.map(DraftPage.init)
       } catch {
         guard generation == id else { return }
         problem = error.localizedDescription
@@ -639,8 +660,8 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
   }
 
   func removeDraftImage(at index: Int) {
-    guard !busy, draftImages.indices.contains(index) else { return }
-    draftImages.remove(at: index)
+    guard !busy, draftPages.indices.contains(index) else { return }
+    draftPages.remove(at: index)
     publishPanel()
   }
 
@@ -808,11 +829,16 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
       endAudio(generation)
       return
     }
-    if importing { cancelImport(); return }
-    if !busy, let research, !quickInFront || panel.frame.width >= 674 {
+    if let research, panel.frame.width < 674 ? !quickInFront : activePane == "research" {
       if research.running { research.stop() } else { endResearch() }
       return
     }
+    cancelQuick()
+  }
+
+  private func cancelQuick() {
+    if audioActive { endAudio(generation); return }
+    if importing { cancelImport(); return }
     if let index = regenerating {
       job?.cancel()
       endRegeneration(at: index)
@@ -830,6 +856,7 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
   }
 
   private func stopWork() {
+    dismissQuickChooser()
     captures.forEach { $0.cancel() }
     captures = []
     pendingQuestion = nil
@@ -991,7 +1018,7 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
           guard generation == id else { return }
           captures.removeFirst()
           try Question.validateImages(previous + draftImages + [data])
-          draftImages.append(data)
+          draftPages.append(DraftPage(data: data))
         }
         let caption = pendingText
         pendingCapture = caption.isEmpty
