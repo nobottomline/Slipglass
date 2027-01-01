@@ -13,6 +13,16 @@ public enum Question: Sendable {
     }
   }
 
+  // Provider instructions are never part of the user's editable caption.
+  public var requestText: String {
+    if case .pages(_, let text) = self, text.isEmpty { return "Read the attached pages in order." }
+    return caption
+  }
+
+  public var transcriptText: String {
+    requestText.isEmpty ? "See attached page" : requestText
+  }
+
   public static func validateImages(_ images: [Data]) throws {
     guard images.count <= 8, images.reduce(0, { $0 + $1.count }) <= 24 * 1024 * 1024 else {
       throw AssistantError(
@@ -31,7 +41,7 @@ public enum Question: Sendable {
   public static func combined(_ text: String, images: [Data]) -> Question {
     if images.isEmpty { return .text(text) }
     if text.isEmpty && images.count == 1 { return .png(images[0]) }
-    return .pages(images, text.isEmpty ? "Read the attached pages in order." : text)
+    return .pages(images, text)
   }
 
   func checkSubmission() throws {

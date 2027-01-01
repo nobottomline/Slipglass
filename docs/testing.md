@@ -9,8 +9,8 @@ Run the app checks one at a time. They share the build output in `dist/`.
 | Command | What it checks |
 | --- | --- |
 | `swift test` | Providers with test responses, conversation state, course indexing, shell limits and Codex events |
-| `./script/build_and_run.sh --verify` | Markdown, formulas, plot coordinates, zoom, fractional powers, scrolling and panel visibility |
-| `./script/verify_setup.sh --chat` | Command V in both panes, editing shortcuts, call failures and chat controls with synthetic media and API replies |
+| `./script/build_and_run.sh --verify` | Markdown, formulas, plot coordinates, zoom, drag and cancellation, fractional powers, scrolling and panel visibility |
+| `./script/verify_setup.sh --chat` | Paste in split and compact views, Settings edits, early Steer, multi-page scrolling and call failures with synthetic media and API replies |
 | `./script/verify_setup.sh` | The chat checks plus shortcuts, permission prompts, recording controls and live window capture |
 
 Run the last check on an unlocked Mac with the default shortcuts free and

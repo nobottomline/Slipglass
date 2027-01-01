@@ -409,6 +409,11 @@ Preserve every trust boundary and desktop invariant:
   Swift rejects a stale send before changing the draft, so a repeated Return
   cannot steer the reply it just started. Changing chats or starting work
   invalidates any outstanding Quick file selection.
+- Capture and the reply share a Quick revision. Queue the capture before
+  publishing to WebKit so a clarification sent while the pixels arrive
+  stays valid. For uncaptioned pages, add the reading-order instruction
+  only to model requests and transcripts. Keeping the visible caption empty
+  preserves the reader's position when a streamed answer becomes history.
 - Production assets compile to classic IIFE scripts (no `type="module"` over
   `file://`), ship woff2-only KaTeX fonts and enforce `default-src 'none'`
   CSP. Interactive UI tooltips stay inside the DOM (Radix) because native HTML

@@ -384,12 +384,12 @@ public final class CodexSession: Sendable {
       let parts: [JSON]
       switch question {
       case .text(let text): parts = [["type": "text", "text": text]]
-      case .pages(let images, let caption):
+      case .pages(let images, _):
         guard modalities.contains("image") else {
           throw AssistantError("Choose a model that accepts images.")
         }
         parts =
-          [["type": "text", "text": caption]]
+          [["type": "text", "text": question.requestText]]
           + images.map {
             ["type": "image", "url": "data:image/png;base64," + $0.base64EncodedString()]
           }

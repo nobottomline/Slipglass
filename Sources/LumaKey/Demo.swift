@@ -128,13 +128,6 @@ extension Assistant {
           try await snapshot(dir.appendingPathComponent("actions-dark.png"))
 
           // 4. Streaming scroll preservation (follow at bottom, hold when scrolled up, keep position on finish)
-          let longChunk =
-            String(
-              repeating: "A long paragraph with a formula $x^2+1$ and a line of explanation.\n\n",
-              count: 28)
-          history = [Exchange(question: .text("Keep reading"), answer: "First.")]
-          text = longChunk
-          publishPanel(bumpQuickRevision: true)
           try await verifyScript(
             """
             const thread = document.querySelector('[data-testid="quick-thread"]');
@@ -212,13 +205,43 @@ extension Assistant {
             const card = document.querySelector('[data-testid="plot"]');
             const d = () => card.querySelector('.curve').getAttribute('d');
             const original = d();
-            card.querySelector('[aria-label="Zoom in"]').click();
+            const view = card.querySelector('svg.function-plot');
+            const point = (type, x) => {
+              const at = new DOMPoint(x, 120).matrixTransform(view.getScreenCTM());
+              view.dispatchEvent(new PointerEvent(type, {
+                pointerId: 7, isPrimary: true, clientX: at.x, clientY: at.y,
+              }));
+            };
+            // Synthetic pointers are not registered with WebKit. Drive one frame
+            // explicitly, including when the QA window is occluded.
+            const schedule = window.requestAnimationFrame;
+            let frame;
+            view.setPointerCapture = () => {};
+            try {
+              card.querySelector('[aria-label="Zoom in"]').click();
+              const zoomed = d();
+              if (zoomed === original) return false;
+              point('pointerdown', 109);
+              window.requestAnimationFrame = callback => { frame = callback; return 0 };
+              point('pointermove', 154);
+              window.requestAnimationFrame = schedule;
+              frame(performance.now());
+              if (d() === zoomed) return false;
+              point('pointercancel', 154);
+              if (d() !== zoomed) return false;
+              point('pointerdown', 109);
+              point('pointerup', 154);
+              if (d() === zoomed) return false;
+              point('pointermove', 109);
+              if (!card.querySelector('.coordinates')?.textContent.includes('y ')) return false;
+            } finally {
+              window.requestAnimationFrame = schedule;
+              delete view.setPointerCapture;
+            }
             if (d() === original) return false;
             card.querySelector('[aria-label="Reset view"]').click();
             if (d() !== original) return false;
-            const view = card.querySelector('svg.function-plot');
-            const at = new DOMPoint(109, 120).matrixTransform(view.getScreenCTM());
-            view.dispatchEvent(new PointerEvent('pointermove', { clientX: at.x, clientY: at.y }));
+            point('pointermove', 109);
             if (!card.querySelector('.coordinates')?.textContent.includes('y ')) return false;
             view.dispatchEvent(new PointerEvent('pointerleave'));
             return view && view.querySelectorAll('.guide').length === 2 && !!view.querySelector('circle.open')

@@ -120,8 +120,8 @@ public struct HTTPProvider: Sendable {
   private func content(_ question: Question) -> Any {
     switch question {
     case .text(let text): return text
-    case .pages(let images, let text):
-      return [["type": "text", "text": text] as [String: Any]]
+    case .pages(let images, _):
+      return [["type": "text", "text": question.requestText] as [String: Any]]
         + images.map {
           [
             "type": "image_url",

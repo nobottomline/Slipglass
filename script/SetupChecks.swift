@@ -108,6 +108,7 @@ import WebKit
 }
 
 private final class ReplyFixture: URLProtocol, @unchecked Sendable {
+  @MainActor static var finishPages: (() -> Void)?
   override class func canInit(with request: URLRequest) -> Bool { true }
   override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
   override func startLoading() {
@@ -116,6 +117,18 @@ private final class ReplyFixture: URLProtocol, @unchecked Sendable {
     client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
     let value = request.url!.pathComponents[1]
     if value == "hold" { return }
+    if value == "pages" {
+      let body = String(repeating: #"A paragraph to scroll past while reading the answer.\n\n"#, count: 45)
+      let chunk = #"data: {"choices":[{"delta":{"content":"\#(body)"}}]}"#
+      client?.urlProtocol(self, didLoad: Data((chunk + "\n\n").utf8))
+      Task { @MainActor in
+        Self.finishPages = {
+          self.client?.urlProtocol(self, didLoad: Data("data: [DONE]\n\n".utf8))
+          self.client?.urlProtocolDidFinishLoading(self)
+        }
+      }
+      return
+    }
     if value == "steering" {
       var body = request.httpBody ?? Data()
       if let stream = request.httpBodyStream {
@@ -260,21 +273,43 @@ extension Assistant {
           }
           try await waitWeb(settingsWeb, "return !!document.querySelector('[data-testid=\"settings-body\"]')")
           try await export(editor, "setup")
-          let field = NSTextField(string: "Example")
-          editor.contentView?.addSubview(field)
-          editor.makeFirstResponder(field)
-          guard let text = field.currentEditor() as? NSTextView else {
-            throw CocoaError(.coderInvalidValue)
+          var savedInstructions: String?
+          settingsController?.onSave = { options, _, _ in savedInstructions = options.instructions }
+          try await waitWeb(settingsWeb, """
+            return await webkit.messageHandlers.lumaSettings.postMessage({type:'setTab',tab:'answers'});
+            """)
+          try await waitWeb(settingsWeb, "return !!document.querySelector('#instructions')")
+          try check(editor.makeFirstResponder(settingsWeb), "Settings WebKit can take focus")
+          try await waitWeb(settingsWeb, """
+            const field = document.querySelector('#instructions');
+            field.focus();
+            Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(field, 'Example');
+            field.dispatchEvent(new Event('input', {bubbles:true}));
+            return true;
+            """)
+          for key in ["a", "ф"] {
+            try await waitWeb(settingsWeb, """
+              const field = document.querySelector('#instructions');
+              field.focus();
+              field.setSelectionRange(2,2);
+              return document.activeElement === field && field.value === 'Example';
+              """)
+            try check(try editShortcut(editor, key, code: 0), "Settings accepts Command \(key)")
+            try await waitWeb(settingsWeb, """
+              const field = document.querySelector('#instructions');
+              return field.selectionStart === 0 && field.selectionEnd === field.value.length;
+              """)
+            try check(true, "Command \(key) selects all instructions in WebKit")
           }
-          text.setSelectedRange(NSRange(location: 2, length: 0))
-          try check(
-            try editShortcut(editor, "a", code: 0) && text.selectedRange().length == 7,
-            "Settings Command A selects all text")
-          text.setSelectedRange(NSRange(location: 2, length: 0))
-          try check(
-            try editShortcut(editor, "ф", code: 0) && text.selectedRange().length == 7,
-            "Settings Command A works with a Cyrillic layout")
-          field.removeFromSuperview()
+          try await waitWeb(settingsWeb, """
+            document.querySelector('[data-testid=save]').click();
+            return true;
+            """)
+          let deadline = ContinuousClock.now + .seconds(5)
+          while savedInstructions == nil && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+          }
+          try check(savedInstructions == "Example", "Settings Save delivers edited instructions to Swift")
           editor.close()
           panel.present()
           let config = URLSessionConfiguration.ephemeral
@@ -1063,6 +1098,84 @@ extension Assistant {
         return !!q.querySelector('[data-testid=tile-window]') && q.querySelector('textarea').value === '';
         """) && self.draft.isEmpty
     }
+    path = "pages"
+    _ = clipboard.copyQuestion("", images: [sample, sample])
+    _ = panel.pasteImages?()
+    await job?.value
+    try await wait("two pages ready without a caption") {
+      await quickJS("return document.querySelectorAll('[data-testid=draft-images] img').length === 2")
+    }
+    try check(await quickJS("""
+      document.querySelector('[data-pane=quick] [data-testid=send]').click();
+      return true;
+      """), "send multiple pages without text")
+    try await wait("scroll up during a long streamed answer") {
+      guard ReplyFixture.finishPages != nil else { return false }
+      return await quickJS("""
+        const thread = document.querySelector('[data-testid=quick-thread]');
+        if (thread.scrollHeight < thread.clientHeight * 2 || thread.querySelectorAll('.previews img').length !== 2)
+          return false;
+        thread.scrollTop = 100;
+        return thread.scrollTop === 100 && !thread.querySelector('.question');
+        """)
+    }
+    ReplyFixture.finishPages?()
+    ReplyFixture.finishPages = nil
+    await job?.value
+    try await wait("multi-page answer finished in WebKit") {
+      await quickJS("return !!document.querySelector('[data-pane=quick] .actions .copy')")
+    }
+    let heldPosition = await quickJS("""
+      const thread = document.querySelector('[data-testid=quick-thread]');
+      return Math.abs(thread.scrollTop - 100) <= 1 && !thread.querySelector('.question');
+      """)
+    let cleanCaption = history.last?.userText == ""
+    let gate = AsyncStream<Void>.makeStream()
+    defer { gate.continuation.finish() }
+    path = "quick"
+    capture = { _ in
+      for await _ in gate.stream { break }
+      return sample
+    }
+    draft = "Variant 2"
+    screen()
+    try await wait("next screenshot in progress with a typed draft") {
+      await quickJS("""
+        const q = document.querySelector('[data-pane=quick]');
+        return !!q.querySelector('[aria-label=Stop]') && q.querySelector('textarea').value === 'Variant 2';
+        """)
+    }
+    let ready = await quickJS("""
+      const q = document.querySelector('[data-pane=quick]');
+      if (!q.querySelector('[aria-label=Steer]:enabled')) return false;
+      const field = q.querySelector('textarea');
+      for (let i = 0; i < 2; i++)
+        field.dispatchEvent(new KeyboardEvent('keydown', {key:'Enter', bubbles:true}));
+      return true;
+      """)
+    if ready {
+      try await wait("Return refines the request before pixels arrive") {
+        self.pendingText == "Variant 2" && self.draft.isEmpty
+      }
+    }
+    gate.continuation.finish()
+    await job?.value
+    capture = { _ in sample }
+    try check(heldPosition, "finishing an uncaptioned answer keeps the reading position")
+    try check(cleanCaption, "the page instruction stays out of the user's message")
+    try check(ready, "Steer is enabled before the screenshot is ready")
+    try check(history.count == 2 && history.last?.userText == "Variant 2"
+      && history.last?.question.images == [sample], "two Returns submit one clarification")
+    path = "hold"
+    try check(act("retry", at: 0), "retry the two pages")
+    try await wait("retry stays disabled until regeneration ends") {
+      await quickJS("""
+        const q = document.querySelector('[data-pane=quick]');
+        return !!q.querySelector('.retry.working:disabled') && !q.querySelector('.retry:enabled');
+        """)
+    }
+    stopReply()
+    clearChat()
     path = "hold"
     clipboard.clearContents()
     clipboard.setString("Text only", forType: .string)
@@ -1148,11 +1261,16 @@ extension Assistant {
     clearChat()
     path = "hold"
     screen()
+    let captureRevision = quickRevision
+    let draftAtCapture = quickDraftRevision
     try await wait("steer pending screenshot") { self.acceptsSteer && self.draftImages == [sample] }
-    draft = "2"
-    try check(canSubmit, "steering enabled while the answer is pending")
     path = "quick"
-    submit()
+    try check(await quickJS("""
+      return await webkit.messageHandlers.lumaPanel.postMessage({
+        type:'quick.submit', text:'2', steering:true,
+        revision:\(captureRevision), draftRevision:\(draftAtCapture)
+      });
+      """), "Steer sent during capture is still accepted after pixels arrive")
     await job?.value
     try check(
       history.count == 1 && history.first?.userText == "2"
@@ -1187,7 +1305,8 @@ extension Assistant {
           const prompt = q.querySelector('.prompt');
           const controls = prompt.querySelector('.prompt-actions');
           const bubble = prompt.querySelector('.question');
-          return bubble.textContent==='Which setting should I change?' && prompt.querySelector('img').naturalWidth>0
+          return controls.getBoundingClientRect().top >= bubble.getBoundingClientRect().bottom
+            && bubble.textContent==='Which setting should I change?' && prompt.querySelector('img').naturalWidth>0
             && !!controls.querySelector('.edit:enabled') && !!controls.querySelector('.copyPrompt')
             && !!q.querySelector('.actions .copy');
         """)
@@ -1293,11 +1412,31 @@ extension Assistant {
     try check(await js("return await webkit.messageHandlers.lumaPanel.postMessage({type:'quick.cancel'})")
       && self.research === side, "Quick Escape preserves the Research session")
     panel.present()
+    panel.makeFirstResponder(panelBridge.web)
+    _ = clipboard.copyQuestion("", images: [sample])
+    try await wait("focus starts in the Research input with both panes visible") {
+      await js("""
+        const input = document.querySelector('[data-pane=research] textarea');
+        input.focus();
+        return document.activeElement === input && !!document.querySelector('[data-testid=splitter]');
+        """) && self.activePane == "research"
+    }
+    try check(await js("""
+      const input = document.querySelector('[data-pane=quick] textarea');
+      input.focus();
+      return document.activeElement === input;
+      """), "move focus from Research to Quick")
+    try await wait("Quick receives focus in split view") { self.activePane == "quick" }
+    try check(try editShortcut(panel, "v", code: 9), "Command V into Quick with Research open")
+    await job?.value
+    try check(draftImages.count == 1 && side.state.attachments.isEmpty, "paste follows focus to Quick")
+    removeDraftImage(at: 0)
     _ = clipboard.copyQuestion("", images: [sample, sample])
     panel.makeFirstResponder(panelBridge.web)
     try check(
       await js("document.querySelector('[data-pane=\"research\"] textarea').focus(); return true"),
       "focus Research input")
+    try await wait("Research receives focus again") { self.activePane == "research" }
     try check(try editShortcut(panel, "v", code: 9), "Command V into Research")
     try await wait("pasted page stays in Research only") {
       !side.running && side.state.attachments.count == 2 && self.draftImages.isEmpty
@@ -1362,6 +1501,12 @@ extension Assistant {
     try check(
       await js("document.querySelector('[data-pane=\"research\"] [aria-label=\"Copy answer\"]').click();return true"),
       "copy Research")
+    try await wait("Research renders the sent attachment") {
+      await js("""
+        const r = document.querySelector('[data-pane=research]');
+        return r.querySelector('.previews img')?.naturalWidth > 0 && !r.querySelector('.spin');
+        """)
+    }
     try await wait("copy one Research answer") {
       self.clipboard.string(forType: .string) == "Verified."
     }
@@ -1508,6 +1653,42 @@ extension Assistant {
         "const r=document.querySelector('[data-pane=\"research\"]'); return r.querySelector('textarea').value==='spoken' && !!r.querySelector('.attachments') && !r.querySelector('[data-testid=\"turn\"]')"
       )
     }
-    endResearch()
+    panel.setContentSize(NSSize(width: 333, height: 440))
+    try await wait("compact pane switcher visible") {
+      await js("return innerWidth === 333 && !!document.querySelector('[data-testid=tab-quick]')")
+    }
+    for pane in ["quick", "research"] {
+      try check(await js("""
+        const tab = document.querySelector('[data-testid=tab-\(pane)]');
+        tab.dispatchEvent(new KeyboardEvent('keydown', {key:'Enter', bubbles:true}));
+        return true;
+        """), "switch to \(pane) from the compact header")
+      try await wait("compact \(pane) is the active paste target") {
+        guard self.quickInFront == (pane == "quick"), self.activePane == pane else { return false }
+        return await js("return !document.querySelector('[data-pane=\(pane)]').inert")
+      }
+      _ = clipboard.copyQuestion("", images: [sample])
+      panel.makeFirstResponder(panelBridge.web)
+      try check(try editShortcut(panel, "v", code: 9), "compact paste in \(pane)")
+      try await wait("only the visible \(pane) receives the page") {
+        !self.importing && !side.running && self.draftImages.count == 1
+          && side.state.attachments.count == (pane == "quick" ? 1 : 2)
+      }
+    }
+    try check(await js("""
+      document.querySelector('[aria-label=More]').dispatchEvent(
+        new KeyboardEvent('keydown', {key:'Enter', bubbles:true}));
+      return true;
+      """), "open More from compact header")
+    try await wait("compact menu offers Close Research") {
+      await js("return [...document.querySelectorAll('[role=menuitem]')].some(i => i.textContent.includes('Close Research'))")
+    }
+    try check(await js("""
+      [...document.querySelectorAll('[role=menuitem]')].find(i => i.textContent.includes('Close Research')).click();
+      return true;
+      """), "choose Close Research from More")
+    try await wait("closing Research keeps the Quick draft") {
+      self.research == nil && self.draftImages.count == 1
+    }
   }
 }

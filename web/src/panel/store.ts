@@ -22,8 +22,9 @@ export function liveTurn(quick: QuickState) {
 // A new turn scrolls to the end. A finished one must not move the reader, even
 // though Swift may bump the revision when it joins the history.
 function quickStartedFresh(before: QuickState, after: QuickState) {
-  if (before.revision === after.revision) return false
   const wasLive = liveTurn(before)
+  // Capture and the answer share a revision. The turn appears when its pixels arrive.
+  if (before.revision === after.revision) return !wasLive && liveTurn(after)
   if (wasLive && !liveTurn(after) && after.messages.length === before.messages.length + 1 &&
       after.messages.at(-1)!.userText === before.pendingUserText) return false
   return true

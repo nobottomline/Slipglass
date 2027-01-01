@@ -16,6 +16,30 @@ import Testing
   #expect(throws: AssistantError.self) { try [Float.nan].withUnsafeBytes { try b.append($0) } }
 }
 
+@Test func pagesWithoutCaption() async throws {
+  let images = [Data([1]), Data([2])]
+  let pages = Question.combined("", images: images)
+  let turn = Exchange(question: pages, answer: "Done")
+  #expect(turn.userText.isEmpty)
+  let instruction = "Read the attached pages in order."
+  #expect(pages.requestText == instruction)
+  #expect(turn.question.transcriptText == instruction)
+  #expect(Question.combined(instruction, images: images).caption == instruction)
+  let api = try HTTPProvider(base: "https://example.org/v1", model: "example", key: "fixture")
+  let request = try await api.makeRequest(pages, prompt: "Answer", history: [turn])
+  let body = try #require(request.httpBody)
+  let json = try #require(JSONSerialization.jsonObject(with: body) as? [String: Any])
+  let messages = try #require(json["messages"] as? [[String: Any]])
+  let questions = messages.filter { $0["role"] as? String == "user" }
+  #expect(questions.count == 2)
+  for question in questions {
+    let parts = try #require(question["content"] as? [[String: Any]])
+    #expect(parts.first?["text"] as? String == instruction)
+    let urls = parts.compactMap { ($0["image_url"] as? [String: String])?["url"] }
+    #expect(urls == images.map { "data:image/png;base64," + $0.base64EncodedString() })
+  }
+}
+
 @Test func requests() async throws {
   for url in [
     "http://example.org", "file:///tmp", "https://id@example.org", "https://example.org?a=b",

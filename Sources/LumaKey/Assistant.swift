@@ -684,7 +684,7 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
     guard current != nil || target == -1 || history.indices.contains(target) else { return false }
     let turns = history.prefix(target + 1)
     var transcript = turns.map {
-      "User: " + ($0.userText.isEmpty ? "See attached page" : $0.userText) + "\nUnverified answer: "
+      "User: " + $0.question.transcriptText + "\nUnverified answer: "
         + $0.answer
     }
     .joined(separator: "\n")
@@ -887,16 +887,6 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
     CodexSession(prompt: settings.prompt, model: settings.model, webSearch: settings.searchEnabled)
   }
 
-  private func begin(_ message: String) -> UUID {
-    clearChat(keepResearch: true)
-    status = message
-    busy = true
-    menu()
-    if !settings.api { codex = answerSession() }
-    publishPanel()
-    return generation
-  }
-
   private func finish(_ id: UUID, error: Error? = nil) {
     guard generation == id else { return }
     generation = UUID()
@@ -974,7 +964,6 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
       captures.append(Task { try await capture(display) })
       return
     }
-    let id: UUID
     if continuing {
       if busy && old.isEmpty {
         problem = "Stop the current reply before adding a page."
@@ -986,29 +975,27 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
       draftImages = old
       if usingDraft && !typed.isEmpty { draft = "" }
       stoppedPrompt = ""
-      busy = true
       problem = nil
-      status = "Capturing…"
-      pendingText = caption
-      pendingCapture = caption.isEmpty
       text = ""
-      isStreamingQuick = false
-      publishPanel(bumpQuickRevision: true)
-      id = generation
     } else {
       guard !busy || !panel.isVisible else {
         problem = "Stop the current reply before capturing."
         publishPanel()
         return
       }
-      id = begin("Capturing…")
-      if !typed.isEmpty {
-        pendingText = typed
-        pendingCapture = false
-      }
+      clearChat(keepResearch: true)
+      if !settings.api { codex = answerSession() }
     }
-    panel.present()
+    let id = generation
+    busy = true
+    status = "Capturing…"
+    pendingText = caption
+    pendingCapture = caption.isEmpty
+    // Steer is available as soon as the first capture is queued.
     captures.append(Task { try await capture(display) })
+    menu()
+    publishPanel(bumpQuickRevision: true)
+    panel.present()
     job = Task {
       do {
         let previous = history.flatMap { $0.question.images }
@@ -1035,7 +1022,8 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         pendingQuestion = question
         isStreamingQuick = true
-        publishPanel(bumpQuickRevision: true)
+        // Keep commands sent during capture valid for this same turn.
+        publishPanel()
         if !settings.api && codex == nil {
           codex = answerSession()
           let (input, caption) = codexInput(question, after: history)
@@ -1333,9 +1321,9 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
     Question, String?
   ) {
     guard !prefix.isEmpty else { return (question, nil) }
-    let query = question.caption
+    let query = question.requestText
     let transcript = prefix.map {
-      "User: " + ($0.userText.isEmpty ? "See attached page" : $0.userText) + "\nAssistant: "
+      "User: " + $0.question.transcriptText + "\nAssistant: "
         + $0.answer
     }.joined(separator: "\n")
     let input = "Conversation so far:\n" + transcript + "\nNew question:\n" + query
