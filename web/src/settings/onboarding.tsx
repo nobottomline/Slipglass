@@ -16,7 +16,7 @@ import { Provider } from './tabs'
 
 const SCREEN = {
   allowed: 'Screenshots and call audio from any app are ready',
-  waiting: 'Enable LumaKey in System Settings and choose Quit & Reopen — setup continues here.',
+  waiting: 'Enable Slipglass in System Settings and choose Quit & Reopen — setup continues here.',
   ask: 'Capture your screen and record calls from any app or browser',
 }
 
@@ -41,7 +41,7 @@ function Permissions({ state, unsaved }: { state: SettingsState; unsaved: boolea
     <Note>Nothing is captured in the background. Screenshots and audio are only sent when you capture, send, or transcribe.</Note>
     <AlertDialog open={confirmScreen} onOpenChange={setConfirmScreen}>
       <AlertDialogContent title="Continue without saving?"
-        description="Enabling Screen & System Audio Recording can restart LumaKey and discard the changes you made in setup.">
+        description="Enabling Screen & System Audio Recording can restart Slipglass and discard the changes you made in setup.">
         <AlertDialogAction variant="primary" onClick={requestScreen}>
           {state.screenRequested ? 'Open System Settings' : 'Allow Access'}
         </AlertDialogAction>
@@ -105,7 +105,7 @@ export function Onboarding({ state, apiKey, onApiKey }: { state: SettingsState; 
   return <div ref={root} data-testid="onboarding" className="flex h-full flex-col">
     <header data-drag-region onMouseDown={drag} className="flex h-[46px] shrink-0 items-center gap-2 pt-1.5 pr-2 pl-4 select-none">
       <LumaMark className="shrink-0 text-accent" />
-      <h1 className="text-[17px] leading-[22px] font-[640] tracking-[-0.014em] whitespace-nowrap">Set up LumaKey</h1>
+      <h1 className="text-[17px] leading-[22px] font-[640] tracking-[-0.014em] whitespace-nowrap">Set up Slipglass</h1>
       <Version state={state} className="pt-[3px]" />
       <span className="flex-1" />
       <span data-testid="onboarding-step" className="mr-1 text-sm text-soft tabular-nums">{permissions ? '1 of 2' : '2 of 2'}</span>
@@ -133,7 +133,7 @@ export function Onboarding({ state, apiKey, onApiKey }: { state: SettingsState; 
           {error && <span className={cn('line-clamp-3', width >= 520 && 'line-clamp-2')}>{error}</span>}
         </div>
         {/* Continue sits in this spot, so the second half of a double click must not finish the setup. */}
-        <Button variant="primary" size="lg" onClick={event => { if (event.detail < 2) void finish() }}>Start using LumaKey</Button>
+        <Button variant="primary" size="lg" onClick={event => { if (event.detail < 2) void finish() }}>Start using Slipglass</Button>
       </>}
     </footer>
   </div>

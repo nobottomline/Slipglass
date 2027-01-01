@@ -117,7 +117,7 @@ function ApiFields({ state, apiKey, onApiKey }: { state: SettingsState; apiKey: 
           placeholder={hasStoredApiKey ? 'Saved in Keychain' : 'Enter key'} />
         <AlertDialog>
           <AlertDialogTrigger asChild><Button variant="danger" aria-label="Delete key" disabled={!hasStoredApiKey}>Delete</Button></AlertDialogTrigger>
-          <AlertDialogContent title="Delete the saved key?" description="LumaKey removes it from Keychain. This endpoint stops working until you enter a new key.">
+          <AlertDialogContent title="Delete the saved key?" description="Slipglass removes it from Keychain. This endpoint stops working until you enter a new key.">
             <AlertDialogAction variant="dangerSolid" onClick={() => {
               onApiKey('')
               void sendSettings({ type: 'deleteApiKey' })
@@ -216,7 +216,7 @@ export function ResearchTab({ state }: { state: SettingsState }) {
       </div>
       <ul aria-label="Research folders">{folders.map(folder => <FolderRow key={folder.id} folder={folder} />)}</ul>
     </Group>}
-    <Note>LumaKey indexes these folders in the background on this Mac, so Research opens ready to use. It can search and run scripts
+    <Note>Slipglass indexes these folders in the background on this Mac, so Research opens ready to use. It can search and run scripts
       across all of them together. Quick doesn’t use these folders.</Note>
     <Note className="flex gap-2">
       <Info size={14} strokeWidth={1.75} className="mt-px shrink-0 text-faint" aria-hidden />
@@ -309,8 +309,8 @@ export function Shortcuts({ state }: { state: SettingsState }) {
 // What each mode does to the extra window mask, in the words the app's own prompt uses.
 const MODES: Record<SharingMode, string> = {
   manual: 'The extra window mask stays on. Turn on Zoom Mode from the menu bar icon when you need it.',
-  zoom: 'The extra mask is off while Zoom is open. Other apps may then capture LumaKey.',
-  always: 'The extra mask stays off, also for sharing from a browser. Other apps may capture LumaKey.',
+  zoom: 'The extra mask is off while Zoom is open. Other apps may then capture Slipglass.',
+  always: 'The extra mask stays off, also for sharing from a browser. Other apps may capture Slipglass.',
 }
 
 export function Sharing({ state }: { state: SettingsState }) {
@@ -342,6 +342,6 @@ export function Sharing({ state }: { state: SettingsState }) {
         ? 'Captures audio from any app or browser — Zoom, Discord, Telegram, Teams, Safari, Chrome, and more.'
         : 'Captures audio only from this app while it is open.'}</p>
     </Group>
-    <Button variant="danger" onClick={() => sendSettings({ type: 'quitApp' })}>Quit LumaKey</Button>
+    <Button variant="danger" onClick={() => sendSettings({ type: 'quitApp' })}>Quit Slipglass</Button>
   </div>
 }

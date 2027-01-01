@@ -531,3 +531,15 @@ Preserve every trust boundary and desktop invariant:
 - **Version visibility:**
   `CFBundleShortVersionString` and `CFBundleVersion` are surfaced in the
   Settings sidebar, Onboarding header, and menu bar dropdown.
+- **Rebrand to Slipglass (`com.greatlove.slipglass`) and macOS app icon:**
+  Renamed the macOS app bundle, executable, UI copy, and bundle identifier to
+  **Slipglass** (`com.greatlove.slipglass`, Keychain service
+  `com.greatlove.slipglass.provider`, QA suites `com.greatlove.slipglass.qa.*`)
+  and added a native 1024×1024 macOS Sequoia squircle icon (`Assets/AppIcon.icns`)
+  showing two frosted overlapping glass panes, paired with a matching in-app mark.
+  `Settings.load()` performs a one-time migration of saved settings from the legacy
+  `app.lumakey.desktop` suite (guarded to the production bundle ID), and
+  `Credentials` falls back to reading/deleting legacy `app.lumakey.provider`
+  Keychain entries while writing new entries to `com.greatlove.slipglass.provider`.
+  `script/build_and_run.sh` automatically selects an installed `Apple Development`
+  certificate so macOS TCC permissions persist across rebuilds.

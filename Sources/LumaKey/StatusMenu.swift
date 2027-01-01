@@ -132,7 +132,7 @@ extension Assistant {
     if item == nil { item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength) }
     item?.button?.image = NSImage(
       systemSymbolName: recording ? "record.circle.fill" : "square.stack.3d.up.fill",
-      accessibilityDescription: "LumaKey")
+      accessibilityDescription: "Slipglass")
     item?.button?.contentTintColor = recording ? .systemRed : nil
     let menu = NSMenu()
     menu.delegate = self
@@ -188,7 +188,7 @@ extension Assistant {
     }
     let version =
       Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.7.0"
-    menu.addItem(withTitle: "LumaKey \(version)", action: nil, keyEquivalent: "")
+    menu.addItem(withTitle: "Slipglass \(version)", action: nil, keyEquivalent: "")
     menu.addItem(
       withTitle: "Quit", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
   }

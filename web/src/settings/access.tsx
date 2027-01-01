@@ -16,7 +16,7 @@ const relaunch = () => { void sendSettings({ type: 'relaunchApp' }) }
 function Restart({ unsaved }: { unsaved: boolean }) {
   const [asking, setAsking] = useState(false)
   return <>
-    <Button aria-label="Restart LumaKey" onClick={() => { if (unsaved) setAsking(true); else relaunch() }}>Restart</Button>
+    <Button aria-label="Restart Slipglass" onClick={() => { if (unsaved) setAsking(true); else relaunch() }}>Restart</Button>
     <AlertDialog open={asking} onOpenChange={setAsking}>
       <AlertDialogContent title="Restart without saving?" description="The changes you made in this window are not saved yet.">
         <AlertDialogAction variant="primary" onClick={relaunch}>Restart</AlertDialogAction>
@@ -49,7 +49,7 @@ export function ScreenAccess({ state, copy, unsaved, primary, onRequest }: {
 
 const MIC = {
   allowed: 'Voice dictation is ready in Quick and Research',
-  denied: 'Allow Microphone for LumaKey in System Settings',
+  denied: 'Allow Microphone for Slipglass in System Settings',
   notDetermined: 'Dictate follow-up questions in Quick and Research',
 }
 
@@ -71,7 +71,7 @@ export function MicAccess({ state: { micStatus }, unsaved, primary }: {
     </Row>
     <AlertDialog open={asking} onOpenChange={setAsking}>
       <AlertDialogContent title="Open System Settings without saving?"
-        description="Changing Microphone access can restart LumaKey and discard unsaved edits in this window.">
+        description="Changing Microphone access can restart Slipglass and discard unsaved edits in this window.">
         <AlertDialogAction variant="primary" onClick={request}>Open System Settings</AlertDialogAction>
         <AlertDialogCancel>Cancel</AlertDialogCancel>
       </AlertDialogContent>

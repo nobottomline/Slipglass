@@ -321,9 +321,28 @@ struct Settings: Codable, Equatable {
     """
   }
 
+  private static let legacyBundleID = "app.lumakey.desktop"
+
   static func load() -> Self? {
-    guard let data = UserDefaults.standard.data(forKey: "settings") else { return nil }
-    return try? JSONDecoder().decode(Self.self, from: data)
+    if let data = UserDefaults.standard.data(forKey: "settings"),
+      let decoded = try? JSONDecoder().decode(Self.self, from: data)
+    {
+      return decoded
+    }
+    // One-time migration when upgrading from LumaKey (app.lumakey.desktop) to Slipglass.
+    guard Bundle.main.bundleIdentifier == "com.greatlove.slipglass",
+      let legacy = UserDefaults(suiteName: legacyBundleID),
+      let data = legacy.data(forKey: "settings"),
+      let decoded = try? JSONDecoder().decode(Self.self, from: data)
+    else { return nil }
+    UserDefaults.standard.set(data, forKey: "settings")
+    for id in ["askScreen", "collectPage", "askRegion", "askCall", "toggleAnswer"] {
+      let key = "KeyboardShortcuts_\(id)"
+      if UserDefaults.standard.object(forKey: key) == nil, let saved = legacy.object(forKey: key) {
+        UserDefaults.standard.set(saved, forKey: key)
+      }
+    }
+    return decoded
   }
 
   func save(key: String) throws {
@@ -344,49 +363,95 @@ struct Settings: Codable, Equatable {
 }
 
 enum Credentials {
-  static func query(_ base: String) throws -> [String: Any] {
+  private static let productionBundleID = "com.greatlove.slipglass"
+  private static let legacyService = "app.lumakey.provider"
+
+  private static var isProductionBundle: Bool {
+    Bundle.main.bundleIdentifier == productionBundleID
+  }
+
+  private static var service: String {
+    let id = Bundle.main.bundleIdentifier?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    return (id.isEmpty ? "\(productionBundleID).dev" : id) + ".provider"
+  }
+
+  private static func query(_ base: String, service: String) throws -> [String: Any] {
     let url = try HTTPProvider.baseURL(base)
     return [
       kSecClass as String: kSecClassGenericPassword,
-      kSecAttrService as String: "app.lumakey.provider",
+      kSecAttrService as String: service,
       kSecAttrAccount as String: url.absoluteString,
     ]
   }
 
+  static func query(_ base: String) throws -> [String: Any] {
+    try query(base, service: service)
+  }
+
   static func exists(_ base: String) -> Bool {
-    guard var query = try? query(base) else { return false }
-    query[kSecReturnAttributes as String] = false
-    return SecItemCopyMatching(query as CFDictionary, nil) == errSecSuccess
+    guard var q = try? query(base, service: service) else { return false }
+    q[kSecReturnAttributes as String] = false
+    let primaryStatus = SecItemCopyMatching(q as CFDictionary, nil)
+    if primaryStatus == errSecSuccess { return true }
+    guard primaryStatus == errSecItemNotFound, isProductionBundle,
+      var legacyQuery = try? query(base, service: legacyService)
+    else { return false }
+    legacyQuery[kSecReturnAttributes as String] = false
+    return SecItemCopyMatching(legacyQuery as CFDictionary, nil) == errSecSuccess
   }
 
   static func read(_ base: String) throws -> String {
-    var query = try query(base)
-    query[kSecReturnData as String] = true
-    var result: CFTypeRef?
-    guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess,
-      let data = result as? Data,
-      let key = String(data: data, encoding: .utf8)
-    else { throw AssistantError("Enter the key for this API endpoint.") }
-    return key
+    func readFrom(_ svc: String) throws -> (OSStatus, String?) {
+      var q = try query(base, service: svc)
+      q[kSecReturnData as String] = true
+      var result: CFTypeRef?
+      let status = SecItemCopyMatching(q as CFDictionary, &result)
+      if status == errSecSuccess, let data = result as? Data,
+        let key = String(data: data, encoding: .utf8)
+      {
+        return (status, key)
+      }
+      return (status, nil)
+    }
+
+    let (primaryStatus, primaryKey) = try readFrom(service)
+    if let primaryKey { return primaryKey }
+    if primaryStatus == errSecItemNotFound, isProductionBundle {
+      let (_, legacyKey) = try readFrom(legacyService)
+      if let legacyKey { return legacyKey }
+    }
+    throw AssistantError("Enter the key for this API endpoint.")
   }
 
   static func write(_ key: String, base: String) throws {
-    var query = try query(base)
+    var q = try query(base, service: service)
     let values = [kSecValueData as String: Data(key.utf8)]
-    var status = SecItemUpdate(query as CFDictionary, values as CFDictionary)
+    var status = SecItemUpdate(q as CFDictionary, values as CFDictionary)
     if status == errSecItemNotFound {
-      query[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
-      query.merge(values) { _, v in v }
-      status = SecItemAdd(query as CFDictionary, nil)
+      q[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+      q.merge(values) { _, v in v }
+      status = SecItemAdd(q as CFDictionary, nil)
     }
     guard status == errSecSuccess else {
       throw AssistantError("Could not save the key to Keychain.")
     }
+    if isProductionBundle {
+      let legacyStatus = SecItemDelete(try query(base, service: legacyService) as CFDictionary)
+      guard legacyStatus == errSecSuccess || legacyStatus == errSecItemNotFound else {
+        throw AssistantError("Could not save the key to Keychain.")
+      }
+    }
   }
 
   static func delete(_ base: String) throws {
-    let status = SecItemDelete(try query(base) as CFDictionary)
-    guard status == errSecSuccess || status == errSecItemNotFound else {
+    if isProductionBundle {
+      let legacyStatus = SecItemDelete(try query(base, service: legacyService) as CFDictionary)
+      guard legacyStatus == errSecSuccess || legacyStatus == errSecItemNotFound else {
+        throw AssistantError("Could not delete the key.")
+      }
+    }
+    let primaryStatus = SecItemDelete(try query(base, service: service) as CFDictionary)
+    guard primaryStatus == errSecSuccess || primaryStatus == errSecItemNotFound else {
       throw AssistantError("Could not delete the key.")
     }
   }

@@ -116,7 +116,7 @@ export class MockSettings {
     event.preventDefault()
     event.stopImmediatePropagation()
     const taken = this.state.shortcuts.some(item => item !== recording && item.label === label)
-    const problem = !/[⌃⌥⌘]/.test(flags) ? 'Include Command, Option, or Control.' : taken ? 'LumaKey already uses this shortcut.' : null
+    const problem = !/[⌃⌥⌘]/.test(flags) ? 'Include Command, Option, or Control.' : taken ? 'Slipglass already uses this shortcut.' : null
     this.slot(recording.name, problem ? { validationError: problem }
       : { label, recording: false, unavailable: false, tested: false, validationError: null, alternateLabel: null })
     this.push()
@@ -176,7 +176,7 @@ export class MockSettings {
       case 'requestMicAccess': state.micStatus = 'allowed'; break
       case 'relaunchApp':
         Object.assign(state, { screenAllowed: true })
-        this.notify('LumaKey restarted and opened here again.')
+        this.notify('Slipglass restarted and opened here again.')
         break
       case 'setOnboardingStep': Object.assign(state, { onboardingStep: command.step, statusMessage: null, statusIsError: false }); break
       case 'openFullSettings':
@@ -197,7 +197,7 @@ export class MockSettings {
         if (done) this.notify('Saved. The Settings window would close here.')
         return done
       }
-      case 'quitApp': this.notify('LumaKey would quit here.'); return true
+      case 'quitApp': this.notify('Slipglass would quit here.'); return true
     }
     this.push()
     return true

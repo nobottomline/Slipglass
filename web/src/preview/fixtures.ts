@@ -184,7 +184,7 @@ export const PANELS: Record<string, () => PanelState> = {
   }),
   empty: () => ({ layout, quick, research: null }),
   denied: () => ({
-    layout, quick: { ...quick, error: 'LumaKey can’t see the screen. Allow access in Settings, then try again.' }, research: null,
+    layout, quick: { ...quick, error: 'Slipglass can’t see the screen. Allow access in Settings, then try again.' }, research: null,
   }),
   thread: () => ({
     layout,

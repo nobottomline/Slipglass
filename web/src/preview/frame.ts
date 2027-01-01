@@ -1,4 +1,4 @@
-// One LumaKey window inside the showcase. It runs the same code as the app with a mock bridge.
+// One Slipglass window inside the showcase. It runs the same code as the app with a mock bridge.
 import 'katex/dist/katex.min.css'
 import './preview.css'
 import { mountPanel } from '../panel/mount'

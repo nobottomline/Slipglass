@@ -165,7 +165,7 @@ struct SettingsCommandEnvelope: Decodable {
     window.isReleasedWhenClosed = false
     window.delegate = self
     window.trackedWebView = web
-    window.title = mode == "onboarding" ? "Set up LumaKey" : "LumaKey Settings"
+    window.title = mode == "onboarding" ? "Set up Slipglass" : "Slipglass Settings"
     window.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
     window.isRecordingShortcut = { [weak self] in self?.recordingShortcut != nil }
     window.cancelShortcutRecord = { [weak self] in self?.stopShortcutRecording() }
@@ -213,7 +213,7 @@ struct SettingsCommandEnvelope: Decodable {
 
   func switchMode(_ nextMode: String, tab: String? = nil) {
     mode = nextMode
-    window.title = mode == "onboarding" ? "Set up LumaKey" : "LumaKey Settings"
+    window.title = mode == "onboarding" ? "Set up Slipglass" : "Slipglass Settings"
     if let tab { activeTab = tab }
     if mode == "settings" && activeTab == "answers" { loadCatalogIfNeeded() }
     if mode == "settings" && activeTab == "research", !draft.researchFolders.isEmpty {
@@ -334,7 +334,7 @@ struct SettingsCommandEnvelope: Decodable {
         return nil
       }
       if self.setup.duplicate(shortcut, for: target) {
-        self.shortcutValidationError = "LumaKey already uses this shortcut."
+        self.shortcutValidationError = "Slipglass already uses this shortcut."
         self.publish()
         return nil
       }
@@ -408,7 +408,7 @@ struct SettingsCommandEnvelope: Decodable {
     panel.allowsMultipleSelection = true
     panel.prompt = "Add Folders"
     panel.message =
-      "Choose one or more folders. LumaKey pre-indexes PDF, Markdown and text files in the background on this Mac."
+      "Choose one or more folders. Slipglass pre-indexes PDF, Markdown and text files in the background on this Mac."
     panel.level = NSWindow.Level(rawValue: window.level.rawValue + 1)
     folderPanel = panel
     NSApp.activate(ignoringOtherApps: true)
@@ -578,7 +578,7 @@ struct SettingsCommandEnvelope: Decodable {
       return true
     case "openFullSettings":
       mode = "settings"
-      window.title = "LumaKey Settings"
+      window.title = "Slipglass Settings"
       if let tab = command.tab, ["overview", "answers", "research", "shortcuts", "sharing"].contains(tab) {
         activeTab = tab
       } else {

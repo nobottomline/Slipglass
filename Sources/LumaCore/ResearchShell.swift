@@ -52,7 +52,7 @@ final class ResearchShell: Sendable {
   init(library: LectureLibrary?) async throws {
     let fm = FileManager.default
     let parent = fm.temporaryDirectory.resolvingSymlinksInPath()
-    let directory = parent.appendingPathComponent("LumaKey-Research-" + UUID().uuidString)
+    let directory = parent.appendingPathComponent("Slipglass-Research-" + UUID().uuidString)
     let scratch = directory.appendingPathComponent("work")
     try fm.createDirectory(
       at: directory, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])

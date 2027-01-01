@@ -5,7 +5,7 @@ import Synchronization
 // Keep complete JSON lines atomic with respect to startup and dynamic tool replies.
 private final class LineWriter: Sendable {
   private let handle: Mutex<FileHandle>
-  private let queue = DispatchQueue(label: "app.lumakey.steer")
+  private let queue = DispatchQueue(label: "com.greatlove.slipglass.steer")
   init(_ file: FileHandle) {
     _ = fcntl(file.fileDescriptor, F_SETNOSIGPIPE, 1)
     handle = Mutex(file)
@@ -308,7 +308,7 @@ public final class CodexSession: Sendable {
     let output = Pipe()
     // Never use the user's home or a project as an implicit Codex workspace.
     let directory = FileManager.default.temporaryDirectory.appendingPathComponent(
-      "LumaKey-" + UUID().uuidString, isDirectory: true)
+      "Slipglass-" + UUID().uuidString, isDirectory: true)
     try FileManager.default.createDirectory(
       at: directory, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
     defer { try? FileManager.default.removeItem(at: directory) }
@@ -352,7 +352,7 @@ public final class CodexSession: Sendable {
     let failed = AssistantError("Codex could not finish. Check your login, model and usage limits.")
     try send("initialize", 1, [
       "clientInfo": [
-        "name": "lumakey",
+        "name": "slipglass",
         "version": Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev",
       ],
       "capabilities": ["experimentalApi": true],

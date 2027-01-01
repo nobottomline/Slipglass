@@ -1,13 +1,15 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-<key>CFBundleIdentifier</key><string>app.lumakey.desktop</string>
+<key>CFBundleIdentifier</key><string>com.greatlove.slipglass</string>
 <key>CFBundleDevelopmentRegion</key><string>en</string>
 <key>CFBundleLocalizations</key><array><string>en</string></array>
-<key>CFBundleName</key><string>LumaKey</string>
-<key>CFBundleExecutable</key><string>LumaKey</string>
+<key>CFBundleName</key><string>Slipglass</string>
+<key>CFBundleDisplayName</key><string>Slipglass</string>
+<key>CFBundleExecutable</key><string>Slipglass</string>
+<key>CFBundleIconFile</key><string>AppIcon</string>
 <key>CFBundleShortVersionString</key><string>0.7.0</string>
-<key>CFBundleVersion</key><string>23</string>
+<key>CFBundleVersion</key><string>24</string>
 <key>LSMinimumSystemVersion</key><string>15.0</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>NSPrincipalClass</key><string>NSApplication</string>

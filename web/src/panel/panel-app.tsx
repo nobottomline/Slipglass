@@ -78,7 +78,7 @@ function SwitcherHeader({ state, front, pinnedPane, onSwitch }: {
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
-    <IconButton icon={Minus} label="Hide LumaKey" onClick={() => sendPanel({ type: 'hidePanel' })} />
+    <IconButton icon={Minus} label="Hide Slipglass" onClick={() => sendPanel({ type: 'hidePanel' })} />
   </PaneBar>
 }
 

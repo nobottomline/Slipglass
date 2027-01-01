@@ -1,13 +1,13 @@
 <div align="center">
 
-# LumaKey
+# Slipglass
 
 **Ask about a window, a few pages, or a question from a call.**<br>
-LumaKey answers in a floating macOS panel while you keep working in the original app.
+Slipglass answers in a floating macOS panel while you keep working in the original app.
 
 [Run from source](#run-from-source) · [User guide](docs/guide.md) · [Screen sharing](docs/guide.md#sharing-a-monitor) · [Privacy](docs/guide.md#privacy) · [Testing](docs/testing.md) · [Design decisions](docs/decisions.md)
 
-![LumaKey floating overlay on macOS with Quick on the left and Research on the right](docs/images/lumakey.png)
+![Slipglass floating overlay on macOS with Quick on the left and Research on the right](docs/images/lumakey.png)
 
 </div>
 
@@ -16,12 +16,12 @@ LumaKey answers in a floating macOS panel while you keep working in the original
 | <kbd>⌥ A</kbd> | Send the collected pages, or capture and send the active window if there are none |
 | <kbd>⌥ ⇧ A</kbd> | Add the current page without sending it |
 | <kbd>⌥ R</kbd> | Drag over part of the screen to send it or add it to a collection |
-| <kbd>⌥ S</kbd> | Record live call audio from Zoom or Discord (tap to start/stop, or hold and release) |
+| <kbd>⌥ S</kbd> | Record live call or system audio from any app or browser (tap to start/stop, or hold and release) |
 | <kbd>⌥ Z</kbd> | Hide the overlay or bring the conversation back, even mid-answer |
 
 ## Screen sharing
 
-LumaKey floats over your work as a non-activating panel, so your active window keeps keyboard focus. Check the view from another device before sharing sensitive content.
+Slipglass floats over your work as a non-activating panel, so your active window keeps keyboard focus. Check the view from another device before sharing sensitive content.
 
 - **Capture protection** depends on the recorder and macOS version. The pointer and area selection can appear in a recording.
 - **Zoom and browser sharing:** turn on **Sharing compatibility** in **Settings → Sharing** (**While Zoom is open** with Zoom’s **Use Mac System Picker for screen sharing**, or **Always** for browser screen sharing).
@@ -32,7 +32,7 @@ LumaKey floats over your work as a non-activating panel, so your active window k
 Your camera is on, you’re sharing your screen, and a question is open in front of you. Check what others can see before opening the panel.
 
 - **Written question on screen:** press <kbd>⌥ A</kbd> to capture the active window and get an immediate answer in **Quick**.
-- **Spoken question on the call:** press <kbd>⌥ S</kbd> to record audio directly from the Zoom desktop app (excluding your microphone), then press <kbd>⌥ S</kbd> again to send, or hold and release. LumaKey transcribes up to a minute of audio and answers right away. Turn on **Start recording immediately** in Settings to skip the first-time confirmation. <kbd>Esc</kbd> discards the clip.
+- **Spoken question on the call:** press <kbd>⌥ S</kbd> to record call or system audio (excluding your microphone), then press <kbd>⌥ S</kbd> again to send, or hold and release. Slipglass transcribes up to a minute of audio and answers right away. <kbd>Esc</kbd> discards the clip.
 
 For whole-display Zoom setup, see [Screen sharing](docs/guide.md#sharing-a-monitor).
 
@@ -60,9 +60,7 @@ You’ll need macOS 15 or later, Swift 6.2 or later with the macOS SDK, Node.js 
 ./script/build_and_run.sh
 ```
 
-1. In **Settings → Answers**, choose **Codex subscription** (signed in to Codex CLI with ChatGPT) or an **OpenAI-compatible API** with your base URL, key, and model (including OpenRouter and DeepSeek).
-2. In **Settings → Overview**, allow **Screen & System Audio Recording**.
-3. In **Settings → Shortcuts**, select **Zoom** or **Discord** for call audio.
-4. In **Settings → Sharing**, set your **Sharing compatibility** and **Menu bar icon** preferences, then click **Save**.
+1. In the two-step setup, grant **Screen & System Audio** and **Microphone** access, then choose **Codex subscription** (signed in to Codex CLI with ChatGPT) or an **OpenAI-compatible API** with your base URL, key, and model (including OpenRouter and DeepSeek).
+2. In **Settings → Sharing**, keep **All system audio** (or isolate a single open app) and configure your **Screen sharing** and **Menu bar icon** preferences, then click **Save**.
 
 [Setup guide](docs/guide.md#build-and-launch) · [Call audio and dictation](docs/guide.md#call-audio-and-dictation) · [Screen sharing](docs/guide.md#sharing-a-monitor) · [Testing](docs/testing.md)

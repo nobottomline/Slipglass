@@ -490,7 +490,7 @@ import UniformTypeIdentifiers
     panel.allowsMultipleSelection = true
     panel.prompt = "Add Folders"
     panel.message =
-      "Choose one or more folders. LumaKey indexes PDF, Markdown and text files on this Mac."
+      "Choose one or more folders. Slipglass indexes PDF, Markdown and text files on this Mac."
     chooser = panel
     NSApp.activate(ignoringOtherApps: true)
     panel.begin { [weak self, weak panel] response in

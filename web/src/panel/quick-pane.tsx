@@ -167,7 +167,7 @@ export function QuickHeader({ quick, researchOpen, hasDraft }: { quick: QuickSta
     <IconButton icon={SquarePen} label="New chat" disabled={quick.collecting || quick.busy || !(hasQuickContent(quick) || hasDraft || researchOpen)}
       onClick={() => sendPanel({ type: 'newChat' })} />
     <IconButton icon={SlidersHorizontal} label="Settings" onClick={() => sendPanel({ type: 'openSettings' })} />
-    <IconButton icon={Minus} label="Hide LumaKey" onClick={() => sendPanel({ type: 'hidePanel' })} />
+    <IconButton icon={Minus} label="Hide Slipglass" onClick={() => sendPanel({ type: 'hidePanel' })} />
   </PaneBar>
 }
 

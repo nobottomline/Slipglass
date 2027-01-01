@@ -247,9 +247,9 @@ extension Assistant {
   }
 
   func runSetupChecks() {
-    precondition(Bundle.main.bundleIdentifier == "app.lumakey.qa.setup")
+    precondition(Bundle.main.bundleIdentifier == "com.greatlove.slipglass.qa.setup")
     let directory = Bundle.main.bundleURL.deletingLastPathComponent()
-    UserDefaults.standard.removePersistentDomain(forName: "app.lumakey.qa.setup")
+    UserDefaults.standard.removePersistentDomain(forName: "com.greatlove.slipglass.qa.setup")
     settings = Settings()
     Task { @MainActor in
       var report = ""
@@ -483,7 +483,7 @@ extension Assistant {
           decodedTelegram.source == "ru.keepcoder.Telegram" && decodedTelegram.call == "Telegram",
           "v2 specific app audio source persists across round-trip")
         try check(
-          item?.menu?.items.contains(where: { $0.title.contains("LumaKey 0.7.0") }) == true,
+          item?.menu?.items.contains(where: { $0.title.contains("Slipglass 0.7.0") }) == true,
           "menu bar displays app version")
 
         // Verify Onboarding UI, upfront Screen + Microphone permissions, version, and relaunch flag.

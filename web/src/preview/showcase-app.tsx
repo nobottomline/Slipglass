@@ -82,7 +82,7 @@ function Window({ scenario, step, theme, width, height, scale, room, onNote }: {
   return <div ref={box} className="relative" style={{ width: width * scale, height: height * scale }}>
     <div className="absolute top-0 left-0 origin-top-left overflow-hidden rounded-[15px] bg-tray shadow-[0_0_0_0.5px_var(--color-edge),0_18px_50px_-12px_#0000004d]"
       style={{ width: native?.frame ?? width, height, scale: String(scale), transition: native?.ms ? `width ${native.ms}ms var(--ease-snap)` : undefined }}>
-      <iframe ref={frame} src={src} title={`LumaKey, ${scenario.label}`} data-testid="window" className="block" style={{ width: page, height, colorScheme: theme }} />
+      <iframe ref={frame} src={src} title={`Slipglass, ${scenario.label}`} data-testid="window" className="block" style={{ width: page, height, colorScheme: theme }} />
     </div>
   </div>
 }
@@ -140,7 +140,7 @@ export function ShowcaseApp() {
     <header className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-b border-line bg-sheet px-3 py-2">
       <div className="flex items-center gap-2 pr-1">
         <LumaMark className="text-accent" />
-        <h1 className="font-semibold tracking-[-0.01em]">LumaKey Focus</h1>
+        <h1 className="font-semibold tracking-[-0.01em]">Slipglass</h1>
       </div>
       <Tabs value={mode} onValueChange={value => setMode(value as Mode)}>
         <TabsList aria-label="View" count={2} index={mode === 'compare' ? 0 : 1}>

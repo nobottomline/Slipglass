@@ -1,7 +1,7 @@
-# Testing LumaKey
+# Testing Slipglass
 
 Run these commands from the project root after [building the app](guide.md#build-and-launch).
-Quit your usual copy of LumaKey first so it releases the shortcuts.
+Quit your usual copy of Slipglass first so it releases the shortcuts.
 Run the app checks one at a time. They share the build output in `dist/`.
 
 ## Local checks

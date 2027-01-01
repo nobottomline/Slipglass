@@ -1,6 +1,6 @@
-# Using LumaKey
+# Using Slipglass
 
-[Back to LumaKey](../README.md) · [Testing](testing.md) · [Design decisions](decisions.md)
+[Back to Slipglass](../README.md) · [Testing](testing.md) · [Design decisions](decisions.md)
 
 [Build](#build-and-launch) · [Quick](#quick) · [Research](#research) · [Web search](#reasoning-and-web-search) · [Shortcuts](#shortcuts) · [Audio](#call-audio-and-dictation) · [Screen sharing](#sharing-a-monitor) · [Privacy](#privacy)
 
@@ -9,26 +9,26 @@
 Use macOS 15 or later, the macOS SDK, Swift 6.2 or later, Node.js 22+ and npm.
 The pinned KeyboardShortcuts package requires Swift 6.2.
 Run `./script/build_and_run.sh` from the project root. The first build downloads
-pinned dependencies and launches `dist/LumaKey.app`. It automatically signs
+pinned dependencies and launches `dist/Slipglass.app`. It automatically signs
 with an available Apple Development identity when present (falling back to an
 ad hoc signature otherwise) so macOS keeps Screen Recording and Microphone
 grants across rebuilds. Set `LUMA_SIGN_IDENTITY` to choose a specific identity
 or `-` for ad hoc signing.
 
-On first launch, LumaKey opens a brief two-step setup to grant **Screen & System Audio**
+On first launch, Slipglass opens a brief two-step setup to grant **Screen & System Audio**
 and **Microphone** access upfront and confirm your provider. If macOS asks you to
-**Quit & Reopen** after enabling Screen & System Audio Recording, LumaKey automatically
+**Quit & Reopen** after enabling Screen & System Audio Recording, Slipglass automatically
 reopens right where you left off. With Settings open, press Option A to check the shortcut
 without taking a screenshot. A checkmark on the Shortcuts tab confirms delivery.
 If registration fails, choose an alternative or free the shortcut and retry.
 Save and focus the window you want to ask about. In Telegram for Mac,
-wait for the photo to finish opening before you capture it. When LumaKey
+wait for the photo to finish opening before you capture it. When Slipglass
 recognizes the full-screen viewer, it targets the photo window and keeps
 the panel above it. If the viewer size is ambiguous, try again once it settles.
 
 Choose Codex or an HTTPS Chat Completions endpoint on the Answers tab. For Codex,
-install the CLI and sign in with ChatGPT. LumaKey looks for `codex` in
-`/opt/homebrew/bin`, `/usr/local/bin` and `~/.local/bin`. LumaKey checks the account and input
+install the CLI and sign in with ChatGPT. Slipglass looks for `codex` in
+`/opt/homebrew/bin`, `/usr/local/bin` and `~/.local/bin`. Slipglass checks the account and input
 modalities before submitting anything. GPT-6.3 Astra accepts audio, text and
 images in the tested Codex CLI 0.179.0 catalog. GPT-6.2 Sol accepts only
 text and images. Select GPT-6.3 Astra in Answers for voice questions.
@@ -73,7 +73,7 @@ a fresh task. Each conversation accepts up to eight images totaling 24 MB.
 While Quick is answering, type a clarification and press Return. For example,
 send just `1` to select the first variant on a screenshot. The square still
 stops the reply. Codex can change direction in the current turn. If that
-turn has ended or cannot accept input, LumaKey retries with the clarification
+turn has ended or cannot accept input, Slipglass retries with the clarification
 and the original images. Chat Completions always restarts the request, which
 may incur an additional charge.
 
@@ -125,7 +125,7 @@ The microphone adds a transcript to the Research draft for review. Escape
 discards an unsent recording. Option A and Option S always target Quick.
 
 To reuse courses or reference folders, open **Settings → Research → Add Folder…** and save.
-You can add multiple folders at once (up to 12). LumaKey pre-indexes added folders in the
+You can add multiple folders at once (up to 12). Slipglass pre-indexes added folders in the
 background on this Mac at launch and watches them for file changes, so each new Research chat
 opens ready without re-indexing every time. Remove a folder in Settings to forget the default,
 or add and remove individual folders right inside Research before sending your first question.
@@ -133,7 +133,7 @@ If one saved folder becomes unavailable while others are intact, Research warns 
 and keeps working with the remaining folders. Changing defaults leaves existing conversations intact.
 
 Click **Add Folder…** in Research for a one-time selection. The macOS file picker
-can appear on a shared screen. LumaKey builds an in-memory index on this Mac
+can appear on a shared screen. Slipglass builds an in-memory index on this Mac
 from PDFs, Markdown and text files across all selected folders and their subfolders,
 deduplicating overlapping files automatically. Once you submit,
 the model can search across all folders together, request file names, excerpts, text sections,
@@ -150,12 +150,12 @@ command results to the selected provider. It has no direct network access. Codex
 the web separately. Stop discards the working directory. Each command has
 20 seconds and 24 KB of output.
 
-Python requires a local Python 3 runtime. LumaKey checks Command Line Tools,
+Python requires a local Python 3 runtime. Slipglass checks Command Line Tools,
 Xcode, then standard framework and Homebrew locations. Third-party Python
 packages may be unavailable. Quick chat never runs commands.
 
 For large collections, choose the folders that cover the task. Each combined
-index holds up to 240 documents and 6,000 pages (up to 256 MB total). LumaKey runs text recognition
+index holds up to 240 documents and 6,000 pages (up to 256 MB total). Slipglass runs text recognition
 on the first 32 scanned pages per folder. Research can still open a later
 page as an image if you give it the document name and page number.
 
@@ -227,7 +227,7 @@ starting a call question.
   use `https://api.deepseek.com/v1` as the base URL. Other API providers
   need a chat model that accepts audio. A second tap during startup cancels.
 - **Hold Option S** for at least 0.35 seconds and release to send. If you
-  release before the audio stream is ready, LumaKey discards the attempt.
+  release before the audio stream is ready, Slipglass discards the attempt.
 - **Click the microphone** to dictate into the current conversation. Allow
   microphone access on first use. **Transcribe** sends the clip to the
   selected provider. Review the text appended to your draft before pressing
@@ -235,7 +235,7 @@ starting a call question.
 - **Escape** or **Cancel** discards an unsent recording. Cancelling during
   a hold also prevents submission on release.
 
-After one minute, LumaKey discards the clip without sending it. Hiding the
+After one minute, Slipglass discards the clip without sending it. Hiding the
 panel cancels Research dictation. Quick can keep recording while hidden
 only with a red menu bar indicator. Changing the window protection mode
 cancels recording.
@@ -249,14 +249,14 @@ cancels recording.
    Zoom quits, including when sharing in a browser.
 3. Set **Menu bar icon** independently. **Hide during Zoom** hides it while
    Zoom runs. **Never** removes it entirely. Save. Use Option Z and the
-   sliders button or reopen LumaKey from Applications to reach Settings.
+   sliders button or reopen Slipglass from Applications to reach Settings.
 4. To test what others see, share the desktop, open an empty panel with
    Option Z and view the stream on a second device.
 
 For manual activation, choose **Manual** and keep the icon visible.
-Choose **Zoom Mode…** from LumaKey’s menu while Zoom is running.
+Choose **Zoom Mode…** from Slipglass’s menu while Zoom is running.
 
-Sharing compatibility disables the extra video mask for both LumaKey windows.
+Sharing compatibility disables the extra video mask for both Slipglass windows.
 It relies on a legacy macOS window setting that some recorders ignore. Other
 recorders or a different Zoom configuration may show your content. Tooltips,
 system dialogs and other macOS controls can still appear.
@@ -265,7 +265,7 @@ system dialogs and other macOS controls can still appear.
 
 - Option S records system output according to **Settings → Sharing → Call audio from**
   (**All system audio** by default, or only the selected app if you isolate one). It always
-  excludes LumaKey itself and your microphone.
+  excludes Slipglass itself and your microphone.
 - Quick does not require access to Documents. Each Codex process runs in
   an empty temporary folder with direct access to Documents, Desktop and
   Downloads restricted. Research can still read files you explicitly select
@@ -275,11 +275,11 @@ system dialogs and other macOS controls can still appear.
   chat, without its history.
 - Outside a collection, Option A sends an image immediately. By default it captures the active window.
   **Settings → Overview → Capture** lets you switch to the display under the pointer.
-- LumaKey keeps conversations, versions and images in memory. Codex normally
+- Slipglass keeps conversations, versions and images in memory. Codex normally
   reuses a temporary thread. A retry or branch switch may resend the images.
   Chat Completions sends previous messages and images to the configured
   endpoint with each follow-up. Neither pane replays a recording. Follow-ups
   use its transcript. The provider and CLI have their own data
   and retention policies.
-- LumaKey stores API keys in Keychain and saves settings and instructions in
+- Slipglass stores API keys in Keychain and saves settings and instructions in
   local preferences. Your instructions go to the provider with your questions.

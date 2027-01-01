@@ -65,7 +65,7 @@ import Testing
   let reply = try #require(result.contentItems.first?["text"])
   let path = try #require(reply.split(separator: "\n").last)
   let root = URL(fileURLWithPath: String(path)).deletingLastPathComponent()
-  #expect(result.success && root.lastPathComponent.hasPrefix("LumaKey-Research-"))
+  #expect(result.success && root.lastPathComponent.hasPrefix("Slipglass-Research-"))
   #expect(FileManager.default.fileExists(atPath: root.path))
   await tools.close()
   #expect(!FileManager.default.fileExists(atPath: root.path))

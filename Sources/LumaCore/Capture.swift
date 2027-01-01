@@ -119,7 +119,7 @@ import AudioToolbox
 
   private static func capture(display: Bool, region: Region?) async throws -> Data {
     guard CGPreflightScreenCaptureAccess() else {
-      throw AssistantError("Allow screen recording for LumaKey in System Settings.")
+      throw AssistantError("Allow screen recording for Slipglass in System Settings.")
     }
     let unavailable = AssistantError(region == nil
       ? "Switch to the window you want to capture and try again."
@@ -230,7 +230,7 @@ struct VoiceBuffer {
 private final class AudioOutput: NSObject, SCStreamOutput, SCStreamDelegate,
   AVCaptureAudioDataOutputSampleBufferDelegate, @unchecked Sendable
 {
-  let queue = DispatchQueue(label: "LumaKey.CallAudio")
+  let queue = DispatchQueue(label: "com.greatlove.slipglass.callAudio")
   // State is accessed only on the sample handler queue.
   private var buffer = VoiceBuffer()
   private var failed = false
@@ -314,7 +314,7 @@ private final class AudioOutput: NSObject, SCStreamOutput, SCStreamDelegate,
       throw AssistantError("Choose a valid audio source in Settings.")
     }
     guard CGPreflightScreenCaptureAccess() else {
-      throw AssistantError("Allow Screen & System Audio Recording for LumaKey in System Settings.")
+      throw AssistantError("Allow Screen & System Audio Recording for Slipglass in System Settings.")
     }
     let unavailable = AssistantError(
       isSystem
@@ -444,7 +444,7 @@ private actor MicrophoneDevice {
   public func start() async throws {
     try Task.checkCancellation()
     guard await AVCaptureDevice.requestAccess(for: .audio) else {
-      throw AssistantError("Allow microphone access for LumaKey in System Settings.")
+      throw AssistantError("Allow microphone access for Slipglass in System Settings.")
     }
     try Task.checkCancellation()
     try await device.start(sink)
