@@ -18,13 +18,14 @@ final class GlobalShortcuts {
   private var serial: UInt32 = 0
   var pressed: ((Name) -> Void)?
   var heldVoiceReleased: (() -> Void)?
-  var cancelRecording: (() -> Void)?
+  var cancelActiveAction: (() -> Void)?
+  private var held = Set<UInt32>()
   private var voiceDown: TimeInterval?
   private var escapeKeys: [UInt32: EventHotKeyRef] = [:]
   static let holdDuration: TimeInterval = 0.35
 
-  // Reserve Escape only for the lifetime of a recording. Also cover the
-  // modifier still being held during push-to-talk.
+  // Escape belongs to one temporary interaction. Push-to-talk also covers
+  // the modifier still held when cancelling a recording.
   func releaseEscape() {
     for ref in escapeKeys.values { UnregisterEventHotKey(ref) }
     escapeKeys.removeAll()
@@ -81,12 +82,17 @@ final class GlobalShortcuts {
 
   private func receive(_ id: UInt32, down: Bool, time: TimeInterval) -> OSStatus {
     if escapeKeys[id] != nil {
-      if down { cancelRecording?() }
+      if down { cancelActiveAction?() }
       return noErr
     }
     guard let match = bindings.first(where: { $0.value.id == id }),
       match.value.key == match.key.shortcut
     else { return OSStatus(eventNotHandledErr) }
+    if down {
+      guard held.insert(id).inserted else { return noErr }
+    } else {
+      held.remove(id)
+    }
     if match.key == .askCall {
       if down {
         guard voiceDown == nil else { return noErr }
@@ -110,6 +116,7 @@ final class GlobalShortcuts {
     guard install() else { return }
     for (name, binding) in bindings where !names.contains(name) || name.shortcut != binding.key {
       if name == .askCall { voiceDown = nil }
+      held.remove(binding.id)
       UnregisterEventHotKey(binding.reference)
       bindings[name] = nil
     }
@@ -131,6 +138,7 @@ final class GlobalShortcuts {
   }
 
   func releaseKeys() {
+    held.removeAll()
     voiceDown = nil
     for binding in bindings.values { UnregisterEventHotKey(binding.reference) }
     bindings.removeAll()

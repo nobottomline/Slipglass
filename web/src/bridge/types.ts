@@ -51,6 +51,9 @@ export interface QuickState {
   callAppName: string;
   captureDisplay: boolean;
   captureShortcut: string;
+  collectShortcut: string;
+  collecting: boolean;
+  sendingPages: boolean;
   callShortcut: string;
   providerLabel: string;
   modelLabel: string;
@@ -193,7 +196,7 @@ export type SettingsTab = 'overview' | 'answers' | 'research' | 'shortcuts' | 's
 export type ReasoningEffort = 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 export type SharingMode = 'manual' | 'zoom' | 'always';
 export type MenuIconVisibility = 'always' | 'outsideZoom' | 'never';
-export type ShortcutName = 'askScreen' | 'askCall' | 'toggleAnswer';
+export type ShortcutName = 'askScreen' | 'collectPage' | 'askRegion' | 'askCall' | 'toggleAnswer';
 export type CallSourceId = 'com.hnc.Discord' | 'us.zoom.xos';
 
 export interface ShortcutSlot {

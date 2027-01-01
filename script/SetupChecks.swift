@@ -76,10 +76,12 @@ import WebKit
 // A same-process duplicate can fail even for shared hotkeys. Use a different
 // process so this assertion tests the actual WindowServer reservation.
 @MainActor func probeShortcuts() -> Never {
-  for code in [kVK_ANSI_A, kVK_ANSI_Z, kVK_ANSI_S] {
+  let keys = [(kVK_ANSI_A, optionKey), (kVK_ANSI_Z, optionKey), (kVK_ANSI_S, optionKey),
+    (kVK_ANSI_A, optionKey | shiftKey), (kVK_ANSI_R, optionKey)]
+  for (code, flags) in keys {
     var ref: EventHotKeyRef?
     let status = RegisterEventHotKey(
-      UInt32(code), UInt32(optionKey),
+      UInt32(code), UInt32(flags),
       EventHotKeyID(signature: 0x4c55_4d41, id: UInt32(code + 1)), GetApplicationEventTarget(),
       UInt32(kEventHotKeyExclusive), &ref)
     if let ref { UnregisterEventHotKey(ref) }
@@ -273,6 +275,17 @@ extension Assistant {
           }
           try await waitWeb(settingsWeb, "return !!document.querySelector('[data-testid=\"settings-body\"]')")
           try await export(editor, "setup")
+          try await waitWeb(settingsWeb, """
+            return await webkit.messageHandlers.lumaSettings.postMessage({type:'setTab',tab:'shortcuts'});
+            """)
+          try await waitWeb(settingsWeb, "return !!document.querySelector('[data-recorder=askRegion]')")
+          try await export(editor, "page-shortcuts")
+          for name in [KeyboardShortcuts.Name.collectPage, .askRegion] {
+            guard let id = setup.shortcuts.eventID(for: name) else { throw CocoaError(.coderInvalidValue) }
+            try dispatchPress(id)
+            try check(setup.tested == name && !busy && !collecting && regionPicker == nil,
+              "new shortcut tests in Settings never capture")
+          }
           var savedInstructions: String?
           settingsController?.onSave = { options, _, _ in savedInstructions = options.instructions }
           try await waitWeb(settingsWeb, """
@@ -945,6 +958,184 @@ extension Assistant {
     return window.performKeyEquivalent(with: event)
   }
 
+  private func checkPageCollection(session: URLSession, sample: Data, check: (Bool, String) throws -> Void)
+    async throws
+  {
+    let root = Bundle.main.bundleURL.deletingLastPathComponent()
+    let oldCapture = capture, oldCrop = regionCapture, oldAPI = apiProvider
+    defer {
+      clearChat()
+      capture = oldCapture
+      regionCapture = oldCrop
+      apiProvider = oldAPI
+      panel.present()
+    }
+    apiProvider = { _ in
+      try HTTPProvider(base: "https://example.org/quick", model: "fixture", key: "fixture", session: session)
+    }
+    let invalid = CocoaError(.coderInvalidValue)
+    guard let add = setup.shortcuts.eventID(for: .collectPage),
+      let send = setup.shortcuts.eventID(for: .askScreen),
+      let select = setup.shortcuts.eventID(for: .askRegion) else { throw invalid }
+    func escape() throws {
+      guard let id = setup.shortcuts.escapeIDs.first else { throw invalid }
+      try dispatchPress(id)
+    }
+    var shots = 0
+    var regions: [ScreenInput.Region] = []
+    let second = try Data(contentsOf: root.appendingPathComponent(CommandLine.arguments.contains("--chat") ? "page-shortcuts.png" : "keys.png"))
+    capture = { _ in shots += 1; return sample }
+    regionCapture = { region in regions.append(region); return second }
+    func drag() throws {
+      guard let picker = regionPicker, let view = picker.contentView else { throw invalid }
+      func event(_ type: NSEvent.EventType, _ x: CGFloat, _ y: CGFloat) throws -> NSEvent {
+        guard let event = NSEvent.mouseEvent(with: type,
+          location: NSPoint(x: x, y: view.bounds.height - y), modifierFlags: [], timestamp: 0,
+          windowNumber: picker.windowNumber, context: nil, eventNumber: 1, clickCount: 1, pressure: 1)
+        else { throw invalid }
+        return event
+      }
+      view.mouseDown(with: try event(.leftMouseDown, 230, 160))
+      view.mouseDragged(with: try event(.leftMouseDragged, 150, 120))
+      view.mouseUp(with: try event(.leftMouseUp, 30, 60))
+    }
+    panel.present()
+    draft = "Only exercise 2"
+    let start = GetCurrentEventTime()
+    try keyEvent(add, true, start)
+    try keyEvent(add, true, start + 0.1)
+    try keyEvent(add, false, start + 0.2)
+    await job?.value
+    try check(collecting && shots == 1 && draftImages == [sample] && history.isEmpty && !busy,
+      "holding Add captures once without submitting")
+    try dispatchPress(select)
+    try escape()
+    try check(collecting && regionPicker == nil && panel.alphaValue == 1 && regions.isEmpty,
+      "Escape dismisses just the picker while collecting")
+    try dispatchPress(select)
+    try drag()
+    await job?.value
+    try check(regions.first?.rect == CGRect(x: 30, y: 60, width: 200, height: 100)
+      && shots == 1 && draftImages == [sample, second] && history.isEmpty,
+      "reverse drag adds only the selected area after the first page")
+    try await waitWeb(panelBridge.web, """
+      return document.querySelector('[data-testid=collection]')?.textContent.includes('2 pages') &&
+        document.querySelectorAll('[data-testid=draft-images] img').length === 2;
+      """)
+    try await snapshot(root.appendingPathComponent("collect-pages.png"))
+    let oldFrame = panel.frame, appearance = panel.appearance
+    panel.appearance = NSAppearance(named: .darkAqua)
+    panel.setContentSize(NSSize(width: 334, height: 460))
+    panel.contentView?.layoutSubtreeIfNeeded()
+    try await waitWeb(panelBridge.web, """
+      const dock = document.querySelector('[data-testid=capsule]');
+      return innerWidth === 334 && matchMedia('(prefers-color-scheme: dark)').matches &&
+        dock.scrollWidth <= dock.clientWidth && document.body.scrollWidth <= innerWidth;
+      """)
+    try await snapshot(root.appendingPathComponent("collect-pages-dark.png"))
+    panel.setFrame(oldFrame, display: true)
+    panel.appearance = appearance
+    try dispatchPress(send)
+    await job?.value
+    try check(!collecting && history.count == 1 && history.first?.question.images == [sample, second]
+      && history.first?.userText == "Only exercise 2" && shots == 1 && setup.shortcuts.escapeIDs.isEmpty,
+      "Send submits both pages with the caption and no extra screenshot")
+
+    draft = "Previous draft"
+    panel.orderOut(nil)
+    try dispatchPress(add)
+    await job?.value
+    try check(draft.isEmpty && draftImages == [sample], "hidden Quick starts a fresh collection")
+    try escape()
+    try check(!collecting && history.count == 1 && draft == "Previous draft" && draftImages.isEmpty,
+      "discard restores prior hidden chat and draft")
+    panel.orderOut(nil)
+    try dispatchPress(select)
+    toggle()
+    try check(!panel.isVisible && regionPicker == nil && draft == "Previous draft" && regions.count == 1,
+      "Toggle cancels the picker without attaching the hidden draft")
+    let gate = AsyncStream<Void>.makeStream()
+    var ordinal = 0
+    capture = { _ in
+      ordinal += 1
+      if ordinal == 1 {
+        for await _ in gate.stream { break }
+        return sample
+      }
+      return second
+    }
+    try dispatchPress(add)
+    try dispatchPress(add)
+    try dispatchPress(send)
+    try dispatchPress(send)
+    let collectingJob = job
+    gate.continuation.finish()
+    await collectingJob?.value
+    await job?.value
+    try check(ordinal == 2 && history.count == 1 && history.first?.question.images == [sample, second]
+      && draft.isEmpty && !collecting && !busy, "queued Send waits for all pages and submits once")
+
+    clearChat()
+    try dispatchPress(select)
+    try drag()
+    await job?.value
+    try check(history.count == 1 && history.first?.question.images == [second] && regions.count == 2
+      && ordinal == 2 && setup.shortcuts.escapeIDs.isEmpty, "standalone picker submits only the crop")
+    clearChat()
+    try dispatchPress(add)
+    try dispatchPress(select)
+    try drag()
+    try dispatchPress(send)
+    await job?.value
+    await job?.value
+    try check(history.count == 1 && history.first?.question.images == [second, second]
+      && regions.count == 3 && ordinal == 3, "area selection works before the preceding page finishes")
+    clearChat()
+    draft = "Keep this"
+    capture = { _ in throw AssistantError("Unavailable") }
+    try dispatchPress(add)
+    try dispatchPress(send)
+    await job?.value
+    try dispatchPress(send)
+    try check(collecting && history.isEmpty && draft == "Keep this" && problem != nil
+      && !busy && !canSubmit, "Send after a failed first page never submits a draft or takes another shot")
+    capture = { _ in sample }
+    try dispatchPress(add)
+    await job?.value
+    capture = { _ in throw AssistantError("Unavailable") }
+    try dispatchPress(add)
+    try dispatchPress(send)
+    await job?.value
+    try check(collecting && history.isEmpty && draftImages == [sample] && !busy && problem != nil,
+      "failed final page stops queued send and keeps earlier pages for review")
+    try escape()
+    let hold = AsyncStream<Void>.makeStream()
+    capture = { _ in
+      for await _ in hold.stream { break }
+      return sample
+    }
+    try dispatchPress(add)
+    try dispatchPress(send)
+    let cancelled = job
+    try escape()
+    capture = { _ in second }
+    try dispatchPress(add)
+    hold.continuation.finish()
+    await cancelled?.value
+    await job?.value
+    try check(collecting && history.isEmpty && draftImages == [second] && draft == "Keep this",
+      "late capture cannot submit or corrupt a subsequent collection")
+    removeDraftImage(at: 0)
+    try check(!collecting && draft == "Keep this" && setup.shortcuts.escapeIDs.isEmpty,
+      "removing the final page restores normal shortcuts")
+    for _ in 0..<9 { try dispatchPress(add) }
+    await job?.value
+    try dispatchPress(send)
+    try check(!busy && draftImages.count == 8 && problem != nil && history.isEmpty,
+      "a ninth page is refused before capture")
+    try escape()
+  }
+
   private func checkResearchFeatures(session: URLSession, check: (Bool, String) throws -> Void)
     async throws
   {
@@ -1040,6 +1231,7 @@ extension Assistant {
     path = "hold"
     makeRecorder = makeCall
     clearChat()
+    try await checkPageCollection(session: session, sample: sample, check: check)
     var completeSelection: (@MainActor ([URL]) -> Void)?
     var picker: NSOpenPanel?
     chooseQuickImages { picker = $0; completeSelection = $1 }
@@ -1656,6 +1848,19 @@ extension Assistant {
     panel.setContentSize(NSSize(width: 333, height: 440))
     try await wait("compact pane switcher visible") {
       await js("return innerWidth === 333 && !!document.querySelector('[data-testid=tab-quick]')")
+    }
+    collectPage()
+    await job?.value
+    try await wait("compact collection stays in front of Research") {
+      await js("""
+        const tab = document.querySelector('[data-testid=tab-research]');
+        return tab?.getAttribute('aria-disabled') === 'true' && !document.querySelector('[data-pane=quick]').inert
+          && !!document.querySelector('[data-testid=collection]');
+        """)
+    }
+    cancelPages()
+    try await wait("compact Research unlocks after discarding pages") {
+      await js("return !document.querySelector('[data-testid=tab-research]').hasAttribute('aria-disabled')")
     }
     for pane in ["quick", "research"] {
       try check(await js("""

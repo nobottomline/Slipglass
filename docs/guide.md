@@ -46,7 +46,20 @@ or Research and press **Command V**. Paste a screenshot or copy image files
 in Finder. Add a caption and press Return. Plain
 text still pastes into the field.
 
-For a question split across photos, keep the panel open, switch to the next
+**Collect first.** Press Option Shift A on each photo. Switch photos as usual
+between presses. Quick keeps the pages in memory and shows thumbnails in order.
+Remove any unwanted page with its ×, add a question if needed, then press
+Option A once. It waits for pending captures and sends the set without taking
+another picture. If a page fails, retry it or click Send to use the pages shown.
+Escape, Cancel, hiding Quick or opening Settings discards the collection.
+
+**Select an area.** Press Option R on the display under the pointer. Drag a
+rectangle and release to send just that area. During collection the crop joins
+the other pages instead. Escape or right-click cancels the selection and keeps
+any collected pages. The outline and pointer may be visible to other people
+during screen sharing. A selection cannot span displays.
+
+**Send as you go.** To get an answer for each page, keep the panel open, switch to the next
 photo and press Option A again. Quick keeps earlier answers and adds the
 next page. If it is still answering a screenshot, it cancels that reply and
 solves the unfinished pages together. Capturing with the panel hidden starts
@@ -170,12 +183,14 @@ Dictation stays on Low with search off. Custom API settings are independent.
 
 | Shortcut | Action |
 | --- | --- |
-| Option A | Send the front window, or the display under the pointer if explicitly selected |
+| Option A | Send collected pages, otherwise capture and send the front window or selected display |
+| Option Shift A | Add a page without sending |
+| Option R | Select an area to send or add to the collection |
 | Option S | Tap to start and tap again to send call audio, or hold and release |
 | Option Z | Hide or recall the panel, including while an answer streams |
 
-Shortcut assignments take effect immediately. With Settings visible, Option A
-and Option S only test key delivery. Option Z always shows or hides the answer,
+Shortcut assignments take effect immediately. With Settings visible,
+capture and call shortcuts only test key delivery. Option Z always shows or hides the answer,
 including a previous answer. Close Settings before asking a question. The menu
 shows the last shortcut received during this session and the time it arrived.
 If Option alone does not reach the app, try the Control–Option alternative
@@ -243,7 +258,7 @@ system dialogs and other macOS controls can still appear.
   through the native file picker.
 - Only the microphone button requests microphone access. Dictation sends audio
   to the selected provider separately from your chat, without its history.
-- Option A sends an image immediately. By default it captures the active window.
+- Outside a collection, Option A sends an image immediately. By default it captures the active window.
   **Settings → Overview → Capture** lets you switch to the display under the pointer.
 - LumaKey keeps conversations, versions and images in memory. Codex normally
   reuses a temporary thread. A retry or branch switch may resend the images.

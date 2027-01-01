@@ -1,4 +1,4 @@
-import { BookOpen, BookOpenCheck, CircleAlert, Globe, Minus, RotateCw, SlidersHorizontal, SquarePen } from 'lucide-react'
+import { BookOpen, BookOpenCheck, CircleAlert, Globe, Layers, Minus, RotateCw, SlidersHorizontal, SquarePen } from 'lucide-react'
 import { memo, useRef, useState, type ReactNode } from 'react'
 import type { QuickMessageAction, QuickState } from '../bridge/types'
 import { Answer } from '../components/answer'
@@ -107,6 +107,14 @@ function EmptyState({ quick }: { quick: QuickState }) {
       Press Send to transcribe the question and answer it.
     </p>}
   </Center>
+  if (quick.collecting) return <Center>
+    <Layers size={32} strokeWidth={1.5} className="mb-3 text-accent" aria-hidden />
+    <Title>Collecting pages</Title>
+    <div className="mt-4 grid grid-cols-[auto_auto] items-center gap-x-3 gap-y-2.5 text-left text-soft">
+      {quick.collectShortcut && <><Kbd className="shrink-0" keys={quick.collectShortcut} /><span>Add another page</span></>}
+      {quick.captureShortcut && !quick.error && <><Kbd keys={quick.captureShortcut} /><span>Send together</span></>}
+    </div>
+  </Center>
   if (quick.busy) return <Center>
     <Spinner size={20} className="text-accent" />
     <p role="status" className="mt-3 text-soft">{quick.status}</p>
@@ -150,7 +158,7 @@ export function QuickHeader({ quick, researchOpen, hasDraft }: { quick: QuickSta
     <span className="min-w-1 flex-1" />
     <Tooltip label={researchOpen ? 'Close Research' : 'Check it against your files'}>
       <Button variant="ghost" className="h-[30px] min-w-[30px] rounded-[10px] px-[7px]" aria-label={researchOpen ? 'Close Research' : 'Research'}
-        aria-pressed={researchOpen} disabled={audio || quick.importing}
+        aria-pressed={researchOpen} disabled={audio || quick.importing || quick.collecting}
         onClick={() => sendPanel({ type: researchOpen ? 'closeResearch' : 'openResearch' })}>
         <BookOpen size={16} strokeWidth={1.75} aria-hidden />
         {!researchOpen && <span className="hidden @min-[400px]:inline">Research</span>}
@@ -172,7 +180,7 @@ export function QuickPane({ quick, researchOpen, split }: { quick: QuickState; r
   const recording = !!audio?.active
   const filled = !!draft.value.trim()
   // Same rule as Swift, applied to the text on screen rather than its last echo.
-  const canSubmit = quick.acceptsSteer ? filled : !busy && (filled || quick.draftImages.length > 0)
+  const canSubmit = quick.collecting ? quick.canSubmit : quick.acceptsSteer ? filled : !busy && (filled || quick.draftImages.length > 0)
   const empty = !messages.length && !live
 
   function submit() {
@@ -183,7 +191,7 @@ export function QuickPane({ quick, researchOpen, split }: { quick: QuickState; r
   }
 
   const turns = messages.map((message, index) => <Turn key={index} index={index} text={message.userText} previews={message.previews}
-    answer={message.answer} live={false} selected={message.selected} count={message.count} locked={busy}
+    answer={message.answer} live={false} selected={message.selected} count={message.count} locked={busy || quick.collecting}
     canResearch={quick.canResearch} status={quick.regeneratingIndex === index ? quick.status : null} />)
   // Keyed by position: the finished turn takes over the same DOM, graphs included.
   if (live) turns.push(<Turn key={messages.length} index={messages.length} text={quick.pendingUserText} previews={quick.pendingPreviews}
@@ -200,19 +208,31 @@ export function QuickPane({ quick, researchOpen, split }: { quick: QuickState; r
     </main>
     {(split || !researchOpen) && <QuickHeader quick={quick} researchOpen={researchOpen} hasDraft={!!draft.value} />}
     <Dock>
-      {quick.stoppedPrompt && <StoppedPrompt text={quick.stoppedPrompt} locked={busy}
+      {quick.stoppedPrompt && <StoppedPrompt text={quick.stoppedPrompt} locked={busy || quick.collecting}
         onCopy={() => sendPanelBool({ type: 'quick.copyStopped' })} onEdit={() => sendPanel({ type: 'quick.editStopped' })} />}
-      {quick.error && !empty && <ErrorNotice action={<Button variant="ghost" size="sm" className="-my-0.5 text-warn"
+      {quick.error && quick.collecting && <ErrorNotice>
+        {quick.error}{quick.canSubmit ? ' Retry or click Send to use the pages shown.' : ' Retry or cancel.'}
+      </ErrorNotice>}
+      {quick.error && !empty && !quick.collecting && <ErrorNotice action={<Button variant="ghost" size="sm" className="-my-0.5 text-warn"
         onClick={() => sendPanel({ type: 'openSettings' })}>Settings</Button>}>{quick.error}</ErrorNotice>}
       <Capsule>
+        {quick.collecting && <div data-testid="collection" className="flex h-9 items-center gap-2 px-3 pt-1 text-sm">
+          {busy ? <Spinner className="text-accent" /> : <Layers size={15} className="text-accent" aria-hidden />}
+          <span role="status" className="min-w-0 truncate font-medium">{busy
+            ? quick.sendingPages ? 'Preparing to send…' : 'Capturing…'
+            : quick.draftImages.length === 1 ? '1 page' : `${quick.draftImages.length} pages`}</span>
+          {!empty && !busy && !quick.error && quick.captureShortcut && <Kbd size="sm" keys={quick.captureShortcut} />}
+          <span className="flex-1" />
+          <Button variant="ghost" size="sm" onClick={() => sendPanel({ type: 'quick.cancel' })}>Cancel</Button>
+        </div>}
         {recording && <RecordingBar recording={audio!.recording} timer={audio!.timer} source={audio!.sourceLabel}
           action={audio!.mode === 'dictation' ? 'Transcribe' : 'Send'} ready={audio!.ready} caption={caption}
           onCancel={() => sendPanel({ type: 'quick.cancel' })} onFinish={() => sendPanel({ type: 'quick.stopRecording' })} />}
         <Composer field={field} label="Message" value={draft.value} onChange={draft.change} onSubmit={submit} hidden={recording}
-          placeholder={quick.acceptsSteer ? 'Refine this answer…' : empty ? 'Ask a question…' : 'Ask a follow-up…'}
-          canSubmit={canSubmit} steering={quick.acceptsSteer} sendLabel="Send" busy={busy} importing={quick.importing}
+          placeholder={quick.collecting ? 'Add a question…' : quick.acceptsSteer ? 'Refine this answer…' : empty ? 'Ask a question…' : 'Ask a follow-up…'}
+          canSubmit={canSubmit} steering={quick.acceptsSteer} sendLabel="Send" busy={busy && !quick.collecting} importing={quick.importing}
           onStop={() => sendPanel({ type: 'quick.stop' })} onDictate={() => sendPanel({ type: 'quick.dictate' })}
-          attachLabel="Attach images" attachDisabled={busy} onAttach={() => sendPanel({ type: 'quick.attachFiles' })}
+          attachLabel="Attach images" attachDisabled={busy || quick.collecting} dictateDisabled={quick.collecting} onAttach={() => sendPanel({ type: 'quick.attachFiles' })}
           attachments={<DraftImages images={quick.draftImages} disabled={busy}
             onRemove={key => sendPanel({ type: 'quick.removeDraftImage', key })} />} />
       </Capsule>

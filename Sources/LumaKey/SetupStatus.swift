@@ -4,7 +4,7 @@ import KeyboardShortcuts
 @MainActor
 final class SetupStatus: ObservableObject {
   typealias Name = KeyboardShortcuts.Name
-  static let names: [Name] = [.askScreen, .askCall, .toggleAnswer]
+  static let names: [Name] = [.askScreen, .collectPage, .askRegion, .askCall, .toggleAnswer]
 
   let shortcuts = GlobalShortcuts()
   private var editing = false
@@ -82,10 +82,14 @@ final class SetupStatus: ObservableObject {
     changed?()
   }
 
+  func alternative(for name: Name) -> KeyboardShortcuts.Shortcut? {
+    guard let initial = name.initialShortcut, let key = initial.key else { return nil }
+    let candidate = KeyboardShortcuts.Shortcut(key, modifiers: initial.modifiers.union(.control))
+    return candidate != name.shortcut && !duplicate(candidate, for: name) ? candidate : nil
+  }
+
   func replace(_ name: Name) {
-    guard let key = name.initialShortcut?.key else { return }
-    let candidate = KeyboardShortcuts.Shortcut(key, modifiers: [.control, .option])
-    guard !duplicate(candidate, for: name) else { return }
+    guard let candidate = alternative(for: name) else { return }
     KeyboardShortcuts.setShortcut(candidate, for: name)
     retry()
   }

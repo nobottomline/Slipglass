@@ -71,16 +71,52 @@ import AudioToolbox
 
   private static func target() -> CGWindowID? { foregroundWindow()?.id }
 
+  public struct Region: Sendable {
+    public let displayID: CGDirectDisplayID
+    public let screenFrame: CGRect
+    public let rect: CGRect
+
+    // The picker is flipped. Both it and ScreenCaptureKit use display-local
+    // points measured from the top left, even for Retina and secondary displays.
+    public init?(displayID: CGDirectDisplayID, screenFrame: CGRect, from: CGPoint, to: CGPoint) {
+      guard [from.x, from.y, to.x, to.y, screenFrame.width, screenFrame.height].allSatisfy(\.isFinite),
+        screenFrame.width > 0, screenFrame.height > 0 else { return nil }
+      let bounds = CGRect(origin: .zero, size: screenFrame.size)
+      let drag = CGRect(x: min(from.x, to.x), y: min(from.y, to.y),
+        width: abs(to.x - from.x), height: abs(to.y - from.y))
+      let clipped = drag.intersection(bounds)
+      guard clipped.width >= 2, clipped.height >= 2 else { return nil }
+      self.displayID = displayID
+      self.screenFrame = screenFrame
+      rect = clipped
+    }
+
+    @MainActor fileprivate var isCurrent: Bool {
+      NSScreen.screens.contains {
+        $0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID
+          == displayID && $0.frame == screenFrame
+      }
+    }
+  }
+
   public static func png(display: Bool) async throws -> Data {
+    try await capture(display: display, region: nil)
+  }
+
+  public static func png(region: Region) async throws -> Data {
+    try await capture(display: true, region: region)
+  }
+
+  private static func capture(display: Bool, region: Region?) async throws -> Data {
     guard CGPreflightScreenCaptureAccess() else {
       throw AssistantError("Allow screen recording for LumaKey in System Settings.")
     }
     let unavailable = AssistantError("Switch to the window you want to capture and try again.")
     let windowID = display ? nil : target()
     let pt = NSEvent.mouseLocation
-    let screenID =
-      NSScreen.screens.first { NSMouseInRect(pt, $0.frame, false) }?
-      .deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID
+    let screenID = region?.displayID ??
+      (NSScreen.screens.first { NSMouseInRect(pt, $0.frame, false) }?
+      .deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID)
     guard display || windowID != nil else { throw unavailable }
     let content = try await SCShareableContent.excludingDesktopWindows(
       false, onScreenWindowsOnly: true)
@@ -103,19 +139,35 @@ import AudioToolbox
       guard !own.isEmpty else { throw unavailable }
       filter = SCContentFilter(display: screen, excludingApplications: own, exceptingWindows: [])
     }
-    let size = filter.contentRect.size
-    let scale = min(CGFloat(filter.pointPixelScale), 2560 / max(size.width, size.height))
-    guard scale.isFinite, scale > 0, size.width > 0, size.height > 0 else { throw unavailable }
-    let config = SCStreamConfiguration()
-    config.width = max(1, Int((size.width * scale).rounded()))
-    config.height = max(1, Int((size.height * scale).rounded()))
-    config.showsCursor = false
-    config.ignoreShadowsSingleWindow = true
+    if let region, !region.isCurrent { throw unavailable }
+    let config = try configuration(size: filter.contentRect.size,
+      pixelScale: CGFloat(filter.pointPixelScale), region: region)
     let image = try await SCScreenshotManager.captureImage(
       contentFilter: filter, configuration: config)
     try Task.checkCancellation()
+    if let region, !region.isCurrent { throw unavailable }
     if let windowID, target() != windowID { throw unavailable }
     return try await encode(image)
+  }
+
+  static func configuration(size: CGSize, pixelScale: CGFloat, region: Region?) throws
+    -> SCStreamConfiguration
+  {
+    if let region, region.screenFrame.size != size {
+      throw AssistantError("The display changed. Select the area again.")
+    }
+    let output = region?.rect.size ?? size
+    let scale = min(pixelScale, 2560 / max(output.width, output.height))
+    guard scale.isFinite, scale > 0, output.width > 0, output.height > 0 else {
+      throw AssistantError("The capture size is unavailable. Try again.")
+    }
+    let config = SCStreamConfiguration()
+    if let region { config.sourceRect = region.rect }
+    config.width = max(1, Int((output.width * scale).rounded()))
+    config.height = max(1, Int((output.height * scale).rounded()))
+    config.showsCursor = false
+    config.ignoreShadowsSingleWindow = true
+    return config
   }
 
   nonisolated private static func encode(_ image: CGImage) async throws -> Data {

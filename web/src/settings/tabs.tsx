@@ -1,5 +1,5 @@
 import {
-  AppWindow, AudioLines, CircleCheck, Info, MonitorUp, PanelTop, PanelsTopLeft, Scan, Sparkles, X,
+  AppWindow, AudioLines, CircleCheck, Crop, Layers, Info, MonitorUp, PanelTop, PanelsTopLeft, Scan, Sparkles, X,
 } from 'lucide-react'
 import { useEffect } from 'react'
 import type {
@@ -205,7 +205,7 @@ function Recorder({ item, name }: { item: ShortcutSlot; name: string }) {
       className="press flex h-full min-w-0 flex-1 items-center justify-center rounded-[11px] px-1 hover:bg-hover active:bg-press"
       onClick={() => sendSettings(item.recording ? { type: 'cancelShortcutRecord' } : { type: 'beginShortcutRecord', name: item.name })}>
       {item.recording ? <span className="whitespace-nowrap text-accent-ink">Press keys</span>
-        : item.label ? <Kbd keys={item.label} size="md" className={cn('h-6 min-w-6 rounded-[7px] text-[13px]',
+        : item.label ? <Kbd keys={item.label} size="md" className={cn(item.label.length > 3 ? 'h-5 min-w-5 rounded-[6px]' : 'h-6 min-w-6 rounded-[7px] text-[13px]',
           item.unavailable ? 'text-warn' : item.tested && 'bg-solid text-on-solid')} />
         : <span className="text-soft">Record</span>}
     </button>
@@ -219,7 +219,9 @@ function Recorder({ item, name }: { item: ShortcutSlot; name: string }) {
 }
 
 const SHORTCUTS = [
-  { name: 'askScreen', title: 'Ask about your screen', icon: Scan },
+  { name: 'askScreen', title: 'Capture or send pages', icon: Scan },
+  { name: 'collectPage', title: 'Add a page', icon: Layers },
+  { name: 'askRegion', title: 'Select an area', icon: Crop },
   { name: 'askCall', title: 'Record call audio', icon: AudioLines },
   { name: 'toggleAnswer', title: 'Show or hide panel', icon: PanelsTopLeft },
 ] as const

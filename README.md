@@ -2,8 +2,8 @@
 
 # LumaKey
 
-**An invisible macOS overlay and fast AI agent for live calls.**<br>
-Hidden from screenshots, screen recordings, and screen sharing in Zoom, Discord, and other apps. Answers from your screen or call audio without stealing focus.
+**Ask about a window, a few pages, or a question from a call.**<br>
+LumaKey answers in a floating macOS panel while you keep working in the original app.
 
 [Run from source](#run-from-source) · [User guide](docs/guide.md) · [Screen sharing](docs/guide.md#sharing-a-monitor) · [Privacy](docs/guide.md#privacy) · [Testing](docs/testing.md) · [Design decisions](docs/decisions.md)
 
@@ -13,21 +13,23 @@ Hidden from screenshots, screen recordings, and screen sharing in Zoom, Discord,
 
 | Shortcut | What it does |
 | --- | --- |
-| <kbd>⌥ A</kbd> | Send the active window (or display under the pointer) for an instant answer |
+| <kbd>⌥ A</kbd> | Send the collected pages, or capture and send the active window if there are none |
+| <kbd>⌥ ⇧ A</kbd> | Add the current page without sending it |
+| <kbd>⌥ R</kbd> | Drag over part of the screen to send it or add it to a collection |
 | <kbd>⌥ S</kbd> | Record live call audio from Zoom or Discord (tap to start/stop, or hold and release) |
 | <kbd>⌥ Z</kbd> | Hide the overlay or bring the conversation back, even mid-answer |
 
-## Invisible on screen shares and recordings
+## Screen sharing
 
-LumaKey floats over your work as a non-activating panel, so your active window keeps keyboard focus. Both the overlay and Settings are capture-protected at the macOS window level:
+LumaKey floats over your work as a non-activating panel, so your active window keeps keyboard focus. Check the view from another device before sharing sensitive content.
 
-- **Hidden from capture:** stays out of macOS screenshots, screen recordings, and screen shares in Zoom, Discord, and other apps.
+- **Capture protection** depends on the recorder and macOS version. The pointer and area selection can appear in a recording.
 - **Zoom and browser sharing:** turn on **Sharing compatibility** in **Settings → Sharing** (**While Zoom is open** with Zoom’s **Use Mac System Picker for screen sharing**, or **Always** for browser screen sharing).
 - **Hidden menu bar icon:** remove the menu bar icon while Zoom is open or hide it permanently. Open the overlay anytime with <kbd>⌥ Z</kbd>.
 
 ## On a Zoom call
 
-Your camera is on, you’re sharing your screen, and a question is open in front of you. LumaKey stays invisible to everyone on the call while streaming answers right over your window.
+Your camera is on, you’re sharing your screen, and a question is open in front of you. Check what others can see before opening the panel.
 
 - **Written question on screen:** press <kbd>⌥ A</kbd> to capture the active window and get an immediate answer in **Quick**.
 - **Spoken question on the call:** press <kbd>⌥ S</kbd> to record audio directly from the Zoom desktop app (excluding your microphone), then press <kbd>⌥ S</kbd> again to send, or hold and release. LumaKey transcribes up to a minute of audio and answers right away. Turn on **Start recording immediately** in Settings to skip the first-time confirmation. <kbd>Esc</kbd> discards the clip.
@@ -39,7 +41,7 @@ For whole-display Zoom setup, see [Screen sharing](docs/guide.md#sharing-a-monit
 You’re on a Discord call or streaming your screen when a multi-part worksheet arrives as photos, or someone asks a question over voice.
 
 - **Steer mid-answer:** open a photo with four variants and press <kbd>⌥ A</kbd>. Only need the first one? Type `1` and press <kbd>Return</kbd> while the answer is still streaming. Quick redirects on the fly without waiting for the first reply to finish.
-- **Multi-page problems:** if the task continues on a second photo, leave the overlay open, switch to the next photo, and press <kbd>⌥ A</kbd> again (or paste images with <kbd>⌘ V</kbd>). Quick reads all pages together.
+- **Multi-page problems:** press <kbd>⌥ ⇧ A</kbd> on each photo, including the last. Check the thumbnails, then press <kbd>⌥ A</kbd> once. Quick sends the pages in order without capturing the last one twice. <kbd>Esc</kbd> cancels the collection.
 - **Call audio and instant toggle:** press <kbd>⌥ S</kbd> for spoken questions from Discord, and <kbd>⌥ Z</kbd> anytime to hide or recall the overlay without losing your conversation.
 
 ## Go deeper with Research

@@ -291,6 +291,24 @@ Keep previews and search hits separate from opened pages. Allow clicked HTTPS li
 replies only when web search is enabled. Closing the source viewer returns to the same scroll
 position. Opening a source never makes another model request.
 
+### Collecting pages and selecting an area in 0.6.0
+
+Use separate Add and Send shortcuts. Holding Option between photos changes
+how other apps interpret arrow keys and clicks. Releasing a modifier should
+never submit a question. Keep the ordinary single-shot path when idle.
+
+Quick starts each capture on the key press and drains results in press order.
+A pending Send waits for the queue. A failure stops submission until the user
+retries the capture or explicitly sends the thumbnails they can see. A batch
+started from a hidden panel keeps the previous draft aside until Send or Cancel.
+Escape belongs to the picker first, then to the batch. Neither requires a global
+keyboard monitor.
+
+The picker uses a flipped AppKit view on the display under the pointer. Pass
+the clipped rectangle in display-local points to ScreenCaptureKit. Only the
+output dimensions use pixel scale. Cancel if the display layout changes.
+Never substitute a full screen or window when a crop fails.
+
 ### Multi-page questions and independent conversations in 0.5.0
 
 Use the visible Quick panel as the boundary of a multi-page capture. This keeps

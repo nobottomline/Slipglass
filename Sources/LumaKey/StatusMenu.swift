@@ -155,17 +155,21 @@ extension Assistant {
       }
     }
     if audio == nil && !recording {
-      add(settings.display ? "Capture Display" : "Capture Active Window", #selector(screen), .askScreen)
+      let capture = settings.display ? "Capture Display" : "Capture Active Window"
+      add(collecting ? "Send Pages" : capture, #selector(screen), .askScreen)
+      add("Add a Page", #selector(collectPage), .collectPage)
+      add("Select an Area…", #selector(selectRegion), .askRegion)
+      if collecting { add("Cancel Collection", #selector(cancelPages)) }
     }
     if recording {
       add(dictating ? "Transcribe" : "Stop and Send", #selector(stopRecording))
-    } else if audio == nil && !dictating && window == nil {
+    } else if !collecting && audio == nil && !dictating && window == nil {
       add("Record Question · " + settings.call, #selector(voice), .askCall)
     }
     if !setup.unavailable.isEmpty && audio == nil && !recording {
       add("Check Shortcuts…", #selector(preferences))
     }
-    if busy { add(audio != nil ? "Cancel Recording" : "Cancel", #selector(cancel)) }
+    if busy && !collecting { add(audio != nil ? "Cancel Recording" : "Cancel", #selector(cancel)) }
     add(panel.isVisible ? "Hide Answer" : "Show Answer", #selector(toggle), .toggleAnswer)
     menu.addItem(.separator())
     if settings.sharingMode != .always && (zoomSession != nil || runningZoom != nil) {

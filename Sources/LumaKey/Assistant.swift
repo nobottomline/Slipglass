@@ -87,7 +87,7 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
   var canResearch = true
 
   var micAvailable: Bool {
-    !recording && !dictating && audio == nil && window == nil
+    !recording && !dictating && audio == nil && window == nil && !collecting && regionPicker == nil
   }
   var hasChat: Bool {
     pendingQuestion?.images.isEmpty == false || !stoppedPrompt.isEmpty || !history.isEmpty
@@ -98,10 +98,11 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
     recording || dictating || audio != nil || (window != nil && pendingQuestion == nil)
   }
   var acceptsSteer: Bool {
-    busy && !recording && !dictating && !preparingAudio && regenerating == nil
+    busy && !collecting && !recording && !dictating && !preparingAudio && regenerating == nil
       && (pendingQuestion != nil || !captures.isEmpty)
   }
   var canSubmit: Bool {
+    if let batch { return !busy && !batch.ids.isEmpty }
     if acceptsSteer { return !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     return !busy
       && (!draftImages.isEmpty || !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
@@ -121,7 +122,7 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
       history.flatMap { $0.question.images } + activePages + draftImages
         + (research?.retainedImages ?? []))
 
-    let quickMessages = history.enumerated().map { idx, exchange in
+    let quickMessages = (batch?.previous != nil ? [] : history).enumerated().map { idx, exchange in
       QuickMessagePayload(
         id: "quick-\(idx)",
         userText: exchange.userText,
@@ -160,10 +161,10 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
       anchorIndex: anchorToSend,
       draft: draft,
       draftRevision: quickDraftRevision,
-      draftImages: busy
+      draftImages: busy && !collecting
         ? []
         : panelBridge.thumbnails(for: draftPages, retaining: retainedImages),
-      stoppedPrompt: stoppedPrompt,
+      stoppedPrompt: batch?.previous == nil ? stoppedPrompt : "",
       busy: busy,
       importing: importing,
       acceptsSteer: acceptsSteer,
@@ -173,7 +174,10 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
       error: problem,
       callAppName: settings.call,
       captureDisplay: settings.display,
-      captureShortcut: setup.labels[.askScreen] ?? "",
+      captureShortcut: setup.unavailable.contains(.askScreen) ? "" : setup.labels[.askScreen] ?? "",
+      collectShortcut: setup.unavailable.contains(.collectPage) ? "" : setup.labels[.collectPage] ?? "",
+      collecting: collecting,
+      sendingPages: batch?.sendWhenReady == true,
       callShortcut: setup.labels[.askCall] ?? "",
       providerLabel: settings.provider,
       modelLabel: settings.model,
@@ -237,6 +241,10 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
         self, selector: #selector(refreshShortcuts),
         name: NSWorkspace.sessionDidBecomeActiveNotification,
         object: nil)
+      for name in [NSWorkspace.sessionDidResignActiveNotification, NSWorkspace.screensDidSleepNotification] {
+        NSWorkspace.shared.notificationCenter.addObserver(
+          self, selector: #selector(cancelSelectionAndPages), name: name, object: nil)
+      }
     #endif
   }
 
@@ -250,6 +258,7 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
     panelBridge.onContentProcessTerminated = { [weak self] in
       guard let self else { return }
+      self.cancelSelectionAndPages()
       if self.audioActive { self.cancelRecording() }
       self.research?.cancelMic()
     }
@@ -266,6 +275,7 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
     panel.escape = { [weak self] in self?.cancel() }
     panel.didHide = { [weak self] in
+      self?.cancelSelectionAndPages()
       self?.dismissQuickChooser()
       self?.research?.dismissChooser()
       self?.research?.cancelMic()
@@ -309,7 +319,7 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
   private func handlePanelCommand(_ command: PanelCommandEnvelope) async -> Any {
     switch command.type {
     case "setActivePane":
-      guard !audioActive && research?.dictating != true else { return false }
+      guard !collecting, !audioActive && research?.dictating != true else { return false }
       if let pane = command.pane, pane == "quick" || pane == "research" {
         let nextQuickInFront = (pane == "quick")
         if activePane != pane || quickInFront != nextQuickInFront {
@@ -326,6 +336,7 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
       }
       return true
     case "openResearch":
+      guard !collecting, regionPicker == nil else { return false }
       if let index = command.index {
         return showResearch(at: index)
       }
@@ -459,9 +470,11 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
       self.heldGeneration = nil
       if self.recording { self.stopRecording() } else if self.preparingAudio { self.cancel() }
     }
-    setup.shortcuts.cancelRecording = { [weak self] in
+    setup.shortcuts.cancelActiveAction = { [weak self] in
       guard let self else { return }
-      if self.research?.dictating == true {
+      if self.regionPicker != nil || self.collecting {
+        self.cancelPages()
+      } else if self.research?.dictating == true {
         self.research?.cancelMic()
       } else if self.audio != nil || self.audioActive {
         self.cancelRecording()
@@ -488,6 +501,8 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
     switch name {
     case .askScreen: screen()
+    case .collectPage: collectPage()
+    case .askRegion: selectRegion()
     case .askCall:
       let before = generation
       voice()
@@ -542,6 +557,7 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
   }
 
   @objc func preferences() {
+    cancelSelectionAndPages()
     guard !audioActive && research?.dictating != true else {
       panel.present()
       return
@@ -566,6 +582,7 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
   }
 
   @objc func toggle() {
+    if let regionPicker { regionPicker.cancelSelection(); return }
     if panel.isVisible {
       panel.orderOut(nil)
     } else {
@@ -586,7 +603,7 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
   }
 
   func pasteImages(into target: Research?) -> Bool {
-    guard target?.canAttach ?? !busy else { return false }
+    guard target?.canAttach ?? (!busy && !collecting) else { return false }
     do {
       guard let payload = try clipboard.imagePayload() else { return false }
       if let target {
@@ -615,7 +632,7 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
       picker.begin { response in complete(response == .OK ? picker.urls : []) }
     }
   ) {
-    guard quickChooser == nil, !busy else { return }
+    guard quickChooser == nil, !busy, !collecting else { return }
     let openPanel = NSOpenPanel()
     openPanel.level = NSWindow.Level(rawValue: panel.level.rawValue + 1)
     openPanel.allowsMultipleSelection = true
@@ -661,14 +678,19 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
   func removeDraftImage(at index: Int) {
     guard !busy, draftPages.indices.contains(index) else { return }
-    draftPages.remove(at: index)
-    publishPanel()
+    let removed = draftPages.remove(at: index)
+    if let batch, batch.ids.remove(removed.id) != nil, batch.ids.isEmpty {
+      cancelPages()
+    } else {
+      if collecting { problem = nil }
+      publishPanel()
+    }
   }
 
   // MARK: - Research Lifecycle
 
   @discardableResult func showResearch(at index: Int? = nil) -> Bool {
-    guard !audioActive, !importing, prefs?.isVisible != true else { return false }
+    guard !collecting, regionPicker == nil, !audioActive, !importing, prefs?.isVisible != true else { return false }
     if index == nil && busy && pendingQuestion == nil && regenerating == nil {
       openWhenReady = true
       return true
@@ -752,7 +774,7 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
   #endif
 
-  func clearChat(keepResearch: Bool = false) {
+  func clearChat(keepResearch: Bool = false, publish: Bool = true) {
     if !keepResearch { endResearch() }
     stoppedPrompt = ""
     stopWork()
@@ -764,7 +786,7 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
     pendingText = ""
     problem = nil
     isStreamingQuick = false
-    publishPanel(bumpQuickRevision: true)
+    if publish { publishPanel(bumpQuickRevision: true) }
   }
 
   func cancelRecording() {
@@ -772,6 +794,7 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
   }
 
   func stopReply() {
+    if collecting || regionPicker != nil { cancelPages(); return }
     guard busy, !audioActive else { return }
     if importing { cancelImport(); return }
     if let index = regenerating { job?.cancel(); endRegeneration(at: index); return }
@@ -797,6 +820,7 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
   }
 
   func editStopped() {
+    guard !collecting else { return }
     draft = stoppedPrompt
     stoppedPrompt = ""
     publishPanel()
@@ -824,6 +848,7 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
   }
 
   @objc func cancel() {
+    if collecting || regionPicker != nil { cancelPages(); return }
     if research?.dictating == true { research?.cancelMic(); return }
     if audioActive {
       endAudio(generation)
@@ -837,6 +862,7 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
   }
 
   private func cancelQuick() {
+    if collecting || regionPicker != nil { cancelPages(); return }
     if audioActive { endAudio(generation); return }
     if importing { cancelImport(); return }
     if let index = regenerating {
@@ -856,6 +882,8 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
   }
 
   private func stopWork() {
+    regionPicker?.cancelSelection()
+    endCollection(discard: true)
     dismissQuickChooser()
     captures.forEach { $0.cancel() }
     captures = []
@@ -926,11 +954,199 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
     return ok && !panel.isVisible
   }
 
+  // MARK: - Collect pages and select a region
+
+  private final class PageBatch {
+    var ids = Set<String>()
+    var sendWhenReady = false
+    var previous: (draft: String, pages: [DraftPage])?
+  }
+
+  private var batch: PageBatch?
+  var collecting: Bool { batch != nil }
+  private(set) var regionPicker: RegionPicker?
+  var regionCapture: (ScreenInput.Region) async throws -> Data = { try await ScreenInput.png(region: $0) }
+
+  private func snapshot(_ region: ScreenInput.Region?) -> Task<Data, Error> {
+    let display = settings.display
+    return Task {
+      try Task.checkCancellation()
+      if let region { return try await regionCapture(region) }
+      return try await capture(display)
+    }
+  }
+
+  private func canStartSelection() -> Bool {
+    guard configured, prefs?.isVisible != true else { preferences(); return false }
+    guard regionPicker == nil, !audioActive, research?.dictating != true, !importing,
+      quickChooser == nil, batch?.sendWhenReady != true else { return false }
+    guard !busy || collecting else { panel.present(); return false }
+    setup.refreshAccess()
+    guard setup.screenAllowed else { preferences(); return false }
+    if !collecting && !setup.shortcuts.reserveEscape(forCall: false) {
+      problem = "Escape is unavailable. Free the shortcut and try again."
+      publishPanel()
+      panel.present()
+      return false
+    }
+    return true
+  }
+
+  @objc func selectRegion() {
+    if let regionPicker { regionPicker.cancelSelection(); return }
+    guard canStartSelection() else { return }
+    let wasVisible = panel.isVisible
+    guard let display = NSScreen.screens.first(where: {
+      NSMouseInRect(NSEvent.mouseLocation, $0.frame, false)
+    }), let picker = RegionPicker(screen: display, completion: { [weak self] result in
+      guard let self else { return }
+      self.regionPicker = nil
+      self.panel.alphaValue = 1
+      if !self.collecting { self.setup.shortcuts.releaseEscape() }
+      guard let result else { return }
+      if self.collecting {
+        self.enqueuePage(result)
+      } else {
+        guard self.panel.isVisible == wasVisible else { return }
+        self.captureScreen(usingDraft: wasVisible, region: result)
+      }
+    }) else {
+      if !collecting { setup.shortcuts.releaseEscape() }
+      problem = "Move the pointer onto the display and try again."
+      publishPanel()
+      panel.present()
+      return
+    }
+    regionPicker = picker
+    panel.alphaValue = 0
+    picker.orderFrontRegardless()
+  }
+
+  @objc func collectPage() {
+    guard canStartSelection() else { return }
+    if !collecting {
+      let next = PageBatch()
+      batch = next
+      if !panel.isVisible {
+        // A hidden panel starts a fresh question. Retain the old draft until Send.
+        next.previous = (draft, draftPages)
+        draftPages = []
+        draft = ""
+      }
+    }
+    enqueuePage(nil)
+  }
+
+  private func enqueuePage(_ region: ScreenInput.Region?) {
+    guard let batch, !batch.sendWhenReady else { return }
+    activePane = "quick"
+    quickInFront = true
+    let prior = batch.previous == nil ? history.flatMap { $0.question.images } : []
+    guard prior.count + draftPages.count + captures.count < 8 else {
+      problem = "Eight images per chat. Remove a page or start a new chat."
+      publishPanel()
+      panel.present()
+      return
+    }
+    let first = captures.isEmpty
+    captures.append(snapshot(region))
+    busy = true
+    status = "Capturing…"
+    problem = nil
+    publishPanel(bumpQuickRevision: first)
+    panel.present()
+    guard first else { return }
+    job = Task {
+      do {
+        while let next = captures.first {
+          let data = try await next.value
+          try Task.checkCancellation()
+          guard self.batch === batch else { return }
+          captures.removeFirst()
+          try Question.validateImages(prior + draftImages + [data])
+          let page = DraftPage(data: data)
+          batch.ids.insert(page.id)
+          draftPages.append(page)
+          if !captures.isEmpty { publishPanel() }
+        }
+      } catch {
+        guard self.batch === batch, !Task.isCancelled else { return }
+        captures.forEach { $0.cancel() }
+        captures.removeAll()
+        batch.sendWhenReady = false
+        problem = error.localizedDescription
+      }
+      busy = false
+      job = nil
+      status = "Ready"
+      if batch.sendWhenReady { sendPages() } else { publishPanel() }
+    }
+  }
+
+  private func sendPages() {
+    // A failed or rejected page needs review. A blind Send must never take
+    // another screenshot or silently submit only the successful pages.
+    guard let batch, regionPicker == nil, !importing, problem == nil else { return }
+    if !captures.isEmpty {
+      batch.sendWhenReady = true
+      publishPanel()
+      return
+    }
+    guard canSubmit else { return }
+    panel.present()
+    submit()
+  }
+
+  // Only pages added by the collection shortcuts are discarded on Escape.
+  private func endCollection(discard: Bool) {
+    guard let batch else { return }
+    self.batch = nil
+    setup.shortcuts.releaseEscape()
+    if !captures.isEmpty {
+      captures.forEach { $0.cancel() }
+      captures.removeAll()
+      job?.cancel()
+      job = nil
+      busy = false
+      status = "Ready"
+    }
+    if discard {
+      draftPages.removeAll { batch.ids.contains($0.id) }
+      if let previous = batch.previous {
+        draftPages = previous.pages
+        draft = previous.draft
+      }
+    } else if batch.previous != nil {
+      let pages = draftPages
+      let caption = draft
+      clearChat(keepResearch: true, publish: false)
+      draftPages = pages
+      draft = caption
+    }
+  }
+
+  @objc private func cancelSelectionAndPages() {
+    regionPicker?.cancelSelection()
+    cancelPages()
+  }
+
+  @objc func cancelPages() {
+    if let regionPicker { regionPicker.cancelSelection(); return }
+    guard collecting else { return }
+    endCollection(discard: true)
+    problem = nil
+    publishPanel(bumpQuickRevision: true)
+  }
+
   @objc func screen() {
+    if collecting { sendPages(); return }
+    guard regionPicker == nil else { return }
     captureScreen(usingDraft: false)
   }
 
-  func captureScreen(usingDraft: Bool) {
+  func captureScreen(usingDraft: Bool, region: ScreenInput.Region? = nil) {
+    if collecting { sendPages(); return }
+    guard regionPicker == nil else { return }
     guard configured, prefs?.isVisible != true else {
       preferences()
       return
@@ -945,7 +1161,6 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
       return
     }
     let chatVisible = panel.isVisible
-    let display = settings.display
     if panel.frame.width < 674 { research?.cancelMic() }
     quickInFront = true
     activePane = "quick"
@@ -961,7 +1176,7 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
       return
     }
     if continuing && !captures.isEmpty {
-      captures.append(Task { try await capture(display) })
+      captures.append(snapshot(region))
       return
     }
     if continuing {
@@ -992,7 +1207,7 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
     pendingText = caption
     pendingCapture = caption.isEmpty
     // Steer is available as soon as the first capture is queued.
-    captures.append(Task { try await capture(display) })
+    captures.append(snapshot(region))
     menu()
     publishPanel(bumpQuickRevision: true)
     panel.present()
@@ -1041,6 +1256,7 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
   }
 
   @objc func voice() {
+    guard !collecting, regionPicker == nil else { return }
     guard !dictating, research?.dictating != true else { return }
     guard configured, prefs?.isVisible != true else {
       preferences()
@@ -1074,7 +1290,7 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
   }
 
   func dictate() {
-    guard !busy && research?.dictating != true else { return }
+    guard !collecting, regionPicker == nil, !busy && research?.dictating != true else { return }
     guard configured, prefs?.isVisible != true else {
       preferences()
       return
@@ -1251,6 +1467,11 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
       preferences()
       return false
     }
+    if collecting {
+      guard regionPicker == nil else { return false }
+      endCollection(discard: false)
+      sourceRevision = UUID()
+    }
     let question = draft.trimmingCharacters(in: .whitespacesAndNewlines)
     // An image-only send also consumes a draft, even though its text stays empty.
     if draft.isEmpty { quickDraftRevision += 1 }
@@ -1340,7 +1561,7 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
       clipboard.clearContents()
       return clipboard.setString(history[index].answer, forType: .string)
     }
-    guard !busy else { return false }
+    guard !busy, !collecting else { return false }
     switch action {
     case "edit":
       let value = history[index].userText

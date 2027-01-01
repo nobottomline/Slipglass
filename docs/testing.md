@@ -10,7 +10,7 @@ Run the app checks one at a time. They share the build output in `dist/`.
 | --- | --- |
 | `swift test` | Providers with test responses, conversation state, course indexing, shell limits and Codex events |
 | `./script/build_and_run.sh --verify` | Markdown, formulas, plot coordinates, zoom, drag and cancellation, fractional powers, scrolling and panel visibility |
-| `./script/verify_setup.sh --chat` | Paste in split and compact views, Settings edits, early Steer, multi-page scrolling and call failures with synthetic media and API replies |
+| `./script/verify_setup.sh --chat` | Page collection, area selection, paste, Settings edits, early Steer, scrolling and call failures with synthetic media and API replies |
 | `./script/verify_setup.sh` | The chat checks plus shortcuts, permission prompts, recording controls and live window capture |
 
 Run the last check on an unlocked Mac with the default shortcuts free and
@@ -22,7 +22,15 @@ No call app is involved.
 
 For a physical keyboard check, open Settings and press ⌥A. Look for the
 checkmark in Shortcuts, then press ⌥Z twice to show and hide the panel.
-With Settings open, ⌥A only tests the shortcut.
+With Settings open, ⌥A, ⌥⇧A and ⌥R only test the shortcuts.
+
+For a manual capture test, use disposable images and an approved provider.
+Close Settings. Press ⌥⇧A on two different images. Confirm two thumbnails
+appear in order without a request. Press ⌥R, drag, then cancel with Escape.
+Both pages should remain. Repeat the drag and release to add a third page.
+Press ⌥A and check that one question contains exactly three images. Try ⌥R
+alone on each display and check both corners of the resulting crop. The chat
+suite uses a synthetic image for this step and cannot verify real display pixels.
 
 ## Live Codex checks
 

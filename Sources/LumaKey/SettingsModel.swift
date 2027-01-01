@@ -5,12 +5,16 @@ import Security
 
 extension KeyboardShortcuts.Name {
   static let askScreen = Self("askScreen", initial: .init(.a, modifiers: [.option]))
+  static let collectPage = Self("collectPage", initial: .init(.a, modifiers: [.option, .shift]))
+  static let askRegion = Self("askRegion", initial: .init(.r, modifiers: [.option]))
   static let askCall = Self("askCall", initial: .init(.s, modifiers: [.option]))
   static let toggleAnswer = Self("toggleAnswer", initial: .init(.z, modifiers: [.option]))
 
   var wireID: String {
     switch self {
     case .askScreen: "askScreen"
+    case .collectPage: "collectPage"
+    case .askRegion: "askRegion"
     case .askCall: "askCall"
     case .toggleAnswer: "toggleAnswer"
     default: rawValue
@@ -20,6 +24,8 @@ extension KeyboardShortcuts.Name {
   static func fromWireID(_ id: String) -> Self? {
     switch id {
     case "askScreen": .askScreen
+    case "collectPage": .collectPage
+    case "askRegion": .askRegion
     case "askCall": .askCall
     case "toggleAnswer": .toggleAnswer
     default: nil

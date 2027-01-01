@@ -117,7 +117,7 @@ const quick: QuickState = {
   revision: 1, messages: [], pendingUserText: '', pendingPreviews: [], streamingAnswer: '', isStreaming: false,
   regeneratingIndex: null, anchorIndex: -1, draft: '', draftRevision: 0, draftImages: [], stoppedPrompt: '', busy: false,
   importing: false, acceptsSteer: false, canSubmit: false, canResearch: true, status: 'Ready', error: null,
-  callAppName: 'Zoom', captureDisplay: false, captureShortcut: '⌥A', callShortcut: '⌥S', providerLabel: 'Codex', modelLabel: 'gpt-6.3-astra',
+  callAppName: 'Zoom', captureDisplay: false, captureShortcut: '⌥A', collectShortcut: '⌥⇧A', collecting: false, sendingPages: false, callShortcut: '⌥S', providerLabel: 'Codex', modelLabel: 'gpt-6.3-astra',
   effortLabel: 'High', webSearchEnabled: true, audio: null,
 }
 
@@ -222,6 +222,8 @@ export const settings: SettingsState = {
   screenRequested: false, availableEfforts: ['low', 'medium', 'high', 'xhigh', 'max'], effortsLoading: false, catalogError: null,
   shortcuts: [
     { name: 'askScreen', label: '⌥A', unavailable: false, tested: false, recording: false, alternateLabel: '⌃⌥A', validationError: null },
+    { name: 'collectPage', label: '⌥⇧A', unavailable: false, tested: false, recording: false, alternateLabel: '⌃⌥⇧A', validationError: null },
+    { name: 'askRegion', label: '⌥R', unavailable: false, tested: false, recording: false, alternateLabel: '⌃⌥R', validationError: null },
     { name: 'askCall', label: '⌥S', unavailable: false, tested: false, recording: false, alternateLabel: '⌃⌥S', validationError: null },
     { name: 'toggleAnswer', label: '⌥Z', unavailable: false, tested: false, recording: false, alternateLabel: '⌃⌥Z', validationError: null },
   ],

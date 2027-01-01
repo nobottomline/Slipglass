@@ -24,28 +24,28 @@ const SPLIT = 674
 const MIN_PANE = 310
 
 // Below the split width both panes share the window behind one switcher.
-function SwitcherHeader({ state, front, recordingPane, onSwitch }: {
+function SwitcherHeader({ state, front, pinnedPane, onSwitch }: {
   state: PanelState
   front: PaneId
-  recordingPane: PaneId | null
+  pinnedPane: PaneId | null
   onSwitch: (pane: PaneId) => void
 }) {
   const { quick, research } = state
   // Off while the recorder connects or transcribes: the microphone is not live then.
-  const capturing = recordingPane === 'quick' ? !!quick.audio?.recording : !!research?.mic?.ready
+  const capturing = pinnedPane === 'quick' ? !!quick.audio?.recording : !!research?.mic?.ready
   const working = { quick: quick.busy, research: !!research && researchBusy(research) }
   return <PaneBar>
     <LumaMark className="mr-2 shrink-0 text-accent" />
-    <Tabs value={front} onValueChange={value => { if (!recordingPane) onSwitch(value as PaneId) }} activationMode="manual">
+    <Tabs value={front} onValueChange={value => { if (!pinnedPane) onSwitch(value as PaneId) }} activationMode="manual">
       <TabsList aria-label="Pane" className="w-[184px]" count={2} index={front === 'quick' ? 0 : 1}>
         {(['quick', 'research'] as const).map(pane => {
-          const blocked = !!recordingPane && pane !== recordingPane
+          const blocked = !!pinnedPane && pane !== pinnedPane
           // aria-disabled rather than disabled, which would also silence the tooltip.
-          return <Tooltip key={pane} label={blocked ? 'Finish or cancel recording first' : ''}>
+          return <Tooltip key={pane} label={!blocked ? '' : quick.collecting ? 'Send or cancel the pages first' : 'Finish or cancel recording first'}>
             <span className="grid min-w-0">
               <TabsTrigger value={pane} data-testid={`tab-${pane}`} aria-disabled={blocked || undefined} className="px-1">
                 {pane === 'quick' ? 'Quick' : 'Research'}
-                {pane === recordingPane
+                {pane === pinnedPane
                   ? capturing && <span role="img" aria-label="Recording" data-testid="live-dot"
                     className="size-[7px] animate-live rounded-full bg-live" />
                   : working[pane] && pane !== front && <Spinner size={12} className="text-accent" />}
@@ -151,10 +151,9 @@ function Panel({ state, researchKey }: { state: PanelState; researchKey: number 
   const [front, setFront] = useEcho<PaneId>(research && !layout.quickInFront ? 'research' : 'quick')
   // The pane the user last touched. Swift routes a pasted image there, and side by side it is the raised one.
   const [active, setActive] = useEcho<PaneId>(layout.activePane)
-  // The pane that records holds the only Cancel button, so nothing may cover it.
-  // It also stays in front afterwards, where the transcript lands.
-  const recordingPane: PaneId | null = quick.audio?.active ? 'quick' : research?.mic?.active ? 'research' : null
-  if (recordingPane && front !== recordingPane) setFront(recordingPane)
+  // Keep the active recording or collection controls reachable in compact windows.
+  const pinnedPane: PaneId | null = quick.collecting || quick.audio?.active ? 'quick' : research?.mic?.active ? 'research' : null
+  if (pinnedPane && front !== pinnedPane) setFront(pinnedPane)
   const visible = (pane: PaneId) => split || (research ? front : 'quick') === pane
 
   const [view, setView] = useState<Page | null>(null)
@@ -176,8 +175,8 @@ function Panel({ state, researchKey }: { state: PanelState; researchKey: number 
         // runs before Radix sees it.
         if (document.querySelector('[role="menu"]')) return
         event.preventDefault()
-        if (recordingPane) {
-          return void sendPanel({ type: recordingPane === 'quick' ? 'quick.cancel' : 'research.micCancel' })
+        if (pinnedPane) {
+          return void sendPanel({ type: pinnedPane === 'quick' ? 'quick.cancel' : 'research.micCancel' })
         }
         if (page && !page.closing) return closePage()
         const inResearch = research && (split ? active === 'research' : front === 'research')
@@ -198,7 +197,7 @@ function Panel({ state, researchKey }: { state: PanelState; researchKey: number 
 
   const held = clampShare(share, width)
   return <div ref={root} className="relative h-full overflow-hidden" data-split={research ? split ? 'side' : 'stack' : undefined}
-    data-front={split ? recordingPane ?? active : undefined} data-flip={split && layout.researchOnLeft || undefined}
+    data-front={split ? pinnedPane ?? active : undefined} data-flip={split && layout.researchOnLeft || undefined}
     style={{ '--share': `${held * 100}%` } as CSSProperties}>
     <section data-pane="quick" aria-label="Quick" inert={!visible('quick')} className="pane"
       onPointerDownCapture={touch('quick')} onFocusCapture={touch('quick')}>
@@ -213,7 +212,7 @@ function Panel({ state, researchKey }: { state: PanelState; researchKey: number 
         onBack={closePage} onClosed={dropPage}
         onView={selection => { if (!research.mic?.active) setView({ key: researchKey, selection, closing: false }) }} />
     </section>}
-    {research && !split && <SwitcherHeader state={state} front={front} recordingPane={recordingPane} onSwitch={next => {
+    {research && !split && <SwitcherHeader state={state} front={front} pinnedPane={pinnedPane} onSwitch={next => {
       setFront(next)
       setActive(next)
       void sendPanel({ type: 'setActivePane', pane: next })

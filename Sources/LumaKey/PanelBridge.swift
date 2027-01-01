@@ -73,6 +73,9 @@ struct QuickStatePayload: Encodable {
   let callAppName: String
   let captureDisplay: Bool
   let captureShortcut: String
+  let collectShortcut: String
+  let collecting: Bool
+  let sendingPages: Bool
   let callShortcut: String
   let providerLabel: String
   let modelLabel: String

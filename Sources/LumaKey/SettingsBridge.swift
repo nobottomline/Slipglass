@@ -338,13 +338,8 @@ struct SettingsCommandEnvelope: Decodable {
     version += 1
     let slots = SetupStatus.names.map { name -> ShortcutSlotPayload in
       let busy = setup.unavailable.contains(name)
-      var alternate: String? = nil
-      if let k = name.initialShortcut?.key, busy || name.shortcut == name.initialShortcut {
-        let candidate = KeyboardShortcuts.Shortcut(k, modifiers: [.control, .option])
-        if candidate != name.shortcut && !setup.duplicate(candidate, for: name) {
-          alternate = candidate.description
-        }
-      }
+      let alternate = busy || name.shortcut == name.initialShortcut
+        ? setup.alternative(for: name)?.description : nil
       return ShortcutSlotPayload(
         name: name.wireID,
         label: setup.labels[name] ?? "",
