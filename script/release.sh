@@ -122,12 +122,24 @@ build_zip() {
 }
 
 build_dmg() {
-  local dmg_src="$stage/dmg-root"
-  rm -rf "$dmg_src" "$dmg_path"
-  mkdir -p "$dmg_src"
-  ditto "$app" "$dmg_src/Slipglass.app"
-  ln -s /Applications "$dmg_src/Applications"
-  hdiutil create -volname "Slipglass ${version}" -srcfolder "$dmg_src" -ov -format UDZO "$dmg_path" >/dev/null
+  rm -f "$dmg_path"
+  if command -v dmgbuild >/dev/null 2>&1; then
+    dmgbuild -s script/dmg_settings.py \
+      -D "app=$app" \
+      -D "icon=$PWD/Assets/AppIcon.icns" \
+      -D "background=$PWD/Assets/dmg-background.tiff" \
+      "Slipglass" "$dmg_path"
+  elif command -v uvx >/dev/null 2>&1; then
+    uvx --from dmgbuild dmgbuild -s script/dmg_settings.py \
+      -D "app=$app" \
+      -D "icon=$PWD/Assets/AppIcon.icns" \
+      -D "background=$PWD/Assets/dmg-background.tiff" \
+      "Slipglass" "$dmg_path"
+  else
+    echo "Error: dmgbuild (or uvx) is required to package styled Slipglass.dmg." >&2
+    exit 1
+  fi
+
   if [[ "$is_developer_id" -eq 1 ]]; then
     codesign --force --timestamp --sign "$sign_identity" "$dmg_path"
   else
