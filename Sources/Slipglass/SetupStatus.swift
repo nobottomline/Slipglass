@@ -24,11 +24,6 @@ final class SetupStatus: ObservableObject {
   let shortcuts = GlobalShortcuts()
   private var editing = false
   private var activeCaptureProbe: Task<Bool, Never>?
-  private(set) var lastPress: String?
-  func received(_ name: Name) {
-    guard let label = labels[name] else { return }
-    lastPress = label + " · " + Date.now.formatted(.dateTime.hour().minute().second())
-  }
 
   func editShortcut(_ active: Bool) {
     guard active != editing else { return }

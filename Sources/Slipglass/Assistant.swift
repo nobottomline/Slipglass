@@ -635,7 +635,6 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
   }
 
   func handleShortcut(_ name: KeyboardShortcuts.Name) {
-    setup.received(name)
     guard !setup.unavailable.contains(name) else {
       preferences()
       return

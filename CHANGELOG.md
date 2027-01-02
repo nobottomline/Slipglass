@@ -2,6 +2,10 @@
 
 All notable changes to Slipglass are documented in this file.
 
+## [0.7.4]
+
+- Cleaned up the menu bar by removing the redundant version row, last-pressed shortcut diagnostics, and manual Reconnect Shortcuts item.
+
 ## [0.7.3]
 
 - Removed Zoom Mode and switched Slipglass to macOS window sharing protection by default so the overlay stays visible on your own screen during screen sharing.

@@ -29,11 +29,13 @@ wake, session activation or explicit retry. KeyboardShortcuts still supplies
 the editor and the stored assignments. Its recorder notification is tied to
 the pinned version and must be checked when upgrading.
 
-A reservation alone cannot confirm physical delivery. Show only the latest
-received shortcut and time in the menu, in memory. While Settings is visible,
+A reservation alone cannot confirm physical delivery. While Settings is visible,
 screen and audio shortcuts report delivery without starting a question.
 The panel shortcut still toggles the answer. Conflicts leave menu commands
-usable. Only the user can change an assignment.
+usable and surface Check Shortcuts… in the menu alongside Retry in Settings.
+Opening the menu refreshes registrations automatically, so diagnostic shortcut
+history and a manual Reconnect Shortcuts item stay out of the status menu.
+Only the user can change an assignment.
 
 The overview requests screen access explicitly. Check it again when the app
 regains focus and before a new capture. Never queue a question across a permission

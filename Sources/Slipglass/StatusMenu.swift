@@ -94,10 +94,6 @@ extension Assistant {
     if busy && !collecting { add(audio != nil ? "Cancel Recording" : "Cancel", #selector(cancel)) }
     add(panel.isVisible ? "Hide Answer" : "Show Answer", #selector(toggle), .toggleAnswer)
     menu.addItem(.separator())
-    let last = setup.lastPress.map { "Received " + $0 } ?? "No shortcuts pressed yet"
-    menu.addItem(withTitle: last, action: nil, keyEquivalent: "")
-    add("Reconnect Shortcuts", #selector(refreshShortcuts))
-    menu.addItem(.separator())
     if audio == nil && !recording {
       add("Settings…", #selector(preferences))
       if updater.isConfigured {
@@ -109,9 +105,7 @@ extension Assistant {
     } else {
       add("Show Recording", #selector(preferences))
     }
-    let version =
-      Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.7.3"
-    menu.addItem(withTitle: "Slipglass \(version)", action: nil, keyEquivalent: "")
+    menu.addItem(.separator())
     menu.addItem(
       withTitle: "Quit", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
   }

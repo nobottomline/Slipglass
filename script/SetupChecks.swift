@@ -818,7 +818,7 @@ extension Assistant {
   func runSetupChecks() {
     precondition(Bundle.main.bundleIdentifier == "com.greatlove.slipglass.qa.setup")
     let expectedVersion =
-      Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.7.3"
+      Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.7.4"
     let directory = Bundle.main.bundleURL.deletingLastPathComponent()
     UserDefaults.standard.removePersistentDomain(forName: "com.greatlove.slipglass.qa.setup")
     settings = Settings()
@@ -963,8 +963,7 @@ extension Assistant {
         try press(.toggleAnswer)
         try check(!panel.isVisible && editor.isVisible, "Option Z hides only the answer")
         try press(.askScreen)
-        try check(setup.lastPress?.contains("⌥") == true, "Carbon key-down receipt")
-        try check(setup.tested == .askScreen && !busy, "shortcut test never starts capture")
+        try check(setup.tested == .askScreen && !busy, "Carbon key-down receipt tests shortcut without starting capture")
         await Task.yield()
         try await export(editor, "keys")
         var settingsDraft = Settings()
@@ -1058,9 +1057,13 @@ extension Assistant {
         try check(
           decodedTelegram.source == "ru.keepcoder.Telegram" && decodedTelegram.call == "Telegram",
           "v2 specific app audio source persists across round-trip")
+        let menuTitles = item?.menu?.items.map(\.title) ?? []
         try check(
-          item?.menu?.items.contains(where: { $0.title.contains("Slipglass \(expectedVersion)") }) == true,
-          "menu bar displays app version")
+          !menuTitles.contains(where: {
+            $0.contains("Slipglass \(expectedVersion)") || $0 == "Reconnect Shortcuts"
+              || $0.hasPrefix("Received ") || $0 == "No shortcuts pressed yet"
+          }),
+          "menu bar omits version line and shortcut diagnostics")
 
         // Verify Onboarding UI, upfront Screen + Microphone permissions, version, and relaunch flag.
         var mockScreen = false

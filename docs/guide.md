@@ -201,10 +201,9 @@ Dictation stays on Low with search off. Custom API settings are independent.
 
 Shortcut assignments take effect immediately. With Settings visible,
 capture and call shortcuts only test key delivery. Option Z always shows or hides the answer,
-including a previous answer. Close Settings before asking a question. The menu
-shows the last shortcut received during this session and the time it arrived.
+including a previous answer. Close Settings before asking a question.
 If Option alone does not reach the app, try the Control–Option alternative
-next to the recorder. Use Reconnect Shortcuts in the menu to retry registration.
+next to the recorder, or click **Retry** in **Settings → Shortcuts** when a shortcut is unavailable.
 
 ## Call audio and dictation
 
