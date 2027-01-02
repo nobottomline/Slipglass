@@ -175,6 +175,7 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
       ? AudioBannerPayload(
         active: true,
         mode: dictating ? "dictation" : "call",
+        phase: recording ? "recording" : (window == nil ? "connecting" : "transcribing"),
         recording: recording,
         ready: recording,
         timer: recording
@@ -219,6 +220,7 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
       modelLabel: settings.model,
       effortLabel: settings.api ? settings.apiModel : settings.effort.label,
       webSearchEnabled: settings.searchEnabled,
+      availableUpdateVersion: updater.availableUpdateVersion,
       audio: audioBanner
     )
 
@@ -239,8 +241,25 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
     )
   }
 
+  var shouldDeferBackgroundUpdateCheck: Bool {
+    settingsController?.isOnboarding == true || audioActive
+      || research?.dictating == true || regionPicker != nil
+  }
+
+  func configureUpdaterCallbacks() {
+    updater.shouldDeferBackgroundCheck = { [weak self] in
+      self?.shouldDeferBackgroundUpdateCheck ?? true
+    }
+    updater.onChange = { [weak self] in
+      self?.menu()
+      self?.publishPanel()
+      self?.settingsController?.refresh()
+    }
+  }
+
   func publishPanel(bumpQuickRevision: Bool = false, anchor: Int = -1) {
     panelBridge.publish(makePanelStatePayload(bumpQuickRevision: bumpQuickRevision, anchor: anchor))
+    updater.retryDeferredBackgroundCheckIfNeeded()
   }
 
   // MARK: - Lifecycle
@@ -274,15 +293,7 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
       menu()
       publishPanel()
       if !CommandLine.arguments.contains("--demo") {
-        updater.shouldDeferBackgroundCheck = { [weak self] in
-          guard let self else { return true }
-          return self.settingsController?.isOnboarding == true || self.audioActive
-            || self.research?.dictating == true || self.compatible || self.regionPicker != nil
-        }
-        updater.onChange = { [weak self] in
-          self?.menu()
-          self?.settingsController?.refresh()
-        }
+        configureUpdaterCallbacks()
         updater.startIfEligible()
         courseIndex.syncConfiguredFolders(settings.researchFolders)
         let defaults = UserDefaults.standard
@@ -516,6 +527,9 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
     case "quick.stopRecording":
       stopRecording()
       return true
+    case "quick.sendDictation":
+      finishRecording(sendDictation: true)
+      return true
     case "quick.copyStopped":
       return copyStopped()
     case "quick.editStopped":
@@ -550,6 +564,8 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
       return await research?.command("micStart") ?? false
     case "research.micFinish":
       return await research?.command("micFinish") ?? false
+    case "research.micSend":
+      return await research?.command("micSend") ?? false
     case "research.micCancel":
       return await research?.command("micCancel") ?? false
     case "research.copyStopped":
@@ -686,7 +702,7 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
   }
 
   @objc func checkForUpdates() {
-    guard audio == nil && !recording else { return }
+    guard !audioActive && research?.dictating != true else { return }
     updater.checkForUpdates()
   }
 
@@ -736,6 +752,7 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
       controller.onClose = { [weak self] in
         self?.settingsController?.shutdown()
         self?.settingsController = nil
+        self?.updater.retryDeferredBackgroundCheckIfNeeded()
       }
       settingsController = controller
     }
@@ -1265,6 +1282,7 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
         self.panel.alphaValue = 1
         (self.panel.contentView as? CaptureShield)?.refresh()
         if !self.collecting { self.setup.shortcuts.releaseEscape() }
+        self.updater.retryDeferredBackgroundCheckIfNeeded()
         guard let result else {
           // A page can finish encoding while the picker owns the keyboard.
           if self.collecting { self.publishPanel() }
@@ -1595,6 +1613,10 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
     let start: @MainActor () async throws -> Void
     if microphone {
       let mic = makeMicrophone(interrupted)
+      mic.setLevelHandler { [weak self] level in
+        guard let self, self.generation == id, self.recording, self.dictating else { return }
+        self.panelBridge.pushAudioLevel(target: "quick", level: level)
+      }
       audio = mic
       start = { try await mic.start() }
     } else {
@@ -1644,14 +1666,19 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
   }
 
   @objc func stopRecording() {
+    finishRecording(sendDictation: false)
+  }
+
+  func finishRecording(sendDictation: Bool) {
     guard recording, let current = audio, let window else { return }
     let id = generation
     heldGeneration = nil
     guard window.canSend() else { recordingFailed(id, expired); return }
+    if let mic = current as? any MicrophoneRecording { mic.setLevelHandler(nil) }
     recording = false
     timer?.cancel()
     timer = nil
-    status = "Finishing recording…"
+    status = dictating ? "Transcribing…" : "Finishing recording…"
     menu()
     publishPanel()
     job = Task {
@@ -1669,8 +1696,13 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
           try Task.checkCancellation()
           guard generation == id else { return }
           let separator = (draft.last.map { !$0.isWhitespace } ?? false) ? " " : ""
-          draft = draft + separator + transcript
-          endAudio(id)
+          replaceDraft(draft + separator + transcript)
+          if sendDictation {
+            endAudio(id, publish: false)
+            if !submit() { publishPanel() }
+          } else {
+            endAudio(id)
+          }
         } else {
           status = "Transcribing…"
           publishPanel()
@@ -1698,7 +1730,7 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
   }
 
-  private func endAudio(_ id: UUID, error: Error? = nil) {
+  private func endAudio(_ id: UUID, error: Error? = nil, publish shouldPublish: Bool = true) {
     guard generation == id else { return }
     generation = UUID()
     heldGeneration = nil
@@ -1706,6 +1738,7 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
     job = nil
     timer?.cancel()
     timer = nil
+    if let mic = audio as? any MicrophoneRecording { mic.setLevelHandler(nil) }
     audio?.cancel()
     audio = nil
     window = nil
@@ -1715,7 +1748,7 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
     status = "Ready"
     problem = error?.localizedDescription
     menu()
-    publishPanel()
+    if shouldPublish { publishPanel() }
   }
 
   func transcribe(_ clip: Question, client: HTTPProvider? = nil) async throws -> String {

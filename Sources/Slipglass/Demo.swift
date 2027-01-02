@@ -141,7 +141,7 @@ extension Assistant {
                 acceptsSteer: true, canSubmit: false, canResearch: true, status: 'Answering…', error: null,
                 callAppName: 'Discord', captureDisplay: false, captureShortcut: '⌥A', collectShortcut: '⌥⇧A',
                 collecting: false, sendingPages: false, callShortcut: '⌥S',
-                providerLabel: 'Codex', modelLabel: 'gpt-6.3-astra', effortLabel: 'Low', webSearchEnabled: false, audio: null
+                providerLabel: 'Codex', modelLabel: 'gpt-6.3-astra', effortLabel: 'Low', webSearchEnabled: false, availableUpdateVersion: null, audio: null
               }
             };
             const body = 'A long paragraph with a formula $x^2+1$ and a line of explanation.\\n\\n'.repeat(28);

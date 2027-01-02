@@ -59,9 +59,15 @@ function SwitcherHeader({ state, front, pinnedPane, onSwitch }: {
     </Tabs>
     <span className="min-w-1 flex-1" />
     <DropdownMenu>
-      <Tooltip label="More">
+      <Tooltip label={quick.availableUpdateVersion ? `More · Update v${quick.availableUpdateVersion} available` : 'More'}>
         <DropdownMenuTrigger asChild>
-          <Button variant="ghost" size="icon" aria-label="More"><Ellipsis size={16} strokeWidth={1.75} aria-hidden /></Button>
+          <Button variant="ghost" size="icon"
+            aria-label={quick.availableUpdateVersion ? `More · Update v${quick.availableUpdateVersion} available` : 'More'}
+            className={quick.availableUpdateVersion ? 'relative' : undefined}>
+            <Ellipsis size={16} strokeWidth={1.75} aria-hidden />
+            {quick.availableUpdateVersion && <span aria-hidden data-testid="update-dot"
+              className="pointer-events-none absolute top-[5px] right-[5px] size-[6px] rounded-full bg-accent ring-[1.5px] ring-[var(--surface)]" />}
+          </Button>
         </DropdownMenuTrigger>
       </Tooltip>
       <DropdownMenuContent align="end">
@@ -72,6 +78,9 @@ function SwitcherHeader({ state, front, pinnedPane, onSwitch }: {
         </DropdownMenuItem>
         <DropdownMenuItem onSelect={() => sendPanel({ type: 'openSettings' })}>
           <SlidersHorizontal size={15} strokeWidth={1.75} aria-hidden />Settings…
+          {quick.availableUpdateVersion && <span className="ml-auto pl-3 text-xs font-[540] text-accent-ink tabular-nums">
+            v{quick.availableUpdateVersion}
+          </span>}
         </DropdownMenuItem>
         <DropdownMenuItem onSelect={() => sendPanel({ type: 'closeResearch' })}>
           <X size={15} strokeWidth={1.75} aria-hidden />Close Research

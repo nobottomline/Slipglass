@@ -150,6 +150,36 @@ private final class ReplyFixture: URLProtocol, @unchecked Sendable {
         return
       }
     }
+    if value == "study-mic" {
+      var body = request.httpBody ?? Data()
+      if let stream = request.httpBodyStream {
+        stream.open()
+        defer { stream.close() }
+        var buf = [UInt8](repeating: 0, count: 4096)
+        while true {
+          let n = stream.read(&buf, maxLength: buf.count)
+          if n <= 0 { break }
+          body.append(contentsOf: buf.prefix(n))
+        }
+      }
+      let payload = String(decoding: body, as: UTF8.self)
+      if payload.contains("input_audio") {
+        let chunk = #"data: {"choices":[{"delta":{"content":"dictated"},"finish_reason":"stop"}]}"#
+        client?.urlProtocol(self, didLoad: Data((chunk + "\n\n").utf8))
+        client?.urlProtocolDidFinishLoading(self)
+        return
+      }
+      if !payload.contains("Synthetic score 42") {
+        let call = #"{"choices":[{"message":{"content":null,"tool_calls":[{"id":"c1","type":"function","function":{"name":"read_page","arguments":"{\"document\":\"D1\",\"page\":1}"}}]},"finish_reason":"tool_calls"}]}"#
+        client?.urlProtocol(self, didLoad: Data(call.utf8))
+        client?.urlProtocolDidFinishLoading(self)
+        return
+      }
+      let answer = #"{"choices":[{"message":{"content":"Verified. [D1:1]"},"finish_reason":"stop"}]}"#
+      client?.urlProtocol(self, didLoad: Data(answer.utf8))
+      client?.urlProtocolDidFinishLoading(self)
+      return
+    }
     if value == "study" || value == "steering" {
       let answer = #"{"choices":[{"message":{"content":"Verified."},"finish_reason":"stop"}]}"#
       client?.urlProtocol(self, didLoad: Data(answer.utf8))
@@ -170,6 +200,177 @@ private final class ReplyFixture: URLProtocol, @unchecked Sendable {
 }
 
 extension Assistant {
+  private func measureHeight(_ web: WKWebView, selector: String) async throws -> Double {
+    try await withCheckedThrowingContinuation { continuation in
+      web.callAsyncJavaScript(
+        "return document.querySelector(selector)?.getBoundingClientRect().height ?? 0;",
+        arguments: ["selector": selector], in: nil, in: .page
+      ) { result in
+        continuation.resume(with: result.map { ($0 as? NSNumber)?.doubleValue ?? 0 })
+      }
+    }
+  }
+
+  private func checkGentleUpdates(
+    expectedVersion: String,
+    setMockScreen: (Bool) -> Void,
+    check: (Bool, String) throws -> Void
+  ) async throws {
+    configureUpdaterCallbacks()
+    var updateCheckCount = 0
+    var backgroundRetryCount = 0
+    updater.onCheckForUpdates = { updateCheckCount += 1 }
+    updater.onBackgroundRetry = { backgroundRetryCount += 1 }
+    defer {
+      updater.onCheckForUpdates = nil
+      updater.onBackgroundRetry = nil
+    }
+    menu()
+    try check(
+      item?.menu?.items.contains(where: { $0.title == "Check for Updates…" }) == true,
+      "menu bar exposes Check for Updates item")
+
+    // Background checks stay enabled in Always sharing mode and during Zoom sessions.
+    let savedSharingMode = settings.sharingMode
+    settings.sharingMode = .always
+    let allowedInAlways = compatible && updater.shouldAllowBackgroundCheck() && !updater.deferredBackgroundCheck
+    settings.sharingMode = savedSharingMode
+    try check(allowedInAlways, "background update checks stay allowed in Always sharing mode")
+
+    // Background checks defer during onboarding and retry immediately when onboarding transitions to settings.
+    openSettingsWindow(mode: "onboarding", initialTab: "overview", onboardingStep: "permissions")
+    guard let deferredOnboardingWin = prefs, let deferredOnboardingCtrl = settingsController else {
+      throw CocoaError(.coderInvalidValue)
+    }
+    let deferredDuringOnboarding =
+      !updater.shouldAllowBackgroundCheck() && updater.deferredBackgroundCheck && backgroundRetryCount == 0
+    try check(deferredDuringOnboarding, "background update check defers during onboarding")
+    try await waitWeb(
+      deferredOnboardingCtrl.web,
+      "return await webkit.messageHandlers.slipglassSettings.postMessage({type:'openFullSettings',tab:'overview'});")
+    try check(
+      backgroundRetryCount == 1 && !updater.deferredBackgroundCheck,
+      "deferred background check retries immediately when leaving onboarding for full settings")
+    deferredOnboardingWin.close()
+
+    // Manual check clears any pending deferred background retry.
+    openSettingsWindow(mode: "onboarding", initialTab: "overview", onboardingStep: "permissions")
+    guard let deferredManualWin = prefs else { throw CocoaError(.coderInvalidValue) }
+    try check(
+      !updater.shouldAllowBackgroundCheck() && updater.deferredBackgroundCheck,
+      "second onboarding check marks deferred retry")
+    updater.checkForUpdates()
+    try check(
+      updateCheckCount == 1 && !updater.deferredBackgroundCheck,
+      "manual update check clears deferred background retry")
+    deferredManualWin.close()
+    try check(
+      backgroundRetryCount == 1,
+      "closing onboarding after manual check does not fire redundant background retry")
+
+    preferences()
+    guard let settingsWin2 = prefs, let settingsCtrl2 = settingsController else {
+      throw CocoaError(.coderInvalidValue)
+    }
+    let settingsWeb2 = settingsCtrl2.web
+    try await waitWeb(
+      settingsWeb2,
+      """
+      return (document.querySelector('[data-testid="app-version"]')?.textContent ?? '').includes('\(expectedVersion)')
+        && !!document.querySelector('[data-testid="mic-access"]')
+        && !!document.querySelector('[data-testid="updates"]');
+      """)
+    try await waitWeb(
+      settingsWeb2,
+      "return await webkit.messageHandlers.slipglassSettings.postMessage({type:'checkForUpdates'});")
+    try check(updateCheckCount == 2, "Settings updates row triggers Check for Updates")
+
+    // Gentle scheduled update reminder surfaces in menu bar, Settings Overview, Settings footer (even alongside warnings), and Quick panel.
+    updater.recordAvailableUpdate("v0.8.0")
+    let menuHasUpdate = item?.menu?.items.contains(where: { $0.title == "Update Available (0.8.0)…" }) == true
+    let menuHasCheck = item?.menu?.items.contains(where: { $0.title == "Check for Updates…" }) == true
+    try check(
+      updater.availableUpdateVersion == "0.8.0" && menuHasUpdate && !menuHasCheck,
+      "gentle update reminder normalizes version and updates menu bar title")
+    try await waitWeb(
+      settingsWeb2,
+      """
+      const row = document.querySelector('[data-testid="updates"]');
+      return !!row && row.textContent.includes('v0.8.0 available')
+        && row.querySelector('button')?.textContent?.trim() === 'Install Update';
+      """)
+    try check(true, "Settings Overview shows gentle update reminder and Install Update button")
+    try await waitWeb(
+      settingsWeb2,
+      "return await webkit.messageHandlers.slipglassSettings.postMessage({type:'setTab',tab:'answers'});")
+    try await waitWeb(
+      settingsWeb2,
+      """
+      const link = document.querySelector('[data-testid="footer-update"]');
+      const status = document.querySelector('[data-testid="settings-status"]');
+      return !!link && link.textContent.includes('Update v0.8.0')
+        && !!status && status.textContent.includes('Screen access required');
+      """)
+    try check(true, "Settings footer shows update link alongside status warnings on other tabs")
+    try await waitWeb(
+      settingsWeb2,
+      "document.querySelector('[data-testid=\"footer-update\"]')?.click(); return true;")
+    try await waitWeb(
+      settingsWeb2,
+      "return !!document.querySelector('[data-testid=\"updates\"]');")
+    try check(true, "clicking Settings footer update link returns to Overview")
+    panel.present()
+    try await waitWeb(
+      panelBridge.web,
+      "return !!document.querySelector('[data-testid=\"update-dot\"]');")
+    try check(true, "Quick panel Settings button displays subtle accent dot for available update")
+    updater.finishUpdateSession()
+    let menuRestored = item?.menu?.items.contains(where: { $0.title == "Check for Updates…" }) == true
+    try check(
+      updater.availableUpdateVersion == nil && menuRestored,
+      "finishing update session clears reminder in menu bar")
+    // Auto-installed updates staged for install-on-quit stay surfaced after the background cycle finishes,
+    // and still permit deferred background retries once transient busy states end.
+    updater.recordInstallOnQuitUpdate("v0.9.0")
+    updater.finishUpdateCycle(isBackground: true, hadError: false)
+    try check(
+      updater.availableUpdateVersion == "0.9.0"
+        && item?.menu?.items.contains(where: { $0.title == "Update Available (0.9.0)…" }) == true,
+      "install-on-quit update stays surfaced after background update cycle finishes")
+    settingsWin2.close()
+    openSettingsWindow(mode: "onboarding", initialTab: "overview", onboardingStep: "permissions")
+    guard let stagedOnboardingWin = prefs, let stagedOnboardingCtrl = settingsController else {
+      throw CocoaError(.coderInvalidValue)
+    }
+    try check(
+      !updater.shouldAllowBackgroundCheck() && updater.deferredBackgroundCheck,
+      "staged install-on-quit update still records deferred background check during onboarding")
+    try await waitWeb(
+      stagedOnboardingCtrl.web,
+      "return await webkit.messageHandlers.slipglassSettings.postMessage({type:'openFullSettings',tab:'overview'});")
+    try check(
+      backgroundRetryCount == 2 && !updater.deferredBackgroundCheck
+        && updater.availableUpdateVersion == "0.9.0",
+      "deferred background check still retries when an install-on-quit update is already staged")
+    let stagedSettingsWeb = stagedOnboardingCtrl.web
+    updater.finishUpdateSession()
+    try await waitWeb(
+      panelBridge.web,
+      "return !document.querySelector('[data-testid=\"update-dot\"]');")
+    try await waitWeb(
+      stagedSettingsWeb,
+      """
+      const row = document.querySelector('[data-testid="updates"]');
+      return !!row && row.querySelector('button')?.textContent?.trim() === 'Check Now'
+        && !row.textContent.includes('0.9.0');
+      """)
+    try check(true, "finishing update session clears reminder in Settings and Quick panel")
+    panel.orderOut(nil)
+    setMockScreen(false)
+    setup.refreshAccess()
+    stagedOnboardingWin.close()
+  }
+
   private func checkVoiceGestures(
     _ call: RecorderFixture, _ check: (Bool, String) throws -> Void
   ) async throws {
@@ -212,11 +413,28 @@ extension Assistant {
     draft = "Draft"
     let mic = RecorderFixture()
     makeMicrophone = { _ in mic }
+    let idleCapsuleHeight = try await measureHeight(
+      panelBridge.web, selector: "[data-pane=\"quick\"] [data-testid=\"capsule\"]")
     dictate()
     await job?.value
     try dispatchPress(key)
     try check(recording && dictating && mic.starts == ["mic"] && call.stops == 3,
       "call shortcut never submits microphone audio")
+    try await waitWeb(
+      panelBridge.web,
+      """
+      const bar = document.querySelector('[data-pane="quick"] [data-testid="dictation"][data-phase="recording"]');
+      return !!bar && !!bar.querySelector('[data-testid="dictation-cancel"]')
+        && !!bar.querySelector('[data-testid="dictation-wave"] canvas')
+        && !!bar.querySelector('[data-testid="dictation-stop"]')
+        && !!bar.querySelector('[data-testid="dictation-send"]');
+      """)
+    panelBridge.pushAudioLevel(target: "quick", level: 0.72)
+    let recordingCapsuleHeight = try await measureHeight(
+      panelBridge.web, selector: "[data-pane=\"quick\"] [data-testid=\"capsule\"]")
+    try check(
+      idleCapsuleHeight > 0 && abs(recordingCapsuleHeight - idleCapsuleHeight) <= 1.0,
+      "inline dictation bar preserves exact single-row composer capsule height")
     await Task.yield()
     try await export(panel, "microphone")
     guard let micEscape = setup.shortcuts.escapeIDs.first else { throw invalid }
@@ -235,6 +453,23 @@ extension Assistant {
     cancel()
     try check(!busy && mic.cancellations == 2 && mic.stops == 1 && setup.shortcuts.escapeIDs.isEmpty,
       "cancel button discards microphone input")
+    dictate()
+    await job?.value
+    try await waitWeb(
+      panelBridge.web,
+      "return !!document.querySelector('[data-pane=\"quick\"] [data-testid=\"dictation-send\"]:not(:disabled)');")
+    try await waitWeb(
+      panelBridge.web,
+      "document.querySelector('[data-pane=\"quick\"] [data-testid=\"dictation-send\"]').click(); return true;")
+    let sendDeadline = ContinuousClock.now + .seconds(5)
+    while (history.count < 2 || busy || recording || dictating) && ContinuousClock.now < sendDeadline {
+      try? await Task.sleep(for: .milliseconds(25))
+    }
+    let sendOk =
+      !recording && !dictating && !busy && history.count == 2
+      && history.last?.question.caption == "Draft 45 46"
+      && history.last?.answer == "47" && draft.isEmpty && mic.stops == 2
+    try check(sendOk, "dictation send button transcribes and immediately submits the message")
     var hidden = settings
     hidden.menuIcon = .never
     apply(hidden)
@@ -242,7 +477,7 @@ extension Assistant {
     await job?.value
     try check(recording && item == nil, "microphone has a panel indicator only")
     panel.orderOut(nil)
-    try check(!busy && !recording && mic.cancellations == 3 && mic.stops == 1,
+    try check(!busy && !recording && mic.cancellations == 3 && mic.stops == 2,
       "unexpected panel dismissal cancels microphone capture without uploading")
   }
 
@@ -431,7 +666,7 @@ extension Assistant {
   func runSetupChecks() {
     precondition(Bundle.main.bundleIdentifier == "com.greatlove.slipglass.qa.setup")
     let expectedVersion =
-      Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.7.1"
+      Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.7.2"
     let directory = Bundle.main.bundleURL.deletingLastPathComponent()
     UserDefaults.standard.removePersistentDomain(forName: "com.greatlove.slipglass.qa.setup")
     settings = Settings()
@@ -906,33 +1141,19 @@ extension Assistant {
           "completing onboarding saves settings, marks done, and opens panel")
         panel.orderOut(nil)
 
-        // Verify Settings mode displays version, mic row, updates row, and universal All system audio source.
+        // Verify Settings mode displays version, mic row, updates row, gentle reminders, and deferral rules.
         mockScreen = false
         mockMic = .denied
         setup.requestMicAccess = { completion in completion(false) }
-        var updateCheckCount = 0
-        updater.onCheckForUpdates = { updateCheckCount += 1 }
-        menu()
-        try check(
-          item?.menu?.items.contains(where: { $0.title == "Check for Updates…" }) == true,
-          "menu bar exposes Check for Updates item")
+        try await checkGentleUpdates(
+          expectedVersion: expectedVersion,
+          setMockScreen: { mockScreen = $0 },
+          check: check)
         preferences()
         guard let settingsWin2 = prefs, let settingsCtrl2 = settingsController else {
           throw CocoaError(.coderInvalidValue)
         }
         let settingsWeb2 = settingsCtrl2.web
-        try await waitWeb(
-          settingsWeb2,
-          """
-          return (document.querySelector('[data-testid="app-version"]')?.textContent ?? '').includes('\(expectedVersion)')
-            && !!document.querySelector('[data-testid="mic-access"]')
-            && !!document.querySelector('[data-testid="updates"]');
-          """)
-        try await waitWeb(
-          settingsWeb2,
-          "return await webkit.messageHandlers.slipglassSettings.postMessage({type:'checkForUpdates'});")
-        try check(updateCheckCount == 1, "Settings updates row triggers Check for Updates")
-        updater.onCheckForUpdates = nil
         let frontBeforeDeniedMic = settingsCtrl2.bringToFrontCount
         try await waitWeb(
           settingsWeb2,
@@ -2338,17 +2559,60 @@ extension Assistant {
     try check(
       await js("return await webkit.messageHandlers.slipglassPanel.postMessage({type:'research.micStart'})"),
       "Research mic restart")
-    try await wait("Research can transcribe") {
-      await js("return [...document.querySelectorAll('[data-pane=\"research\"] [data-testid=\"recording\"] button')].some(b => b.textContent.includes('Transcribe') && !b.disabled)")
+    try await wait("Research inline dictation controls ready") {
+      await js("""
+        const bar = document.querySelector('[data-pane="research"] [data-testid="dictation"][data-phase="recording"]');
+        return !!bar && document.activeElement === bar
+          && !!bar.querySelector('[data-testid="dictation-cancel"]')
+          && !!bar.querySelector('[data-testid="dictation-wave"] canvas')
+          && !!bar.querySelector('[data-testid="dictation-stop"]:not(:disabled)')
+          && !!bar.querySelector('[data-testid="dictation-send"]:not(:disabled)');
+        """)
     }
+    // Pressing Enter in the other pane during split view must not submit Research dictation.
     try check(
-      await js("[...document.querySelectorAll('[data-pane=\"research\"] [data-testid=\"recording\"] button')].find(b => b.textContent.includes('Transcribe')).click();return true"),
-      "transcribe tap")
+      await js("""
+        const q = document.querySelector('[data-pane="quick"] [data-testid="quick-thread"]');
+        q.tabIndex = -1;
+        q.focus();
+        q.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+        return true;
+        """),
+      "Enter in sibling Quick pane does not leak into Research dictation")
+    try check(side.micReady && mic.stops == 0, "Research dictation stays recording after Enter in sibling pane")
+    try check(
+      await js("document.querySelector('[data-pane=\"research\"] [data-testid=\"dictation-stop\"]').click();return true"),
+      "stop dictation tap")
     try await wait("dictation adds text without sending") {
       await js(
         "const r=document.querySelector('[data-pane=\"research\"]'); return r.querySelector('textarea').value==='spoken' && !r.querySelector('[data-testid=\"turn\"]')"
       )
     }
+    // Oversized draft disables Research dictation-send while keeping Stop to draft enabled.
+    try check(
+      await js("""
+        const field = document.querySelector('[data-pane="research"] textarea');
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(field, 'x'.repeat(32005));
+        field.dispatchEvent(new Event('input', { bubbles: true }));
+        return await webkit.messageHandlers.slipglassPanel.postMessage({ type: 'research.micStart' });
+        """),
+      "start Research dictation with oversized draft")
+    try await wait("oversized Research draft disables dictation-send") {
+      await js("""
+        const bar = document.querySelector('[data-pane="research"] [data-testid="dictation"][data-phase="recording"]');
+        return !!bar && !!bar.querySelector('[data-testid="dictation-send"]:disabled')
+          && !!bar.querySelector('[data-testid="dictation-stop"]:not(:disabled)');
+        """)
+    }
+    try check(
+      await js("""
+        await webkit.messageHandlers.slipglassPanel.postMessage({ type: 'research.micCancel' });
+        const field = document.querySelector('[data-pane="research"] textarea');
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(field, 'spoken');
+        field.dispatchEvent(new Event('input', { bubbles: true }));
+        return await webkit.messageHandlers.slipglassPanel.postMessage({ type: 'research.setDraft', text: 'spoken' });
+        """),
+      "restore Research draft after oversized check")
     let folder = Bundle.main.bundleURL.deletingLastPathComponent()
     let note = folder.appendingPathComponent("Lecture.md")
     try Data("Synthetic score 42".utf8).write(to: note)
@@ -2565,6 +2829,88 @@ extension Assistant {
         !self.importing && !side.running && self.draftImages.count == 1
           && side.state.attachments.count == (pane == "quick" ? 1 : 2)
       }
+    }
+    path = "study-mic"
+    try check(
+      await js("return await webkit.messageHandlers.slipglassPanel.postMessage({type:'research.micStart'})"),
+      "narrow Research dictation start")
+    try await wait("narrow Research inline dictation bar fits without overflow") {
+      await js("""
+        const bar = document.querySelector('[data-pane="research"] [data-testid="dictation"][data-phase="recording"]');
+        return !!bar && !!bar.querySelector('[data-testid="dictation-send"]:not(:disabled)')
+          && document.documentElement.scrollWidth <= window.innerWidth;
+        """)
+    }
+    try check(
+      await js("document.querySelector('[data-pane=\"research\"] [data-testid=\"dictation-send\"]').click();return true"),
+      "Research dictation send button tap")
+    try await wait("Research dictation send combines draft and submits immediately") {
+      !side.dictating && !side.running && side.state.messages.count == 1
+        && side.state.messages[0].question == "spoken dictated"
+        && side.state.messages[0].answer.contains("Verified.") && side.state.draft.isEmpty
+    }
+    // Split view: Enter inside Research PageViewer must not submit Quick dictation;
+    // focusing Quick's DictationBar and pressing Enter must submit exactly once.
+    panel.setContentSize(NSSize(width: 860, height: 500))
+    try await wait("split view with citation ready") {
+      await js("return document.querySelector('[data-split=\"side\"]') !== null && !!document.querySelector('[data-pane=\"research\"] .cite')")
+    }
+    try check(
+      await js("document.querySelector('[data-pane=\"research\"] .cite').click(); return true"),
+      "open Research PageViewer in split view")
+    try await wait("Research PageViewer visible") {
+      await js("return !!document.querySelector('[data-pane=\"research\"] [data-testid=\"page-viewer\"]')")
+    }
+    path = "spoken"
+    let quickStopsBefore = mic.stops
+    let quickHistoryBefore = history.count
+    dictate()
+    await job?.value
+    try await wait("Quick dictation ready alongside open Research PageViewer") {
+      guard self.recording && self.dictating else { return false }
+      return await js("return !!document.querySelector('[data-pane=\"quick\"] [data-testid=\"dictation\"][data-phase=\"recording\"]')")
+    }
+    try check(
+      await js("""
+        const viewer = document.querySelector('[data-pane="research"] [data-testid="page-viewer"]');
+        viewer.tabIndex = -1;
+        viewer.focus();
+        if (document.activeElement !== viewer) return false;
+        document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+        return true;
+        """),
+      "Enter inside Research PageViewer")
+    try await Task.sleep(for: .milliseconds(60))
+    try check(
+      self.recording && self.dictating && mic.stops == quickStopsBefore,
+      "Enter in Research PageViewer leaves Quick dictation recording")
+    try check(
+      await js("""
+        const bar = document.querySelector('[data-pane="quick"] [data-testid="dictation"][data-phase="recording"]');
+        bar.focus();
+        if (document.activeElement !== bar) return false;
+        document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+        return true;
+        """),
+      "focus Quick dictation bar and press Enter")
+    try await wait("Enter on Quick dictation bar submits exactly once") {
+      !self.recording && !self.dictating && !self.busy
+        && mic.stops == quickStopsBefore + 1 && self.history.count == quickHistoryBefore + 1
+    }
+    // Restore Quick draft image consumed by submitting the dictation turn.
+    _ = clipboard.copyQuestion("", images: [sample])
+    panel.makeFirstResponder(panelBridge.web)
+    try check(try editShortcut(panel, "v", code: 9), "restore Quick draft image after dictation send")
+    try await wait("Quick draft image restored") { !self.importing && self.draftImages.count == 1 }
+    try check(
+      await js("document.querySelector('[aria-label=\"Back to Research\"]').click(); return true"),
+      "close Research PageViewer")
+    try await wait("Research PageViewer closed") {
+      await js("return !document.querySelector('[data-testid=\"page-viewer\"]')")
+    }
+    panel.setContentSize(NSSize(width: 333, height: 440))
+    try await wait("compact header restored") {
+      await js("return innerWidth === 333 && !!document.querySelector('[aria-label=More]')")
     }
     try check(await js("""
       document.querySelector('[aria-label=More]').dispatchEvent(

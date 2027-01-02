@@ -6,12 +6,12 @@ import type { CourseFolderItem, ResearchMessage, ResearchMessageAction, Research
 import { Answer } from '../components/answer'
 import { Composer, DraftImages, RemoveButton } from '../components/composer'
 import { CopyButton } from '../components/copy-button'
+import { DictationBar } from '../components/dictation-bar'
 import { Capsule, Dock } from '../components/dock'
 import { IconButton } from '../components/icon-button'
 import { ErrorNotice } from '../components/notice'
 import { PaneBar } from '../components/pane-bar'
 import { Prompt } from '../components/prompt'
-import { RecordingBar } from '../components/recording-bar'
 import { Spinner } from '../components/spinner'
 import { StoppedPrompt } from '../components/stopped'
 import { Button } from '../components/ui/button'
@@ -214,6 +214,8 @@ export function ResearchPane({ research, split, viewer, closing, onView, onBack,
 
   const first = !messages.length
   const recording = !!mic?.active
+  const dictationPhase = mic?.active ? mic.phase : null
+  const inlineDictation = dictationPhase === 'recording' || dictationPhase === 'transcribing'
   const busy = researchBusy(research)
   const locked = busy || recording
   const blocked = phase === 'blocked'
@@ -257,14 +259,18 @@ export function ResearchPane({ research, split, viewer, closing, onView, onBack,
           onCopy={() => sendPanelBool({ type: 'research.copyStopped' })} onEdit={() => sendPanel({ type: 'research.editStopped' })} />}
         {(research.error || tooLong) && <ErrorNotice>{tooLong ? 'Shorten your question.' : research.error}</ErrorNotice>}
         <Capsule>
-          {recording && <RecordingBar recording={mic!.ready} timer={mic!.label} source="Microphone" action="Transcribe" ready={mic!.ready}
-            caption={mic!.ready ? `Transcribe sends audio to ${research.providerLabel} and adds the text to your draft.` : undefined}
-            onCancel={() => sendPanel({ type: 'research.micCancel' })} onFinish={() => sendPanel({ type: 'research.micFinish' })} />}
-          <Composer field={field} label="Research question" value={draft.value} onChange={draft.change} onSubmit={submit} hidden={recording}
+          {inlineDictation && <DictationBar pane="research" phase={dictationPhase} provider={research.providerLabel} canSend={dictationPhase === 'recording' && !blocked && !tooLong}
+            onCancel={() => sendPanel({ type: 'research.micCancel' })}
+            onStop={() => sendPanel({ type: 'research.micFinish' })}
+            onSend={() => sendPanel({ type: 'research.micSend' })}
+            attachments={<DraftImages images={attachmentPreviews} names={attachments} disabled={locked}
+              onRemove={key => sendPanel({ type: 'research.detach', key })} />} />}
+          <Composer field={field} label="Research question" value={draft.value} onChange={draft.change} onSubmit={submit} hidden={inlineDictation}
             placeholder={steering ? 'Refine this answer…' : !first ? 'Ask a follow-up…' : subject ? 'Add instructions…' : 'Ask a question…'}
             canSubmit={canSubmit} steering={steering} sendLabel={first ? 'Start research' : 'Send'} sendText={useSubject ? 'Start' : undefined}
             busy={busy} importing={phase === 'importing'} onStop={() => sendPanel({ type: 'research.stop' })}
             onDictate={() => sendPanel({ type: 'research.micStart' })}
+            dictateConnecting={dictationPhase === 'connecting'} onCancelDictate={() => sendPanel({ type: 'research.micCancel' })}
             attachLabel={first && !withFiles ? 'Attach images or documents' : 'Attach images'} attachDisabled={busy}
             onAttach={() => sendPanel({ type: 'research.attach' })}
             attachments={<DraftImages images={attachmentPreviews} names={attachments} disabled={locked}

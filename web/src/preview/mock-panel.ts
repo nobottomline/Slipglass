@@ -191,31 +191,38 @@ export class MockPanel {
     clearTimeout(this.recordTimer)
     const { callAppName } = this.state.quick
     const banner = {
-      active: true, mode, recording: false, ready: false, timer: mode === 'call' ? `Connecting to ${callAppName}…` : 'Connecting microphone…',
+      active: true, mode, phase: 'connecting' as const, recording: false, ready: false,
+      timer: mode === 'call' ? `Connecting to ${callAppName}…` : 'Connecting microphone…',
       sourceLabel: mode === 'call' ? callAppName : 'Microphone', providerLabel: 'Codex', hasMenuIndicator: this.scenario !== 'recording',
     }
     this.quick({ busy: true, audio: banner, status: banner.timer })
     this.push()
     let seconds = 0
     const tick = () => {
-      this.quick({ audio: { ...banner, recording: true, ready: true, timer: clock(seconds++) } })
+      this.quick({ audio: { ...banner, phase: 'recording', recording: true, ready: true, timer: clock(seconds++) } })
       this.push()
       this.recordTimer = wait(1000, tick)
     }
     this.recordTimer = wait(700, tick)
   }
 
-  private finishRecording() {
+  private finishRecording(sendDictation = false) {
     clearTimeout(this.recordTimer)
     const { audio } = this.state.quick
     if (!audio) return
-    this.quick({ audio: { ...audio, recording: false, ready: false, timer: 'Transcribing…' } })
+    this.quick({ audio: { ...audio, phase: 'transcribing', recording: false, ready: false, timer: 'Transcribing…' } })
     this.push()
     this.recordTimer = wait(1100, () => {
       const { quick } = this.state
       if (audio.mode === 'dictation') {
+        const combined = [quick.draft, 'and what if the voltage doubles?'].filter(Boolean).join(' ')
+        if (sendDictation) {
+          this.quick({ audio: null, busy: false, draft: '', draftRevision: quick.draftRevision + 1 })
+          this.submitQuick(combined)
+          return
+        }
         this.quick({
-          audio: null, busy: false, draft: [quick.draft, 'and what if the voltage doubles?'].filter(Boolean).join(' '),
+          audio: null, busy: false, draft: combined,
           draftRevision: quick.draftRevision + 1,
         })
         return this.push()
@@ -395,20 +402,26 @@ export class MockPanel {
   }
 
   private dictateResearch() {
-    this.research({ mic: { active: true, label: 'Connecting…', ready: false }, error: null })
+    this.research({ mic: { active: true, phase: 'connecting', label: 'Connecting…', ready: false }, error: null })
     this.push()
     let seconds = 0
     const tick = () => {
-      this.research({ mic: { active: true, label: clock(seconds++), ready: true } })
+      this.research({ mic: { active: true, phase: 'recording', label: clock(seconds++), ready: true } })
       this.push()
       this.recordTimer = wait(1000, tick)
     }
     this.recordTimer = wait(600, tick)
   }
 
-  private endMic(text?: string) {
+  private endMic(text?: string, send = false) {
     clearTimeout(this.recordTimer)
     const research = this.state.research!
+    if (text && send) {
+      const combined = [research.draft, text].filter(Boolean).join(' ')
+      this.research({ mic: null, draft: '', draftRevision: research.draftRevision + 1 })
+      this.sendResearch(combined)
+      return
+    }
     this.research({
       mic: null,
       ...(text && { draft: [research.draft, text].filter(Boolean).join(' '), draftRevision: research.draftRevision + 1, restoreMode: 'append', restoredText: text }),
@@ -482,7 +495,8 @@ export class MockPanel {
         this.push()
         return true
       case 'quick.dictate': this.record('dictation'); return true
-      case 'quick.stopRecording': this.finishRecording(); return true
+      case 'quick.stopRecording': this.finishRecording(false); return true
+      case 'quick.sendDictation': this.finishRecording(true); return true
       case 'quick.copyStopped': return true
       case 'quick.editStopped':
         this.quick({ draft: quick.stoppedPrompt, draftRevision: quick.draftRevision + 1, stoppedPrompt: '', error: null })
@@ -533,7 +547,8 @@ export class MockPanel {
         this.push()
         return true
       case 'research.micStart': this.dictateResearch(); return true
-      case 'research.micFinish': this.endMic('Show the steps.'); return true
+      case 'research.micFinish': this.endMic('Show the steps.', false); return true
+      case 'research.micSend': this.endMic('Show the steps.', true); return true
       case 'research.micCancel': this.endMic(); return true
       case 'research.copyStopped': return true
       case 'research.editStopped':

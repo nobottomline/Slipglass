@@ -12,6 +12,11 @@ import SlipglassCore
 
 @MainActor protocol MicrophoneRecording: AudioRecording {
   func start() async throws
+  func setLevelHandler(_ handler: (@MainActor @Sendable (Double) -> Void)?)
+}
+
+extension MicrophoneRecording {
+  func setLevelHandler(_ handler: (@MainActor @Sendable (Double) -> Void)?) {}
 }
 
 extension CallAudio: CallRecording {}
@@ -39,6 +44,14 @@ extension MicrophoneAudio: MicrophoneRecording {}
       case .transcribing: "Transcribing…"
       }
     }
+    var wirePhase: String {
+      switch self {
+      case .idle: "idle"
+      case .connecting: "connecting"
+      case .recording: "recording"
+      case .transcribing: "transcribing"
+      }
+    }
   }
 
   private(set) var phase: Phase = .idle
@@ -56,6 +69,7 @@ extension MicrophoneAudio: MicrophoneRecording {}
 
   func start(
     makeMicrophone: (@escaping @MainActor @Sendable () -> Void) -> any MicrophoneRecording,
+    onLevel: (@MainActor @Sendable (Double) -> Void)? = nil,
     onChange: @escaping @MainActor () -> Void,
     onFail: @escaping @MainActor (Error) -> Void
   ) {
@@ -73,6 +87,12 @@ extension MicrophoneAudio: MicrophoneRecording {}
       guard let self, self.token == id else { return }
       self.cancel()
       onFail(AssistantError("Microphone disconnected."))
+    }
+    if let onLevel {
+      mic.setLevelHandler { [weak self] level in
+        guard let self, self.token == id, self.phase.ready else { return }
+        onLevel(level)
+      }
     }
     recorder = mic
     task = Task { [weak self] in
@@ -106,6 +126,7 @@ extension MicrophoneAudio: MicrophoneRecording {}
   ) {
     guard let mic = recorder, let clock = window, phase.ready else { return }
     let id = token
+    mic.setLevelHandler(nil)
     task?.cancel()
     phase = .transcribing
     onChange()
@@ -132,6 +153,7 @@ extension MicrophoneAudio: MicrophoneRecording {}
     token = UUID()
     task?.cancel()
     task = nil
+    recorder?.setLevelHandler(nil)
     recorder?.cancel()
     recorder = nil
     window = nil

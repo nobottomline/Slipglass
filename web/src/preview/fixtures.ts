@@ -138,7 +138,7 @@ const quick: QuickState = {
   regeneratingIndex: null, anchorIndex: -1, draft: '', draftRevision: 0, draftImages: [], stoppedPrompt: '', busy: false,
   importing: false, acceptsSteer: false, canSubmit: false, canResearch: true, status: 'Ready', error: null,
   callAppName: 'System audio', captureDisplay: false, captureShortcut: '⌥A', collectShortcut: '⌥⇧A', collecting: false, sendingPages: false, callShortcut: '⌥S', providerLabel: 'Codex', modelLabel: 'gpt-6.3-astra',
-  effortLabel: 'High', webSearchEnabled: true, audio: null,
+  effortLabel: 'High', webSearchEnabled: true, availableUpdateVersion: null, audio: null,
 }
 
 export const emptyResearch: ResearchState = {
@@ -252,7 +252,7 @@ export const PANELS: Record<string, () => PanelState> = {
 }
 
 export const settings: SettingsState = {
-  version: 1, appliedSeq: 0, mode: 'settings', onboardingStep: 'permissions', appVersion: '0.7.1', appBuild: '28', activeTab: 'overview',
+  version: 1, appliedSeq: 0, mode: 'settings', onboardingStep: 'permissions', appVersion: '0.7.2', appBuild: '29', activeTab: 'overview',
   draft: {
     api: false, base: 'https://api.openai.com/v1', codexModel: 'gpt-6.3-astra', codexEffort: 'high', webSearch: true,
     apiModel: 'gpt-6.3-astra', source: 'system', display: false, sharingMode: 'zoom', menuIcon: 'always',
@@ -262,7 +262,7 @@ export const settings: SettingsState = {
   },
   hasUnsavedChanges: false, hasStoredApiKey: true, codexInstalled: true, providerDisplay: 'Codex', screenAllowed: true,
   screenRequested: false, screenCaptureStatus: 'verified', micStatus: 'allowed',
-  updatesConfigured: true, canCheckForUpdates: true, automaticUpdateChecks: true,
+  updatesConfigured: true, canCheckForUpdates: true, automaticUpdateChecks: true, availableUpdateVersion: null,
   audioSources: [
     { id: 'system', label: 'All system audio' }, { id: 'ru.keepcoder.Telegram', label: 'Telegram' },
     { id: 'com.microsoft.teams2', label: 'Microsoft Teams' }, { id: 'com.google.Chrome', label: 'Google Chrome' },

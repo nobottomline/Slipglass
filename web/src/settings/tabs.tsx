@@ -71,9 +71,13 @@ export function Overview({ state, unsaved, onAccess }: { state: SettingsState; u
       </Row>
       {state.updatesConfigured && (
         <Row testId="updates" icon={Download} title="Updates"
-          detail={state.automaticUpdateChecks ? `v${state.appVersion} · Checks automatically` : `v${state.appVersion} · Manual checks`}>
-          <Button disabled={!state.canCheckForUpdates} onClick={() => sendSettings({ type: 'checkForUpdates' })}>
-            Check Now
+          tone={state.availableUpdateVersion ? 'accent' : undefined}
+          detail={state.availableUpdateVersion
+            ? `v${state.appVersion} · v${state.availableUpdateVersion} available`
+            : state.automaticUpdateChecks ? `v${state.appVersion} · Checks automatically` : `v${state.appVersion} · Manual checks`}>
+          <Button variant={state.availableUpdateVersion ? 'tint' : 'soft'}
+            disabled={!state.canCheckForUpdates} onClick={() => sendSettings({ type: 'checkForUpdates' })}>
+            {state.availableUpdateVersion ? 'Install Update' : 'Check Now'}
           </Button>
         </Row>
       )}

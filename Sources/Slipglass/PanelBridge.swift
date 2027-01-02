@@ -42,6 +42,7 @@ struct DraftThumbnailPayload: Encodable {
 struct AudioBannerPayload: Encodable {
   let active: Bool
   let mode: String // "call" | "dictation"
+  let phase: String // "connecting" | "recording" | "transcribing"
   let recording: Bool
   let ready: Bool
   let timer: String
@@ -81,6 +82,7 @@ struct QuickStatePayload: Encodable {
   let modelLabel: String
   let effortLabel: String
   let webSearchEnabled: Bool
+  @JSONNullable var availableUpdateVersion: String? = nil
   @JSONNullable var audio: AudioBannerPayload? = nil
 }
 
@@ -99,6 +101,7 @@ struct ResearchMessagePayload: Encodable {
 
 struct ResearchMicPayload: Encodable {
   let active: Bool
+  let phase: String // "connecting" | "recording" | "transcribing"
   let label: String
   let ready: Bool
 }
@@ -322,6 +325,15 @@ struct PanelCommandEnvelope: Decodable {
         }
       }
     }
+  }
+
+  func pushAudioLevel(target: String, level: Double) {
+    guard ready else { return }
+    let clamped = min(max(level, 0), 1)
+    web.callAsyncJavaScript(
+      "window.slipglassPanel?.setAudioLevel(target, level)",
+      arguments: ["target": target, "level": clamped], in: nil, in: .page,
+      completionHandler: nil)
   }
 
   private func pushState(_ state: PanelStatePayload) {

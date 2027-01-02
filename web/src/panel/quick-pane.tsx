@@ -4,6 +4,7 @@ import type { QuickMessageAction, QuickState } from '../bridge/types'
 import { Answer } from '../components/answer'
 import { Composer, DraftImages } from '../components/composer'
 import { CopyButton } from '../components/copy-button'
+import { DictationBar } from '../components/dictation-bar'
 import { Capsule, Dock } from '../components/dock'
 import { IconButton } from '../components/icon-button'
 import { SlipglassMark } from '../components/slipglass-mark'
@@ -98,14 +99,14 @@ const Title = ({ children }: { children: ReactNode }) =>
 function EmptyState({ quick }: { quick: QuickState }) {
   const [aim, setAim] = useState<Aim>('rest')
   const { audio } = quick
-  if (audio?.active) return <Center>
+  if (audio?.active && audio.mode === 'call') return <Center>
     <Viewfinder aim={audio.recording ? 'audio' : 'rest'} />
     <div className="mt-2.5"><Title>
-      {audio.mode === 'dictation' ? 'Dictate your question' : audio.recording ? `Listening to ${audio.sourceLabel === 'System audio' ? 'system audio' : audio.sourceLabel}` : audio.sourceLabel}
+      {audio.recording ? `Listening to ${audio.sourceLabel === 'System audio' ? 'system audio' : audio.sourceLabel}` : audio.sourceLabel}
     </Title></div>
-    {audio.mode === 'call' && <p className="mt-1.5 max-w-[264px] text-pretty text-soft">
+    <p className="mt-1.5 max-w-[264px] text-pretty text-soft">
       Press Send to transcribe the question and answer it.
-    </p>}
+    </p>
   </Center>
   if (quick.collecting) return <Center>
     <Layers size={32} strokeWidth={1.5} className="mb-3 text-accent" aria-hidden />
@@ -115,7 +116,7 @@ function EmptyState({ quick }: { quick: QuickState }) {
       {quick.captureShortcut && !quick.error && <><Kbd keys={quick.captureShortcut} /><span>Send together</span></>}
     </div>
   </Center>
-  if (quick.busy) return <Center>
+  if (quick.busy && audio?.mode !== 'dictation') return <Center>
     <Spinner size={20} className="text-accent" />
     <p role="status" className="mt-3 text-soft">{quick.status}</p>
   </Center>
@@ -166,7 +167,10 @@ export function QuickHeader({ quick, researchOpen, hasDraft }: { quick: QuickSta
     </Tooltip>
     <IconButton icon={SquarePen} label="New chat" disabled={quick.collecting || quick.busy || !(hasQuickContent(quick) || hasDraft || researchOpen)}
       onClick={() => sendPanel({ type: 'newChat' })} />
-    <IconButton icon={SlidersHorizontal} label="Settings" onClick={() => sendPanel({ type: 'openSettings' })} />
+    <IconButton icon={SlidersHorizontal}
+      label={quick.availableUpdateVersion ? `Settings · Update v${quick.availableUpdateVersion} available` : 'Settings'}
+      badge={!!quick.availableUpdateVersion}
+      onClick={() => sendPanel({ type: 'openSettings' })} />
     <IconButton icon={Minus} label="Hide Slipglass" onClick={() => sendPanel({ type: 'hidePanel' })} />
   </PaneBar>
 }
@@ -182,7 +186,9 @@ export function QuickPane({ quick, researchOpen, header }: {
   const draft = useDraft(quick.draft, quick.draftRevision, pushDraft, field)
   const { audio, messages, busy } = quick
   const live = liveTurn(quick)
-  const recording = !!audio?.active
+  const callAudio = !!audio?.active && audio.mode === 'call'
+  const dictationPhase = audio?.active && audio.mode === 'dictation' ? audio.phase : null
+  const inlineDictation = dictationPhase === 'recording' || dictationPhase === 'transcribing'
   const filled = !!draft.value.trim()
   // Same rule as Swift, applied to the text on screen rather than its last echo.
   const canSubmit = quick.collecting ? quick.canSubmit : quick.acceptsSteer ? filled : !busy && (filled || quick.draftImages.length > 0)
@@ -202,10 +208,11 @@ export function QuickPane({ quick, researchOpen, header }: {
   if (live) turns.push(<Turn key={messages.length} index={messages.length} text={quick.pendingUserText} previews={quick.pendingPreviews}
     answer="" live selected={0} count={1} locked canResearch={quick.canResearch} status={quick.status} />)
 
-  const caption = !audio ? undefined
-    : audio.mode === 'dictation'
-      ? audio.recording ? `Transcribe sends audio to ${audio.providerLabel} and adds the text to your draft.` : undefined
-      : !audio.hasMenuIndicator ? 'Hiding the panel discards this recording.' : undefined
+  const caption = callAudio && !audio!.hasMenuIndicator
+    ? 'Hiding the panel discards this recording.'
+    : undefined
+  const draftAttachments = <DraftImages images={quick.draftImages} disabled={busy}
+    onRemove={key => sendPanel({ type: 'quick.removeDraftImage', key })} />
 
   return <>
     <main ref={scroll} data-testid="quick-thread" className="thread">
@@ -230,16 +237,21 @@ export function QuickPane({ quick, researchOpen, header }: {
           <span className="flex-1" />
           <Button variant="ghost" size="sm" onClick={() => sendPanel({ type: 'quick.cancel' })}>Cancel</Button>
         </div>}
-        {recording && <RecordingBar recording={audio!.recording} timer={audio!.timer} source={audio!.sourceLabel}
-          action={audio!.mode === 'dictation' ? 'Transcribe' : 'Send'} ready={audio!.ready} caption={caption}
+        {callAudio && <RecordingBar recording={audio!.recording} timer={audio!.timer} source={audio!.sourceLabel}
+          action="Send" ready={audio!.ready} caption={caption}
           onCancel={() => sendPanel({ type: 'quick.cancel' })} onFinish={() => sendPanel({ type: 'quick.stopRecording' })} />}
-        <Composer field={field} label="Message" value={draft.value} onChange={draft.change} onSubmit={submit} hidden={recording}
+        {inlineDictation && <DictationBar pane="quick" phase={dictationPhase} provider={audio!.providerLabel} canSend={dictationPhase === 'recording'}
+          onCancel={() => sendPanel({ type: 'quick.cancel' })}
+          onStop={() => sendPanel({ type: 'quick.stopRecording' })}
+          onSend={() => sendPanel({ type: 'quick.sendDictation' })}
+          attachments={draftAttachments} />}
+        <Composer field={field} label="Message" value={draft.value} onChange={draft.change} onSubmit={submit} hidden={callAudio || inlineDictation}
           placeholder={quick.collecting ? 'Add a question…' : quick.acceptsSteer ? 'Refine this answer…' : empty ? 'Ask a question…' : 'Ask a follow-up…'}
-          canSubmit={canSubmit} steering={quick.acceptsSteer} sendLabel="Send" busy={busy && !quick.collecting} importing={quick.importing}
+          canSubmit={canSubmit} steering={quick.acceptsSteer} sendLabel="Send" busy={busy && !quick.collecting && !dictationPhase} importing={quick.importing}
           onStop={() => sendPanel({ type: 'quick.stop' })} onDictate={() => sendPanel({ type: 'quick.dictate' })}
+          dictateConnecting={dictationPhase === 'connecting'} onCancelDictate={() => sendPanel({ type: 'quick.cancel' })}
           attachLabel="Attach images" attachDisabled={busy || quick.collecting} dictateDisabled={quick.collecting} onAttach={() => sendPanel({ type: 'quick.attachFiles' })}
-          attachments={<DraftImages images={quick.draftImages} disabled={busy}
-            onRemove={key => sendPanel({ type: 'quick.removeDraftImage', key })} />} />
+          attachments={draftAttachments} />
       </Capsule>
     </Dock>
   </>

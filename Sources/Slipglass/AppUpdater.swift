@@ -7,6 +7,9 @@ import AppKit
 final class AppUpdater: NSObject {
   var shouldDeferBackgroundCheck: () -> Bool = { false }
   var onChange: (() -> Void)?
+  private(set) var availableUpdateVersion: String?
+  private(set) var deferredBackgroundCheck = false
+  private var installOnQuitVersion: String?
 
   #if canImport(Sparkle) && !SETUP_CHECK
     private var controller: SPUStandardUpdaterController?
@@ -14,7 +17,27 @@ final class AppUpdater: NSObject {
     private var started = false
   #else
     var onCheckForUpdates: (() -> Void)?
+    var onBackgroundRetry: (() -> Void)?
   #endif
+
+  nonisolated static func normalizedVersion(displayVersion: String, version: String) -> String? {
+    let primary = displayVersion.trimmingCharacters(in: .whitespacesAndNewlines)
+    let raw = primary.isEmpty ? version.trimmingCharacters(in: .whitespacesAndNewlines) : primary
+    guard !raw.isEmpty else { return nil }
+    if (raw.hasPrefix("v") || raw.hasPrefix("V")),
+      raw.dropFirst().first?.isNumber == true
+    {
+      return String(raw.dropFirst())
+    }
+    return raw
+  }
+
+  var menuItemTitle: String {
+    if let version = availableUpdateVersion {
+      return "Update Available (\(version))…"
+    }
+    return "Check for Updates…"
+  }
 
   var isConfigured: Bool {
     #if canImport(Sparkle) && !SETUP_CHECK
@@ -69,6 +92,7 @@ final class AppUpdater: NSObject {
   }
 
   func checkForUpdates() {
+    deferredBackgroundCheck = false
     #if canImport(Sparkle) && !SETUP_CHECK
       if !started { startIfEligible() }
       guard let controller, controller.updater.canCheckForUpdates else { return }
@@ -78,22 +102,108 @@ final class AppUpdater: NSObject {
       onCheckForUpdates?()
     #endif
   }
+
+  func shouldAllowBackgroundCheck() -> Bool {
+    if shouldDeferBackgroundCheck() {
+      deferredBackgroundCheck = true
+      return false
+    }
+    deferredBackgroundCheck = false
+    return true
+  }
+
+  func recordAvailableUpdate(_ version: String?) {
+    let next = version.flatMap { Self.normalizedVersion(displayVersion: $0, version: "") }
+    guard availableUpdateVersion != next else { return }
+    availableUpdateVersion = next
+    onChange?()
+  }
+
+  func clearAvailableUpdate() {
+    guard availableUpdateVersion != nil else { return }
+    availableUpdateVersion = nil
+    onChange?()
+  }
+
+  func recordInstallOnQuitUpdate(_ version: String?) {
+    let next = version.flatMap { Self.normalizedVersion(displayVersion: $0, version: "") }
+    installOnQuitVersion = next
+    deferredBackgroundCheck = false
+    recordAvailableUpdate(next)
+  }
+
+  func finishUpdateSession() {
+    installOnQuitVersion = nil
+    clearAvailableUpdate()
+  }
+
+  func finishUpdateCycle(isBackground: Bool, hadError: Bool) {
+    if let queued = installOnQuitVersion {
+      if isBackground {
+        recordAvailableUpdate(queued)
+        return
+      }
+      installOnQuitVersion = nil
+    }
+    _ = hadError
+    clearAvailableUpdate()
+  }
+
+  func retryDeferredBackgroundCheckIfNeeded() {
+    guard deferredBackgroundCheck, !shouldDeferBackgroundCheck() else { return }
+    #if canImport(Sparkle) && !SETUP_CHECK
+      guard let updater = controller?.updater else { return }
+      guard updater.automaticallyChecksForUpdates else {
+        deferredBackgroundCheck = false
+        return
+      }
+      guard !updater.sessionInProgress else { return }
+      deferredBackgroundCheck = false
+      updater.checkForUpdatesInBackground()
+    #else
+      guard automaticallyChecksForUpdates else {
+        deferredBackgroundCheck = false
+        return
+      }
+      deferredBackgroundCheck = false
+      onBackgroundRetry?()
+    #endif
+  }
+
+  private nonisolated func onMain(_ body: @escaping @MainActor @Sendable () -> Void) {
+    if Thread.isMainThread {
+      MainActor.assumeIsolated(body)
+    } else {
+      DispatchQueue.main.async {
+        MainActor.assumeIsolated(body)
+      }
+    }
+  }
 }
 
 #if canImport(Sparkle) && !SETUP_CHECK
   extension AppUpdater: SPUUpdaterDelegate, SPUStandardUserDriverDelegate {
+    nonisolated var supportsGentleScheduledUpdateReminders: Bool { true }
+
+    nonisolated func standardUserDriverShouldHandleShowingScheduledUpdate(
+      _ update: SUAppcastItem, andInImmediateFocus immediateFocus: Bool
+    ) -> Bool {
+      // Never pop Sparkle's unprotected window unprompted; it would appear in screen shares.
+      false
+    }
+
     func updater(_ updater: SPUUpdater, mayPerform updateCheck: SPUUpdateCheck) throws {
-      if updateCheck == .updatesInBackground && shouldDeferBackgroundCheck() {
+      if updateCheck == .updatesInBackground && !shouldAllowBackgroundCheck() {
         throw NSError(
           domain: "com.greatlove.slipglass.updater", code: 1,
           userInfo: [
-            NSLocalizedDescriptionKey: "Deferred while busy, screen sharing, or during setup."
+            NSLocalizedDescriptionKey: "Deferred while busy or during setup."
           ])
       }
     }
 
     nonisolated func standardUserDriverWillShowModalAlert() {
-      Task { @MainActor in
+      onMain {
         NSApp.activate(ignoringOtherApps: true)
       }
     }
@@ -101,9 +211,47 @@ final class AppUpdater: NSObject {
     nonisolated func standardUserDriverWillHandleShowingUpdate(
       _ handleShowingUpdate: Bool, forUpdate update: SUAppcastItem, state: SPUUserUpdateState
     ) {
-      if handleShowingUpdate {
-        Task { @MainActor in
+      let version = Self.normalizedVersion(
+        displayVersion: update.displayVersionString, version: update.versionString)
+      onMain { [weak self] in
+        self?.deferredBackgroundCheck = false
+        self?.recordAvailableUpdate(version)
+        if handleShowingUpdate {
           NSApp.activate(ignoringOtherApps: true)
+        }
+      }
+    }
+
+    nonisolated func standardUserDriverWillFinishUpdateSession() {
+      onMain { [weak self] in
+        self?.finishUpdateSession()
+      }
+    }
+
+    nonisolated func updater(
+      _ updater: SPUUpdater, willInstallUpdateOnQuit item: SUAppcastItem,
+      immediateInstallationBlock immediateInstallHandler: @escaping () -> Void
+    ) -> Bool {
+      let version = Self.normalizedVersion(
+        displayVersion: item.displayVersionString, version: item.versionString)
+      onMain { [weak self] in
+        self?.recordInstallOnQuitUpdate(version)
+      }
+      return false
+    }
+
+    nonisolated func updater(
+      _ updater: SPUUpdater, didFinishUpdateCycleFor updateCheck: SPUUpdateCheck,
+      error: (any Error)?
+    ) {
+      let isBackground = updateCheck == .updatesInBackground
+      let hadError = error != nil
+      onMain { [weak self] in
+        self?.finishUpdateCycle(isBackground: isBackground, hadError: hadError)
+        DispatchQueue.main.async {
+          MainActor.assumeIsolated {
+            self?.retryDeferredBackgroundCheckIfNeeded()
+          }
         }
       }
     }

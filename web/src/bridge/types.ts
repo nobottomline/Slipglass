@@ -35,9 +35,12 @@ export interface DraftThumbnail {
   preview: string; // Base64 <=300px JPEG thumbnail
 }
 
+export type AudioPhase = 'connecting' | 'recording' | 'transcribing';
+
 export interface AudioBannerState {
   active: boolean;
   mode: 'call' | 'dictation';
+  phase: AudioPhase;
   recording: boolean;
   ready: boolean;
   timer: string; // e.g. "0:08", "Connecting…", "Transcribing…"
@@ -77,6 +80,7 @@ export interface QuickState {
   modelLabel: string;
   effortLabel: string;
   webSearchEnabled: boolean;
+  availableUpdateVersion: string | null;
   audio: AudioBannerState | null;
 }
 
@@ -104,6 +108,7 @@ export type ResearchPhase = 'ready' | 'indexing' | 'importing' | 'running' | 'do
 
 export interface ResearchMicState {
   active: boolean;
+  phase: AudioPhase;
   label: string; // "Connecting…", "0:05", "Transcribing…"
   ready: boolean;
 }
@@ -186,6 +191,7 @@ export type PanelCommand =
   | { type: 'quick.removeDraftImage'; key: string }
   | { type: 'quick.dictate' }
   | { type: 'quick.stopRecording' }
+  | { type: 'quick.sendDictation' }
   | { type: 'quick.copyStopped' }
   | { type: 'quick.editStopped' }
   | {
@@ -204,6 +210,7 @@ export type PanelCommand =
   | { type: 'research.detach'; key: string }
   | { type: 'research.micStart' }
   | { type: 'research.micFinish' }
+  | { type: 'research.micSend' }
   | { type: 'research.micCancel' }
   | { type: 'research.copyStopped' }
   | { type: 'research.editStopped' }
@@ -280,6 +287,7 @@ export interface SettingsState {
   updatesConfigured: boolean;
   canCheckForUpdates: boolean;
   automaticUpdateChecks: boolean;
+  availableUpdateVersion: string | null;
   availableEfforts: ReasoningEffort[];
   effortsLoading: boolean;
   catalogError: string | null;
@@ -331,6 +339,7 @@ declare global {
     slipglassPanel?: {
       setState: (state: PanelState) => void;
       setStreamText: (payload: StreamDeltaPayload) => void;
+      setAudioLevel: (target: PaneId, level: number) => void;
     };
     slipglassSettings?: {
       setState: (state: SettingsState) => void;

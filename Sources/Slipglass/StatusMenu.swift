@@ -185,7 +185,7 @@ extension Assistant {
       add("Settings…", #selector(preferences))
       if updater.isConfigured {
         let updateItem = menu.addItem(
-          withTitle: "Check for Updates…", action: #selector(checkForUpdates), keyEquivalent: "")
+          withTitle: updater.menuItemTitle, action: #selector(checkForUpdates), keyEquivalent: "")
         updateItem.target = self
         updateItem.isEnabled = updater.canCheckForUpdates
       }
@@ -193,7 +193,7 @@ extension Assistant {
       add("Show Recording", #selector(preferences))
     }
     let version =
-      Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.7.1"
+      Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.7.2"
     menu.addItem(withTitle: "Slipglass \(version)", action: nil, keyEquivalent: "")
     menu.addItem(
       withTitle: "Quit", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")

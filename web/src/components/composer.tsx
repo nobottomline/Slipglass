@@ -25,6 +25,8 @@ interface ComposerProps {
   onStop: () => void
   onDictate: () => void
   dictateDisabled?: boolean
+  dictateConnecting?: boolean
+  onCancelDictate?: () => void
   attachLabel: string
   onAttach: () => void
   attachDisabled?: boolean
@@ -66,20 +68,28 @@ export function Composer(props: ComposerProps) {
       <div className="flex items-end">
         {props.importing
           ? <span className="grid size-8 shrink-0 place-items-center text-soft" role="status" aria-label="Adding files"><Spinner /></span>
-          : <IconButton icon={Paperclip} label={props.attachLabel} tip="top" disabled={props.attachDisabled}
+          : <IconButton icon={Paperclip} label={props.attachLabel} tip="top" disabled={props.attachDisabled || props.dictateConnecting}
               className="size-8 rounded-full" onClick={props.onAttach} />}
         <textarea ref={field} rows={1} aria-label={props.label} placeholder={props.placeholder} value={value}
+          readOnly={props.dictateConnecting}
           onChange={event => props.onChange(event.target.value)}
           onKeyDown={event => {
             if (event.key !== 'Enter' || event.shiftKey || composing(event.nativeEvent)) return
             event.preventDefault()
-            if (!event.repeat) props.onSubmit()
+            if (!event.repeat && !props.dictateConnecting) props.onSubmit()
           }}
           className={'block min-w-0 flex-1 resize-none bg-transparent px-1.5 py-1.5 text-lg text-ink outline-none select-text ' +
             'placeholder:whitespace-nowrap'} />
-        <IconButton icon={Mic} label="Dictate a message" tip="top" className="size-8 rounded-full"
-          disabled={props.dictateDisabled || busy} onClick={props.onDictate} />
-        {busy && !props.canSubmit
+        {props.dictateConnecting
+          ? <Tooltip label="Connecting microphone…" keys="Esc" side="top">
+              <Button variant="ghost" size="bare" aria-label="Cancel connecting microphone" data-testid="dictation-connecting"
+                onClick={props.onCancelDictate} className="size-8 rounded-full text-soft">
+                <Spinner />
+              </Button>
+            </Tooltip>
+          : <IconButton icon={Mic} label="Dictate a message" tip="top" className="size-8 rounded-full"
+              disabled={props.dictateDisabled || busy} onClick={props.onDictate} />}
+        {busy && !props.canSubmit && !props.dictateConnecting
           ? <Tooltip key="stop" label="Stop" side="top">
               <Button variant="ink" size="bare" aria-label="Stop" data-testid="stop" onClick={props.onStop}
                 className="ml-0.5 h-8 min-w-8 rounded-full">
@@ -88,7 +98,7 @@ export function Composer(props: ComposerProps) {
             </Tooltip>
           : <Tooltip key="send" label={steering ? 'Steer this answer' : props.sendLabel} keys="↩" side="top">
               <Button variant="primary" size="bare" aria-label={steering ? 'Steer' : props.sendLabel}
-                data-testid="send" disabled={!props.canSubmit} onClick={props.onSubmit}
+                data-testid="send" disabled={!props.canSubmit || props.dictateConnecting} onClick={props.onSubmit}
                 className={cn('ml-0.5 h-8 min-w-8 rounded-full', props.sendText && 'pr-2.5 pl-3.5')}>
                 {props.sendText}
                 <ArrowUp size={17} strokeWidth={2.25} aria-hidden />

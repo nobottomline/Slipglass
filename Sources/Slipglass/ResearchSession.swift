@@ -137,6 +137,7 @@ import UniformTypeIdentifiers
       dictation.isActive
       ? ResearchMicPayload(
         active: true,
+        phase: dictation.phase.wirePhase,
         label: dictation.phase.label,
         ready: dictation.phase.ready
       ) : nil
@@ -828,6 +829,9 @@ import UniformTypeIdentifiers
     app.focusResearchForDictation()
     dictation.start(
       makeMicrophone: app.makeMicrophone,
+      onLevel: { [weak self] level in
+        self?.app?.panelBridge.pushAudioLevel(target: "research", level: level)
+      },
       onChange: { [weak self] in self?.publish() },
       onFail: { [weak self] error in
         guard let self else { return }
@@ -837,15 +841,24 @@ import UniformTypeIdentifiers
     )
   }
 
-  private func finishDictation() {
+  private func finishDictation(send: Bool = false) {
     guard let app else { return }
     dictation.finish(
       transcribe: { try await app.transcribe($0) },
       onChange: { [weak self] in self?.publish() },
       onComplete: { [weak self] text in
         guard let self else { return }
-        self.restore(text, mode: "append")
-        self.publish()
+        if send {
+          let combined = [self.state.draft, text].filter { !$0.isEmpty }.joined(separator: " ")
+          self.start(combined)
+          if !self.running {
+            self.restore(text, mode: "append")
+            self.publish()
+          }
+        } else {
+          self.restore(text, mode: "append")
+          self.publish()
+        }
       },
       onFail: { [weak self] error in
         guard let self else { return }
@@ -1140,12 +1153,13 @@ import UniformTypeIdentifiers
   {
     guard !closed else { return false }
     if name != "setDraft", text.utf8.count >= 32000 { return false }
-    if dictating && !["micFinish", "micCancel", "close"].contains(name) { return false }
+    if dictating && !["micFinish", "micSend", "micCancel", "close"].contains(name) { return false }
     switch name {
     case "setDraft":
       setDraft(text)
     case "micStart": startDictation()
-    case "micFinish": finishDictation()
+    case "micFinish": finishDictation(send: false)
+    case "micSend": finishDictation(send: true)
     case "micCancel": cancelMic()
     case "attach": chooseFiles()
     case "detach" where !running:

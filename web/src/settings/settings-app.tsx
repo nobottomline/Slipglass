@@ -112,12 +112,20 @@ function Preferences({ state, apiKey, onApiKey: setApiKey }: { state: SettingsSt
         <div className="flex min-w-0 flex-1 items-center gap-1.5 text-sm" role="status" data-testid="settings-status">
           {state.statusMessage ? <span className={state.statusIsError ? 'line-clamp-2 text-live' : 'line-clamp-2 text-soft'}>{state.statusMessage}</span>
             : state.hasUnavailableShortcuts && state.activeTab !== 'shortcuts'
-              ? <Button variant="link" size="bare" className="text-sm" onClick={() => openTab('shortcuts')}>Review unavailable shortcuts</Button>
+              ? <Button variant="link" size="bare" className="max-w-full min-w-0 shrink text-sm" onClick={() => openTab('shortcuts')}>
+                <span className="truncate">Review unavailable shortcuts</span>
+              </Button>
             : !state.screenAllowed ? <>
               <TriangleAlert size={14} strokeWidth={1.75} className="shrink-0 text-warn" aria-hidden />
               <span className="truncate text-soft">Screen access required for screenshots</span>
             </> : null}
         </div>
+        {state.availableUpdateVersion && state.activeTab !== 'overview' && (
+          <Button variant="link" size="bare" className="shrink-0 text-sm whitespace-nowrap" data-testid="footer-update"
+            onClick={() => openTab('overview')}>
+            Update v{state.availableUpdateVersion}
+          </Button>
+        )}
         <Button variant="primary" size="lg" className="min-w-[84px]" data-testid="save" onClick={save}>Save</Button>
       </footer>
     </div>

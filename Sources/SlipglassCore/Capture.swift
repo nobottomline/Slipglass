@@ -274,13 +274,22 @@ private final class AudioOutput: NSObject, SCStreamOutput, SCStreamDelegate,
   // State is accessed only on the sample handler queue.
   private var buffer = VoiceBuffer()
   private var failed = false
+  private var onLevel: (@MainActor @Sendable (Double) -> Void)?
+  private var lastLevelAt: ContinuousClock.Instant?
   private let interrupted: @MainActor @Sendable () -> Void
   init(interrupted: @escaping @MainActor @Sendable () -> Void) {
     self.interrupted = interrupted
   }
+  func setLevelHandler(_ handler: (@MainActor @Sendable (Double) -> Void)?) {
+    queue.async {
+      self.onLevel = handler
+      if handler == nil { self.lastLevelAt = nil }
+    }
+  }
   private func fail() {
     guard !failed else { return }
     failed = true
+    onLevel = nil
     Task { @MainActor [interrupted] in interrupted() }
   }
   func stream(_ stream: SCStream, didStopWithError error: Error) {
@@ -315,8 +324,27 @@ private final class AudioOutput: NSObject, SCStreamOutput, SCStreamDelegate,
         guard list.count == 1, let raw = list[0].mData else {
           throw AssistantError("Audio unavailable.")
         }
-        try buffer.append(
-          .init(start: raw, count: min(sample.numSamples * 4, Int(list[0].mDataByteSize))))
+        let byteCount = min(sample.numSamples * 4, Int(list[0].mDataByteSize))
+        let bytes = UnsafeRawBufferPointer(start: raw, count: byteCount)
+        try buffer.append(bytes)
+        if let onLevel {
+          let now = ContinuousClock.now
+          if lastLevelAt == nil || lastLevelAt!.duration(to: now) >= .milliseconds(50) {
+            lastLevelAt = now
+            let samples = byteCount / 4
+            if samples > 0 {
+              var sumSq = 0.0
+              for i in 0..<samples {
+                let s = Double(bytes.loadUnaligned(fromByteOffset: i * 4, as: Float.self))
+                if s.isFinite { sumSq += s * s }
+              }
+              let rms = sqrt(sumSq / Double(samples))
+              let db = 20.0 * log10(max(rms, 1e-5))
+              let level = min(max((db + 52.0) / 40.0, 0.0), 1.0)
+              Task { @MainActor in onLevel(level) }
+            }
+          }
+        }
       }
     } catch { fail() }
   }
@@ -491,6 +519,10 @@ private actor MicrophoneDevice {
     sink = AudioOutput(interrupted: interrupted)
   }
 
+  public func setLevelHandler(_ handler: (@MainActor @Sendable (Double) -> Void)?) {
+    sink.setLevelHandler(handler)
+  }
+
   public func start() async throws {
     try Task.checkCancellation()
     guard await AVCaptureDevice.requestAccess(for: .audio) else {
@@ -499,18 +531,21 @@ private actor MicrophoneDevice {
     try Task.checkCancellation()
     try await device.start(sink)
     if Task.isCancelled {
+      sink.setLevelHandler(nil)
       await device.stop()
       throw CancellationError()
     }
   }
 
   public func stop() async throws -> Data {
+    sink.setLevelHandler(nil)
     guard await device.stop() else { throw AssistantError("Microphone disconnected.") }
     try Task.checkCancellation()
     return try sink.result()
   }
 
   public func cancel() {
+    sink.setLevelHandler(nil)
     Task { [device] in await device.stop() }
   }
 }

@@ -560,9 +560,16 @@ Preserve every trust boundary and desktop invariant:
   (`script/sign_app.sh`) and Hardened Runtime entitlements
   (`Assets/Entitlements.plist`). Updates are verified cryptographically with
   EdDSA (`SUPublicEDKey` in `Info.plist`) against an `appcast.xml` published
-  alongside GitHub Releases (`nobottomline/Slipglass`). Background update checks
-  are deferred while onboarding, screen-sharing compatibility, or audio
-  recording is active, and manual checks activate the accessory app cleanly so
+  alongside GitHub Releases (`nobottomline/Slipglass`). Scheduled background
+  checks use Sparkle's gentle reminder flow (`supportsGentleScheduledUpdateReminders = true`,
+  `standardUserDriverShouldHandleShowingScheduledUpdate` always returns `false`),
+  so Sparkle never raises an unprotected window over a screen share. Instead,
+  available versions surface quietly in the menu bar, Settings → Overview, and
+  a dot on the panel's Settings control until the user chooses to install.
+  Because background checks never open UI, they stay enabled in `Always`
+  sharing mode and during Zoom sessions; checks deferred during onboarding,
+  recording, or region selection are retried once that state clears. Manual
+  checks and clicks on the update indicator activate the accessory app so
   Sparkle's update sheet appears in front. `script/release.sh` packages a
   Universal (`arm64` + `x86_64`) `.dmg` installer (via `dmgbuild`), notarizes
   and staples both `Slipglass.app` and the `.dmg` when configured, signs the
@@ -580,3 +587,15 @@ Each optimistic edit or navigation command carries a sequence number (`seq`).
 Swift returns the last applied number (`appliedSeq`) with each snapshot. The
 renderer replays newer pending edits over that snapshot so a delayed reply
 cannot reopen a tab or restore old text when a field remounts.
+
+### Inline dictation bar and live microphone levels (0.7.2)
+
+Microphone dictation in Quick and Research stays inside the single-row composer
+capsule rather than swapping in the multi-row call-recording bar or replacing
+Quick's empty state. While connecting, only the microphone slot shows a spinner;
+while recording, the row becomes Cancel (`✕`), a Retina canvas scrolling dotted
+waveform, Stop to draft (`■`), and Transcribe & Send (`↑`). `AudioOutput`
+computes throttled (~20 Hz) normalized RMS levels directly from its 24 kHz mono
+float PCM stream and pushes scalar floats over `window.slipglassPanel.setAudioLevel`
+so no raw audio bytes cross into WebKit and no full state snapshots are re-encoded.
+Call audio capture (`⌥S`) keeps `RecordingBar` with its timer and source name.

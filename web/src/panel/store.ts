@@ -12,6 +12,20 @@ export interface PanelView {
 export const panelStore = createStore<PanelView | null>(null)
 export const streams: Record<PaneId, Store<string>> = { quick: createStore(''), research: createStore('') }
 
+type LevelListener = (level: number) => void
+const levelListeners: Record<PaneId, Set<LevelListener>> = { quick: new Set(), research: new Set() }
+
+export function subscribeAudioLevel(target: PaneId, listener: LevelListener) {
+  levelListeners[target].add(listener)
+  return () => { levelListeners[target].delete(listener) }
+}
+
+export function setAudioLevel(target: PaneId, level: number) {
+  if (!Number.isFinite(level)) return
+  const clamped = Math.max(0, Math.min(1, level))
+  for (const listener of levelListeners[target]) listener(clamped)
+}
+
 // The turn being answered, which is not yet part of `messages`.
 export function liveTurn(quick: QuickState) {
   if (quick.audio?.active && !quick.isStreaming) return false

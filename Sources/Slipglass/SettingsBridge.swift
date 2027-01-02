@@ -58,6 +58,7 @@ struct SettingsStatePayload: Encodable {
   let updatesConfigured: Bool
   let canCheckForUpdates: Bool
   let automaticUpdateChecks: Bool
+  @JSONNullable var availableUpdateVersion: String? = nil
   let availableEfforts: [String]
   let effortsLoading: Bool
   @JSONNullable var catalogError: String? = nil
@@ -405,6 +406,9 @@ struct SettingsCommandEnvelope: Decodable {
     }
     startPermissionPollIfNeeded()
     publish()
+    if mode != "onboarding" {
+      updater.retryDeferredBackgroundCheckIfNeeded()
+    }
   }
 
   func refresh() {
@@ -686,7 +690,7 @@ struct SettingsCommandEnvelope: Decodable {
       currentSource: draft.source, storedName: draft.sourceName
     ).map { AudioSourceOptionPayload(id: $0.id, label: $0.label) }
     let appVersion =
-      Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.7.1"
+      Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.7.2"
     let appBuild =
       Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""
 
@@ -740,6 +744,7 @@ struct SettingsCommandEnvelope: Decodable {
       updatesConfigured: updater.isConfigured,
       canCheckForUpdates: updater.canCheckForUpdates,
       automaticUpdateChecks: updater.automaticallyChecksForUpdates,
+      availableUpdateVersion: updater.availableUpdateVersion,
       availableEfforts: availableEfforts.map(\.rawValue),
       effortsLoading: effortsLoading,
       catalogError: catalogError,
@@ -835,6 +840,7 @@ struct SettingsCommandEnvelope: Decodable {
       }
       startPermissionPollIfNeeded()
       publish()
+      updater.retryDeferredBackgroundCheckIfNeeded()
       return true
     case "completeOnboarding":
       cancelAutoAdvance()

@@ -2,6 +2,14 @@
 
 All notable changes to Slipglass are documented in this file.
 
+## [0.7.2]
+
+- Redesigned dictation in Quick and Research as a single-row inline composer bar with a live scrolling dotted audio waveform, Cancel (`✕`), Stop to draft (`■`), and Transcribe & Send (`↑`).
+- Background update checks no longer pop Sparkle's alert window over your screen or screen share.
+- Available updates appear quietly inside Slipglass: in the menu bar, Settings → Overview, and a subtle dot on the Quick panel's Settings button.
+- Automatic background update checks now run even when Screen sharing is set to Always or Zoom Mode is active.
+- Checks deferred during onboarding, recording, or area selection run as soon as that step finishes instead of waiting 24 hours.
+
 ## [0.7.1]
 
 - Web search stays in place when you switch back to Codex. The switch no longer animates as if you just turned it on.
