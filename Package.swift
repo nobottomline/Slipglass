@@ -13,7 +13,14 @@ let package = Package(
     .package(url: "https://github.com/sparkle-project/Sparkle", exact: "2.11.2"),
   ],
   targets: [
-    .target(name: "SlipglassCore"),
+    .binaryTarget(
+      name: "TinyASR",
+      path: "Vendor/TinyASR.xcframework"
+    ),
+    .target(
+      name: "SlipglassCore",
+      dependencies: ["TinyASR"]
+    ),
     .executableTarget(
       name: "Slipglass",
       dependencies: [

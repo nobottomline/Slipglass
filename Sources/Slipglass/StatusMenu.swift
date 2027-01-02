@@ -52,10 +52,11 @@ extension Assistant {
       return
     }
     if item == nil { item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength) }
+    let activeRecord = recording || liveCall.isRunningAudio
     item?.button?.image = NSImage(
-      systemSymbolName: recording ? "record.circle.fill" : "square.stack.3d.up.fill",
+      systemSymbolName: activeRecord ? "record.circle.fill" : "square.stack.3d.up.fill",
       accessibilityDescription: "Slipglass")
-    item?.button?.contentTintColor = recording ? .systemRed : nil
+    item?.button?.contentTintColor = recording ? .systemRed : (liveCall.isRunningAudio ? .systemTeal : nil)
     let menu = NSMenu()
     menu.delegate = self
     populate(menu)
@@ -85,8 +86,14 @@ extension Assistant {
     }
     if recording {
       add(dictating ? "Transcribe" : "Stop and Send", #selector(stopRecording))
+    } else if liveCall.isActive {
+      if liveCall.isRunningAudio {
+        add("Answer Live Call", #selector(answerLiveCallAction), .askCall)
+      }
+      add("Stop Live Call", #selector(toggleLiveCallAction), .toggleLiveCall)
     } else if !collecting && audio == nil && !dictating && window == nil {
       add("Record Question · " + settings.call, #selector(voice), .askCall)
+      add("Start Live Call", #selector(toggleLiveCallAction), .toggleLiveCall)
     }
     if !setup.unavailable.isEmpty && audio == nil && !recording {
       add("Check Shortcuts…", #selector(preferences))

@@ -111,6 +111,7 @@ import WebKit
 
 private final class ReplyFixture: URLProtocol, @unchecked Sendable {
   @MainActor static var finishPages: (() -> Void)?
+  @MainActor static var onLiveSteerStarted: (() -> Void)?
   override class func canInit(with request: URLRequest) -> Bool { true }
   override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
   override func startLoading() {
@@ -129,6 +130,62 @@ private final class ReplyFixture: URLProtocol, @unchecked Sendable {
           self.client?.urlProtocolDidFinishLoading(self)
         }
       }
+      return
+    }
+    if value == "live-steer" {
+      var body = request.httpBody ?? Data()
+      if let stream = request.httpBodyStream {
+        stream.open()
+        defer { stream.close() }
+        var buf = [UInt8](repeating: 0, count: 4096)
+        while true {
+          let n = stream.read(&buf, maxLength: buf.count)
+          if n <= 0 { break }
+          body.append(contentsOf: buf.prefix(n))
+        }
+      }
+      let payload = String(decoding: body, as: UTF8.self)
+      // First request stays open until steered; steered retry carries the clarification
+      // and must NOT leak prior Quick history or screenshots.
+      guard payload.contains("Keep it one sentence") else {
+        Task { @MainActor in Self.onLiveSteerStarted?() }
+        return
+      }
+      guard payload.contains("ARC prevent retain cycles"),
+        !payload.contains("PRIOR_QUICK_SECRET"),
+        !payload.contains("base64,")
+      else {
+        client?.urlProtocol(self, didFailWithError: CocoaError(.coderInvalidValue))
+        return
+      }
+      let chunk = #"data: {"choices":[{"delta":{"content":"Weak breaks cycles."},"finish_reason":"stop"}]}"#
+      client?.urlProtocol(self, didLoad: Data((chunk + "\n\n").utf8))
+      client?.urlProtocolDidFinishLoading(self)
+      return
+    }
+    if value == "live-only" {
+      var body = request.httpBody ?? Data()
+      if let stream = request.httpBodyStream {
+        stream.open()
+        defer { stream.close() }
+        var buf = [UInt8](repeating: 0, count: 4096)
+        while true {
+          let n = stream.read(&buf, maxLength: buf.count)
+          if n <= 0 { break }
+          body.append(contentsOf: buf.prefix(n))
+        }
+      }
+      let payload = String(decoding: body, as: UTF8.self)
+      guard payload.contains("ARC prevent retain cycles"),
+        !payload.contains("PRIOR_QUICK_SECRET"),
+        !payload.contains("base64,")
+      else {
+        client?.urlProtocol(self, didFailWithError: CocoaError(.coderInvalidValue))
+        return
+      }
+      let chunk = #"data: {"choices":[{"delta":{"content":"Use weak or unowned references."},"finish_reason":"stop"}]}"#
+      client?.urlProtocol(self, didLoad: Data((chunk + "\n\n").utf8))
+      client?.urlProtocolDidFinishLoading(self)
       return
     }
     if value == "steering" {
@@ -1763,6 +1820,7 @@ extension Assistant {
         await job?.value
         try check(history.count == 1 && draft.isEmpty, "new chat starts a fresh task")
         try await checkSharingAndProtection(press: press, export: export, check: check)
+        try await checkLiveCall(press: press, export: export, check: check)
         setup.shortcuts.stop()
         try check(
           SetupStatus.names.allSatisfy { setup.shortcuts.eventID(for: $0) == nil },
@@ -3177,12 +3235,416 @@ extension Assistant {
     try await wait("compact menu offers Close Research") {
       await js("return [...document.querySelectorAll('[role=menuitem]')].some(i => i.textContent.includes('Close Research'))")
     }
-    try check(await js("""
-      [...document.querySelectorAll('[role=menuitem]')].find(i => i.textContent.includes('Close Research')).click();
-      return true;
-      """), "choose Close Research from More")
+    try check(
+      !floatingPill.isVisible,
+      "floating pill remains hidden by default before Live Call starts")
+    try check(
+      await js("""
+        [...document.querySelectorAll('[role=menuitem]')].find(i => i.textContent.includes('Close Research')).click();
+        return true;
+        """), "choose Close Research from More")
     try await wait("closing Research keeps the Quick draft") {
       self.research == nil && self.draftImages.count == 1
     }
+  }
+}
+
+private final class MockLiveTranscriber: LiveTranscribing, @unchecked Sendable {
+  private var onEvent: (@Sendable (LiveTranscriptEvent) -> Void)?
+  private(set) var startedLanguage: LiveLanguage?
+  private(set) var paused = false
+  private(set) var stopped = false
+
+  func start(
+    language: LiveLanguage, contextTitle: String?,
+    onEvent: @escaping @Sendable (LiveTranscriptEvent) -> Void
+  ) throws {
+    startedLanguage = language
+    paused = false
+    stopped = false
+    self.onEvent = onEvent
+    onEvent(.detectedLanguage(language == .auto ? "en" : language.rawValue))
+  }
+
+  func emitCommitted(_ text: String, audioStart: Double, audioEnd: Double) {
+    onEvent?(.committed(text, audioStart: audioStart, audioEnd: audioEnd))
+  }
+
+  func push(samples: [Float], sampleRate: Double) {}
+  func setPaused(_ paused: Bool) { self.paused = paused }
+  func stop() {
+    stopped = true
+    onEvent = nil
+  }
+}
+
+@MainActor private final class MockLiveAudioSource: LiveCallAudioSource {
+  private(set) var startedBundleID: String?
+  private(set) var stopped = false
+  private var levelHandler: (@MainActor @Sendable (Double) -> Void)?
+
+  func start(
+    bundleID: String,
+    onSamples: @escaping @Sendable ([Float], Double) -> Void,
+    onLevel: (@MainActor @Sendable (Double) -> Void)?,
+    interrupted: @escaping @MainActor @Sendable () -> Void
+  ) async throws {
+    startedBundleID = bundleID
+    stopped = false
+    levelHandler = onLevel
+    onLevel?(0.65)
+  }
+
+  func stop() {
+    stopped = true
+    levelHandler = nil
+  }
+}
+
+extension Assistant {
+  private func checkLiveCall(
+    press: @MainActor (KeyboardShortcuts.Name) throws -> Void,
+    export: @MainActor (NSWindow, String) async throws -> Void,
+    check: (Bool, String) throws -> Void
+  ) async throws {
+    // Unknown floatingBar and liveLanguage raw values decode safely to defaults,
+    // and valid choices survive JSON encode/decode round-trips.
+    let unknownJSON = try JSONSerialization.data(withJSONObject: [
+      "floatingBar": "unknownFutureMode",
+      "liveLanguage": "xx-ZZ",
+      "codexModel": "gpt-6.3-astra",
+    ])
+    let decoded = try JSONDecoder().decode(Settings.self, from: unknownJSON)
+    try check(
+      decoded.floatingBarMode == .liveCall && decoded.liveCallLanguage == .auto,
+      "unknown floatingBar and liveLanguage values decode safely to defaults")
+    var persisted = Settings()
+    persisted.floatingBar = .always
+    persisted.liveLanguage = .ukrainian
+    let roundTrip = try JSONDecoder().decode(
+      Settings.self, from: try JSONEncoder().encode(persisted))
+    try check(
+      roundTrip.floatingBarMode == .always && roundTrip.liveCallLanguage == .ukrainian,
+      "floatingBar and liveLanguage survive Settings encode/decode round-trip")
+
+    let savedTranscriber = liveCall.makeTranscriber
+    let savedAudio = liveCall.makeAudio
+    let savedEnsure = liveCall.ensureModelsOverride
+    let savedCheckAccess = setup.checkAccess
+    let savedAPI = apiProvider
+    let savedHistory = history
+    var mockTranscriber = MockLiveTranscriber()
+    var mockAudio = MockLiveAudioSource()
+    liveCall.makeTranscriber = {
+      let next = MockLiveTranscriber()
+      mockTranscriber = next
+      return next
+    }
+    liveCall.makeAudio = {
+      let next = MockLiveAudioSource()
+      mockAudio = next
+      return next
+    }
+    liveCall.ensureModelsOverride = { _, onProgress in
+      onProgress(0.5, "Downloading speech models…")
+      onProgress(1.0, "Ready")
+    }
+    setup.checkAccess = { true }
+    setup.refreshAccess()
+    let liveSessionConfig = URLSessionConfiguration.ephemeral
+    liveSessionConfig.protocolClasses = [ReplyFixture.self]
+    let liveSession = URLSession(configuration: liveSessionConfig)
+    defer {
+      liveSession.invalidateAndCancel()
+      stopLiveCall()
+      var restore = settings
+      restore.floatingBar = .liveCall
+      restore.extraCaptureProtection = false
+      apply(restore)
+      liveCall.makeTranscriber = savedTranscriber
+      liveCall.makeAudio = savedAudio
+      liveCall.ensureModelsOverride = savedEnsure
+      setup.checkAccess = savedCheckAccess
+      setup.refreshAccess()
+      apiProvider = savedAPI
+      history = savedHistory
+      while !draftImages.isEmpty { removeDraftImage(at: 0) }
+    }
+
+    // Default floatingBarMode (.liveCall) keeps the floating pill hidden when idle.
+    try check(!floatingPill.isVisible, "floating pill stays hidden when idle in During Live Call mode")
+
+    // Switching Floating bar to Always shows the idle quick bar without clearing Quick chat.
+    let historyBefore = history.count
+    var alwaysBar = settings
+    alwaysBar.floatingBar = .always
+    apply(alwaysBar)
+    try check(
+      floatingPill.isVisible && floatingPill.sharingType == .none
+        && history.count == historyBefore,
+      "Always floating bar shows protected idle pill without clearing Quick chat")
+    floatingPill.appearance = NSAppearance(named: .aqua)
+    await Task.yield()
+    try await export(floatingPill, "pill-idle")
+    floatingPill.appearance = NSAppearance(named: .darkAqua)
+    await Task.yield()
+    try await export(floatingPill, "pill-idle-dark")
+    floatingPill.appearance = NSAppearance(named: .aqua)
+
+    var liveOnlyBar = settings
+    liveOnlyBar.floatingBar = .liveCall
+    apply(liveOnlyBar)
+    try check(!floatingPill.isVisible, "switching floating bar back to During Live Call hides idle pill")
+
+    // Start Live Call via Option-L shortcut -> pill appears, menu updates, background updates defer.
+    panel.orderOut(nil)
+    try press(.toggleLiveCall)
+    for _ in 0..<40 where !liveCall.isRunningAudio {
+      try await Task.sleep(for: .milliseconds(25))
+    }
+    try check(
+      liveCall.isRunningAudio && floatingPill.isVisible && shouldDeferBackgroundUpdateCheck
+        && mockAudio.startedBundleID == settings.source && mockTranscriber.startedLanguage == settings.liveCallLanguage,
+      "Option L starts Live Call, displays floating pill, and defers background updates")
+    try check(
+      item?.menu?.items.contains(where: { $0.title.contains("Stop Live Call") }) == true
+        && item?.menu?.items.contains(where: { $0.title.contains("Answer Live Call") }) == true,
+      "menu bar exposes Answer Live Call and Stop Live Call while active")
+    floatingPill.appearance = NSAppearance(named: .aqua)
+    await Task.yield()
+    try await export(floatingPill, "pill-live")
+    floatingPill.appearance = NSAppearance(named: .darkAqua)
+    await Task.yield()
+    try await export(floatingPill, "pill-live-dark")
+    floatingPill.appearance = NSAppearance(named: .aqua)
+
+    // Inject transcript, verify active Answer pill screenshots (light & dark),
+    // and press Option-S inside Live Call -> instant Quick answer without leaking prior Quick
+    // history/screenshots (S1) and without discarding unsent Quick draft images (S3).
+    let rep = NSBitmapImageRep(
+      bitmapDataPlanes: nil, pixelsWide: 4, pixelsHigh: 4, bitsPerSample: 8, samplesPerPixel: 4,
+      hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
+    let samplePNG = rep.representation(using: .png, properties: [:])!
+    history.append(Exchange(
+      question: .combined("PRIOR_QUICK_SECRET", images: [samplePNG]),
+      answer: "Prior answer"))
+    _ = clipboard.copyQuestion("", images: [samplePNG])
+    try check(pasteImages(into: nil), "paste unsent draft image before Live Call answer")
+    await job?.value
+    let attachedDraft = draftImages
+    try check(attachedDraft.count == 1, "Quick draft holds one unsent image")
+    apiProvider = { _ in
+      try HTTPProvider(
+        base: "https://example.org/live-only", model: "fixture", key: "fixture",
+        session: liveSession)
+    }
+    liveCall.injectTranscriptForTesting("How does ARC prevent retain cycles in Swift?")
+    try check(liveCall.state.hasSpeech, "Live Call transcript marks speech ready")
+    floatingPill.appearance = NSAppearance(named: .aqua)
+    await Task.yield()
+    try await export(floatingPill, "pill-live-ready")
+    floatingPill.appearance = NSAppearance(named: .darkAqua)
+    await Task.yield()
+    try await export(floatingPill, "pill-live-ready-dark")
+    floatingPill.appearance = NSAppearance(named: .aqua)
+    let turnsBefore = history.count
+    try press(.askCall)
+    await job?.value
+    try check(
+      liveCall.isRunningAudio && panel.isVisible && history.count == turnsBefore + 1
+        && history.last?.userText.contains("ARC prevent retain cycles") == true
+        && history.last?.answer.contains("weak or unowned") == true
+        && draftImages == attachedDraft,
+      "Option S inside Live Call sends only the live excerpt without prior history/images and preserves unsent draft images")
+
+    // Steering / clarification restart during Live Call must preserve Live Call isolation
+    // (no prior Quick history or screenshots) and keep unsent Quick draft images intact (S1, S3).
+    apiProvider = { _ in
+      try HTTPProvider(
+        base: "https://example.org/live-steer", model: "fixture", key: "fixture",
+        session: liveSession)
+    }
+    var firstLiveSteerReceived = false
+    ReplyFixture.onLiveSteerStarted = { firstLiveSteerReceived = true }
+    defer { ReplyFixture.onLiveSteerStarted = nil }
+    liveCall.injectTranscriptForTesting("Explain ARC prevent retain cycles again")
+    try press(.askCall)
+    for _ in 0..<50 where !firstLiveSteerReceived {
+      try await Task.sleep(for: .milliseconds(10))
+    }
+    try check(
+      firstLiveSteerReceived && self.busy && self.acceptsSteer,
+      "Live Call first HTTP request reached provider and accepts steering")
+    draft = "Keep it one sentence"
+    try check(submit(), "steer Live Call answer via restartWithClarification")
+    await job?.value
+    try check(
+      history.last?.answer.contains("Weak breaks cycles.") == true
+        && history.last?.userText.contains("Keep it one sentence") == true
+        && draftImages == attachedDraft,
+      "Live Call steering retry sends no prior Quick history/images and preserves draft images")
+
+    // Live Call answer failure must keep both unrelated Quick text draft AND draft images intact,
+    // putting the interrupted call question into stoppedPrompt separately, and editStopped must not
+    // overwrite Quick's non-empty draft while resendStopped retries cleanly (S3).
+    draft = "My unrelated Quick draft"
+    apiProvider = { _ in throw AssistantError("Synthetic live error") }
+    liveCall.injectTranscriptForTesting("Follow-up spoken question that errors")
+    try press(.askCall)
+    await job?.value
+    try check(
+      draftImages == attachedDraft && draft == "My unrelated Quick draft"
+        && stoppedPrompt.contains("Follow-up spoken question that errors")
+        && problem == "Synthetic live error",
+      "failed Live Call answer preserves unrelated Quick draft and images while isolating interrupted speech")
+    editStopped()
+    try check(
+      draft == "My unrelated Quick draft" && draftImages == attachedDraft
+        && stoppedPrompt.contains("Follow-up spoken question that errors"),
+      "editStopped does not overwrite non-empty Quick draft or mix with draft images")
+    apiProvider = { _ in
+      try HTTPProvider(
+        base: "https://example.org/live-only", model: "fixture", key: "fixture",
+        session: liveSession)
+    }
+    try check(
+      resendStopped("How does ARC prevent retain cycles in Swift?"),
+      "resendStopped sends edited stopped Live Call prompt separately")
+    await job?.value
+    try check(
+      draft == "My unrelated Quick draft" && draftImages == attachedDraft
+        && stoppedPrompt.isEmpty && history.last?.answer.contains("weak or unowned") == true,
+      "resendStopped preserves Quick draft/images and sends without leaking Quick history")
+    draft = ""
+    problem = nil
+    apiProvider = savedAPI
+    try await waitWeb(
+      panelBridge.web,
+      "return !!document.querySelector('[data-testid=\"live-call-chip\"]');")
+    try check(true, "Quick header displays live call chip while active")
+
+    // Pause, verify timer still prunes expired partial while paused (S2),
+    // switch speech language while paused, and verify transcript + pause state persist.
+    liveCall.togglePause()
+    try check(liveCall.state.isPaused && mockTranscriber.paused, "pause stops transcriber ingestion cleanly")
+    var expiring = LiveTranscriptBuffer(retentionSeconds: 0.5, maxCharacters: 4000)
+    expiring.updatePartial("Expiring paused partial", at: 0)
+    liveCall.setTranscriptForTesting(expiring)
+    try check(liveCall.state.hasSpeech, "paused Live Call initially sees partial speech")
+    for _ in 0..<25 where liveCall.state.hasSpeech {
+      try await Task.sleep(for: .milliseconds(100))
+    }
+    try check(
+      liveCall.state.isPaused && !liveCall.state.hasSpeech,
+      "paused Live Call prunes expired speech on timer tick and clears ready indicator")
+    liveCall.setTranscriptForTesting(LiveTranscriptBuffer())
+    liveCall.injectTranscriptForTesting("Preserved across language switch")
+    floatingPill.appearance = NSAppearance(named: .aqua)
+    await Task.yield()
+    try await export(floatingPill, "pill-paused")
+    liveCall.switchLanguage(.ukrainian)
+    for _ in 0..<40 where !liveCall.isRunningAudio {
+      try await Task.sleep(for: .milliseconds(25))
+    }
+    try check(
+      liveCall.state.isPaused && mockTranscriber.paused && mockTranscriber.startedLanguage == .ukrainian
+        && liveCall.state.hasSpeech,
+      "switching speech language while paused preserves transcript and pause state")
+
+    // Changing Call audio source in Settings while paused preserves pause state (S4).
+    let prevSource = settings.source
+    var switchedSource = settings
+    switchedSource.source = prevSource == CallAudio.systemSource ? "us.zoom.xos" : CallAudio.systemSource
+    apply(switchedSource)
+    for _ in 0..<40 where !liveCall.isRunningAudio {
+      try await Task.sleep(for: .milliseconds(25))
+    }
+    try check(
+      liveCall.state.isPaused && mockTranscriber.paused && mockAudio.startedBundleID == switchedSource.source,
+      "changing audio source while paused preserves pause state")
+    liveCall.togglePause()
+    try check(!liveCall.state.isPaused && !mockTranscriber.paused, "resume restarts transcriber ingestion")
+
+    // Switching language after buffer expiry must keep audio timeline strictly past
+    // lastAnsweredAudioAt so fresh speech still lights up Answer ready (S5).
+    var expiredAfterAnswer = LiveTranscriptBuffer(retentionSeconds: 90, maxCharacters: 4000)
+    expiredAfterAnswer.markAnswered(at: 120, audioAt: 120)
+    liveCall.setTranscriptForTesting(expiredAfterAnswer)
+    liveCall.switchLanguage(.russian)
+    for _ in 0..<40 where !liveCall.isRunningAudio {
+      try await Task.sleep(for: .milliseconds(25))
+    }
+    mockTranscriber.emitCommitted("Fresh speech after language switch", audioStart: 0.5, audioEnd: 1.5)
+    for _ in 0..<20 where !liveCall.transcript.hasNewSpeechSinceAnswer {
+      try await Task.sleep(for: .milliseconds(15))
+    }
+    try check(
+      liveCall.transcript.hasNewSpeechSinceAnswer,
+      "language switch after expired buffer keeps new audio timestamps ahead of lastAnsweredAudioAt")
+
+    // Opt-in extraCaptureProtection propagates to the floating pill too.
+    var protected = settings
+    protected.extraCaptureProtection = true
+    apply(protected)
+    try check(
+      (floatingPill.contentView as? CaptureShield)?.extraCaptureProtection == true,
+      "floating pill inherits opt-in Extra capture protection")
+    protected.extraCaptureProtection = false
+    apply(protected)
+    try check(
+      (floatingPill.contentView as? CaptureShield)?.extraCaptureProtection == false,
+      "floating pill clears Extra capture protection when disabled")
+
+    // Stop Live Call via Option-L -> hides pill, rotates session token, stops audio/transcriber.
+    let firstRunToken = liveCall.sessionToken
+    try press(.toggleLiveCall)
+    try check(
+      !liveCall.isActive && !floatingPill.isVisible && mockAudio.stopped && mockTranscriber.stopped
+        && liveCall.sessionToken != firstRunToken
+        && !shouldDeferBackgroundUpdateCheck
+        && item?.menu?.items.contains(where: { $0.title.contains("Start Live Call") }) == true,
+      "Option L stops Live Call, rotates session token, hides pill, cleans up audio/transcriber, and restores menu bar")
+
+    // Screen lock / pause during downloading or starting keeps Live Call paused once connected (S4).
+    liveCall.ensureModelsOverride = { _, onProgress in
+      onProgress(0.3, "Downloading…")
+      try? await Task.sleep(for: .milliseconds(120))
+      onProgress(1.0, "Ready")
+    }
+    try press(.toggleLiveCall)
+    try await Task.sleep(for: .milliseconds(25))
+    liveCall.pauseIfListening()
+    for _ in 0..<40 where !liveCall.isRunningAudio {
+      try await Task.sleep(for: .milliseconds(25))
+    }
+    try check(
+      liveCall.state.isPaused && mockTranscriber.paused,
+      "pausing during model download keeps Live Call paused after startup finishes")
+    stopLiveCall()
+
+    // Partially downloaded models still show Remove button in Settings -> Sharing (S7).
+    let partialStoreDir = FileManager.default.temporaryDirectory
+      .appendingPathComponent("slipglass-partial-models-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: partialStoreDir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: partialStoreDir) }
+    try Data(repeating: 0x11, count: 2_000_000).write(
+      to: partialStoreDir.appendingPathComponent("silero_vad.onnx"))
+    let partialStore = TinyASRModelStore(directory: partialStoreDir)
+    let partialController = SettingsController(
+      settings: settings, setup: setup, updater: updater, modelStore: partialStore,
+      extraCaptureProtection: false, initialTab: "sharing", mode: "settings")
+    defer {
+      partialController.window.close()
+      partialController.shutdown()
+    }
+    partialController.present()
+    try await waitWeb(
+      partialController.web,
+      """
+      const text = document.body.innerText;
+      const buttons = [...document.querySelectorAll('button')];
+      return text.includes('Partially downloaded') && buttons.some(b => b.textContent.trim() === 'Remove');
+      """)
+    try check(true, "Settings -> Sharing exposes Remove when speech models are partially downloaded")
   }
 }

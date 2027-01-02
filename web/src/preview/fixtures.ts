@@ -137,7 +137,7 @@ const quick: QuickState = {
   revision: 1, messages: [], pendingUserText: '', pendingPreviews: [], streamingAnswer: '', isStreaming: false,
   regeneratingIndex: null, anchorIndex: -1, draft: '', draftRevision: 0, draftImages: [], stoppedPrompt: '', busy: false,
   importing: false, acceptsSteer: false, canSubmit: false, canResearch: true, status: 'Ready', error: null,
-  callAppName: 'System audio', captureDisplay: false, captureShortcut: '⌥A', collectShortcut: '⌥⇧A', collecting: false, sendingPages: false, callShortcut: '⌥S', providerLabel: 'Codex', modelLabel: 'gpt-6.3-astra',
+  callAppName: 'System audio', captureDisplay: false, captureShortcut: '⌥A', collectShortcut: '⌥⇧A', collecting: false, sendingPages: false, callShortcut: '⌥S', liveCallShortcut: '⌥L', liveCallActive: false, liveCallTimer: '00:00', liveCallHasSpeech: false, providerLabel: 'Codex', modelLabel: 'gpt-6.3-astra',
   effortLabel: 'High', webSearchEnabled: true, availableUpdateVersion: null, audio: null,
 }
 
@@ -255,7 +255,7 @@ export const settings: SettingsState = {
   version: 1, appliedSeq: 0, mode: 'settings', onboardingStep: 'permissions', appVersion: '0.7.4', appBuild: '31', activeTab: 'overview',
   draft: {
     api: false, base: 'https://api.openai.com/v1', codexModel: 'gpt-6.3-astra', codexEffort: 'high', webSearch: true,
-    apiModel: 'gpt-6.3-astra', source: 'system', display: false, extraCaptureProtection: false, menuIcon: 'always',
+    apiModel: 'gpt-6.3-astra', source: 'system', display: false, extraCaptureProtection: false, menuIcon: 'always', floatingBar: 'liveCall', liveLanguage: 'auto',
     researchFolders: [folderItem('stats'), folderItem('algebra')],
     instructions: 'Reply in the language of the question. Give a short answer first. Solve all tasks in order and show the necessary ' +
       'calculations for math problems.',
@@ -263,6 +263,7 @@ export const settings: SettingsState = {
   hasUnsavedChanges: false, hasStoredApiKey: true, codexInstalled: true, providerDisplay: 'Codex', screenAllowed: true,
   screenRequested: false, screenCaptureStatus: 'verified', micStatus: 'allowed',
   updatesConfigured: true, canCheckForUpdates: true, automaticUpdateChecks: true, availableUpdateVersion: null,
+  liveModelsReady: true, liveModelsBytes: 76_000_000,
   audioSources: [
     { id: 'system', label: 'All system audio' }, { id: 'ru.keepcoder.Telegram', label: 'Telegram' },
     { id: 'com.microsoft.teams2', label: 'Microsoft Teams' }, { id: 'com.google.Chrome', label: 'Google Chrome' },
@@ -274,6 +275,7 @@ export const settings: SettingsState = {
     { name: 'collectPage', label: '⌥⇧A', unavailable: false, tested: false, recording: false, alternateLabel: '⌃⌥⇧A', validationError: null },
     { name: 'askRegion', label: '⌥R', unavailable: false, tested: false, recording: false, alternateLabel: '⌃⌥R', validationError: null },
     { name: 'askCall', label: '⌥S', unavailable: false, tested: false, recording: false, alternateLabel: '⌃⌥S', validationError: null },
+    { name: 'toggleLiveCall', label: '⌥L', unavailable: false, tested: false, recording: false, alternateLabel: '⌃⌥L', validationError: null },
     { name: 'toggleAnswer', label: '⌥Z', unavailable: false, tested: false, recording: false, alternateLabel: '⌃⌥Z', validationError: null },
   ],
   researchIndexStatus: 'ready', researchIndexSummary: 'Ready · 21 files · 396 pages',

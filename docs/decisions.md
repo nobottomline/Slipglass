@@ -666,3 +666,60 @@ Decision and invariants:
   cleanly to `extraCaptureProtection = false`, unknown `menuIcon` raw values decode
   as `nil` without discarding settings, and toggling `extraCaptureProtection` or
   `menuIcon` never clears the active conversation.
+
+### Live Call, on-device TinyASR, and contextual native floating bar (0.7.5)
+
+One-shot `⌥S` audio capture requires stopping recording, uploading WAV audio, waiting
+for provider-side transcription, and only then streaming an answer — adding 3–6 seconds
+of latency during fast spoken Q&A and limiting voice questions to audio-capable models.
+Meanwhile, users who are not sharing their screen wanted an unobtrusive control strip
+without keeping the full Quick panel open.
+
+Key architectural choices and why:
+
+- **On-device streaming STT via Telegram’s `TinyASR` (`Vendor/TinyASR.xcframework`):**
+  Evaluated WhisperKit / `whisper.cpp`, FluidAudio Parakeet TDT v3, Apple `SpeechAnalyzer`
+  (macOS 26+ only, breaks macOS 15 support), Deepgram Nova-3, and Telegram’s Apache-2.0
+  `TinyASR 0.2.0` (`dkaraush/tinyasr@1aeee838`). `TinyASR` runs pure Rust + Silero VAD +
+  `tinylid` on both Apple Silicon and Intel CPUs at 7–9.5× realtime, cold-loads all models
+  in ~176 ms, adds only 2.5 MB as a Universal (`arm64` + `x86_64`) dynamic framework with
+  zero dependencies outside `/usr/lib/libSystem.B.dylib`, and keeps continuous listening
+  100% local (no cloud STT account, billing, or continuous audio upload).
+- **Explicit English, Russian, and Ukrainian (`Auto (EN, RU, UK)` + manual lock):**
+  Empirical testing on 12 synthesized RU/UK utterances showed `tinylid("en,ru,uk")`
+  distinguishes Russian vs. Ukrainian with 12/12 accuracy in ~23 ms, whereas decoding
+  Ukrainian with `lang="ru"` degrades into garbled output. Supporting `uk` alongside `ru`
+  costs zero additional disk space because `en-ru-uk.tzf` (36 MB) already contains all
+  three languages; `en.tzf` (38 MB) gives higher English accuracy. Models download once on
+  demand over HTTPS via `URLSession.download` into
+  `~/Library/Application Support/Slipglass/models/tinyasr/` (never inside the app bundle)
+  and can be cleared anytime from **Settings → Sharing → Live Call speech**.
+- **Bounded rolling memory + explicit trigger + warm Codex session:**
+  `LiveCallAudio` reuses `CallAudio.makeAudioFilter(bundleID:)` (`excludesCurrentProcessAudio = true`,
+  `captureMicrophone = false`, no silent fallback when a specific app is chosen) and feeds
+  16 kHz mono PCM into `TinyASREngine` on a dedicated serial queue. `LiveTranscriptBuffer`
+  retains at most 90 seconds / 4,000 characters in memory only. Nothing leaves the Mac
+  until the user presses `⌥S` or clicks **Answer**, which submits only the text excerpt
+  (`[Earlier in call]` + `[Latest spoken]`) to either a pre-warmed Codex session (`.low`/`.minimal`
+  effort, `webSearch: false`, concise `liveCallPrompt`) or the user’s configured HTTPS API
+  endpoint — working with any text-only model as well as Astra, while keeping Live Call
+  listening uninterrupted.
+- **Native AppKit `FloatingPillPanel` (contextual by default):**
+  Built with pure AppKit (`NSPanel` `.borderless` + `.nonactivatingPanel`, `canBecomeKey = false`)
+  rather than a third `WKWebView` (~0 extra RAM, instant frame resize). It shares
+  `CaptureShield` (`cornerRadius = 21`, default `sharingType = .none` + opt-in
+  `extraCaptureProtection`) and stores its center-X/bottom-Y anchor per display so width
+  transitions expand symmetrically without drifting off-screen. Default **Floating bar**
+  policy is **During Live Call** (zero idle clutter); **Always** is an explicit opt-in in
+  **Settings → Sharing** or the pill’s `⋯` menu.
+- **Invariants:**
+  - `⌥L` toggles Live Call; `⌥S` answers inside Live Call and keeps one-shot call recording
+    when Live Call is idle.
+  - Background Sparkle update checks defer while Live Call is active, and display sleep or
+    session lock pauses Live Call automatically.
+  - Switching speech language while Live Call is active (including while paused) preserves
+    the rolling transcript, elapsed timer, and pause state across engine restarts.
+  - Quitting Slipglass stops Live Call and waits for any pre-warmed Codex subprocess to
+    shut down cleanly.
+  - Stillline virtual mic/camera features stay a separate macOS product (different
+    System Extension / Core Audio HAL entitlements and installer lifecycle).

@@ -34,6 +34,8 @@ struct SettingsDraftPayload: Encodable {
   let instructions: String
   let extraCaptureProtection: Bool
   let menuIcon: String
+  let floatingBar: String
+  let liveLanguage: String
   let researchFolders: [CourseFolderPayload]
 }
 
@@ -59,6 +61,8 @@ struct SettingsStatePayload: Encodable {
   let canCheckForUpdates: Bool
   let automaticUpdateChecks: Bool
   @JSONNullable var availableUpdateVersion: String? = nil
+  let liveModelsReady: Bool
+  let liveModelsBytes: Int64
   let availableEfforts: [String]
   let effortsLoading: Bool
   @JSONNullable var catalogError: String? = nil
@@ -82,6 +86,8 @@ struct SettingsDraftPatch: Decodable {
   let instructions: String?
   let extraCaptureProtection: Bool?
   let menuIcon: String?
+  let floatingBar: String?
+  let liveLanguage: String?
 }
 
 struct SettingsCommandEnvelope: Decodable {
@@ -108,6 +114,7 @@ struct SettingsCommandEnvelope: Decodable {
   let web: SlipglassWebView
   private let setup: SetupStatus
   private let updater: AppUpdater
+  private let modelStore: TinyASRModelStore
   private let indexManager: CourseIndexManager
   private var draft: Settings
   private var storedApiKeyBase = ""
@@ -154,6 +161,7 @@ struct SettingsCommandEnvelope: Decodable {
   var onCompleteOnboarding: ((Settings, String) throws -> Void)?
   var onMarkPermissionRelaunch: ((String) -> Void)?
   var onRelaunch: (() -> Void)?
+  var onClearLiveModels: (() throws -> Void)?
   var onClose: (() -> Void)?
 
   static var fileURL: URL? {
@@ -162,6 +170,7 @@ struct SettingsCommandEnvelope: Decodable {
 
   init(
     settings: Settings, setup: SetupStatus, updater: AppUpdater = AppUpdater(),
+    modelStore: TinyASRModelStore = TinyASRModelStore(),
     extraCaptureProtection: Bool = false, initialTab: String = "overview",
     mode: String = "settings", onboardingStep: String = "permissions",
     probeScreenCaptureOnAppear: Bool = false, indexManager: CourseIndexManager = CourseIndexManager()
@@ -170,6 +179,7 @@ struct SettingsCommandEnvelope: Decodable {
     self.baseline = settings
     self.setup = setup
     self.updater = updater
+    self.modelStore = modelStore
     self.indexManager = indexManager
     self.mode = mode
     self.onboardingStep = onboardingStep
@@ -706,6 +716,8 @@ struct SettingsCommandEnvelope: Decodable {
       instructions: draft.instructions,
       extraCaptureProtection: draft.extraCaptureProtection,
       menuIcon: (draft.menuIcon ?? .always).rawValue,
+      floatingBar: draft.floatingBarMode.rawValue,
+      liveLanguage: draft.liveCallLanguage.rawValue,
       researchFolders: folderPresentation.items
     )
 
@@ -745,6 +757,8 @@ struct SettingsCommandEnvelope: Decodable {
       canCheckForUpdates: updater.canCheckForUpdates,
       automaticUpdateChecks: updater.automaticallyChecksForUpdates,
       availableUpdateVersion: updater.availableUpdateVersion,
+      liveModelsReady: modelStore.isReady(for: draft.liveCallLanguage),
+      liveModelsBytes: modelStore.installedBytes(),
       availableEfforts: availableEfforts.map(\.rawValue),
       effortsLoading: effortsLoading,
       catalogError: catalogError,
@@ -966,6 +980,21 @@ struct SettingsCommandEnvelope: Decodable {
     case "checkForUpdates":
       updater.checkForUpdates()
       return true
+    case "clearLiveModels":
+      do {
+        if let onClearLiveModels {
+          try onClearLiveModels()
+        } else {
+          try modelStore.removeAllModels()
+        }
+        statusMessage = "Speech models removed."
+        statusIsError = false
+      } catch {
+        statusMessage = error.localizedDescription
+        statusIsError = true
+      }
+      publish()
+      return true
     case "save":
       stopShortcutRecording()
       let key = command.apiKeyInput ?? ""
@@ -1017,6 +1046,12 @@ struct SettingsCommandEnvelope: Decodable {
     }
     if let iconRaw = patch.menuIcon, let icon = Settings.IconVisibility(rawValue: iconRaw) {
       draft.menuIcon = icon
+    }
+    if let barRaw = patch.floatingBar, let bar = Settings.FloatingBarMode(rawValue: barRaw) {
+      draft.floatingBar = bar
+    }
+    if let langRaw = patch.liveLanguage, let lang = LiveLanguage(rawValue: langRaw) {
+      draft.liveLanguage = lang
     }
     statusMessage = nil
     statusIsError = false

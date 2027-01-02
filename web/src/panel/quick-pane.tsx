@@ -1,4 +1,4 @@
-import { BookOpen, BookOpenCheck, CircleAlert, Globe, Layers, Minus, RotateCw, SlidersHorizontal, SquarePen } from 'lucide-react'
+import { BookOpen, BookOpenCheck, CircleAlert, Globe, Layers, Minus, Radio, RotateCw, SlidersHorizontal, SquarePen } from 'lucide-react'
 import { memo, useRef, useState, type ReactNode } from 'react'
 import type { QuickMessageAction, QuickState } from '../bridge/types'
 import { Answer } from '../components/answer'
@@ -144,6 +144,15 @@ function EmptyState({ quick }: { quick: QuickState }) {
           aria-label={`Set shortcut: ${way.label}`} onClick={() => sendPanel({ type: 'openSettings' })}>Set shortcut</Button>}
       </li>)}
     </ul>
+    <div className="mt-3 flex items-center justify-center">
+      <Button variant={quick.liveCallActive ? 'tint' : 'ghost'} size="sm" data-testid="empty-live-call"
+        className="gap-1.5 rounded-full px-3 text-sm"
+        onClick={() => sendPanel({ type: quick.liveCallActive ? 'quick.answerLiveCall' : 'quick.toggleLiveCall' })}>
+        <Radio size={14} strokeWidth={1.8} className={quick.liveCallActive ? 'animate-live text-accent' : 'text-soft'} aria-hidden />
+        <span>{quick.liveCallActive ? `Live Call · ${quick.liveCallTimer}` : 'Live Call'}</span>
+        {!quick.liveCallActive && quick.liveCallShortcut && <Kbd size="sm" keys={quick.liveCallShortcut} />}
+      </Button>
+    </div>
   </Center>
 }
 
@@ -156,6 +165,14 @@ export function QuickHeader({ quick, researchOpen, hasDraft }: { quick: QuickSta
     <SlipglassMark className="mr-2 shrink-0 text-accent" />
     <h2 className="mr-1 shrink-0 font-[620] tracking-[-0.006em]">Quick</h2>
     <ModelMenu quick={quick} />
+    {quick.liveCallActive && <Tooltip label={quick.callShortcut ? `Answer latest live question (${quick.callShortcut})` : 'Answer latest live question'}>
+      <Button variant="tint" size="sm" data-testid="live-call-chip"
+        className="ml-1.5 h-[26px] shrink-0 gap-1 rounded-full px-2 text-xs font-medium"
+        onClick={() => sendPanel({ type: 'quick.answerLiveCall' })}>
+        <span className="size-1.5 rounded-full bg-accent animate-live" aria-hidden />
+        <span className="tabular-nums">{quick.liveCallTimer}</span>
+      </Button>
+    </Tooltip>}
     <span className="min-w-1 flex-1" />
     <Tooltip label={researchOpen ? 'Close Research' : 'Check it against your files'}>
       <Button variant="ghost" className="h-[30px] min-w-[30px] rounded-[10px] px-[7px]" aria-label={researchOpen ? 'Close Research' : 'Research'}
@@ -221,7 +238,10 @@ export function QuickPane({ quick, researchOpen, header }: {
     {header && <QuickHeader quick={quick} researchOpen={researchOpen} hasDraft={!!draft.value} />}
     <Dock>
       {quick.stoppedPrompt && <StoppedPrompt text={quick.stoppedPrompt} locked={busy || quick.collecting}
-        onCopy={() => sendPanelBool({ type: 'quick.copyStopped' })} onEdit={() => sendPanel({ type: 'quick.editStopped' })} />}
+        separateEdit={filled || quick.draftImages.length > 0}
+        onCopy={() => sendPanelBool({ type: 'quick.copyStopped' })}
+        onEdit={() => sendPanel({ type: 'quick.editStopped' })}
+        onSubmitSeparate={edited => sendPanelBool({ type: 'quick.resendStopped', text: edited })} />}
       {quick.error && quick.collecting && <ErrorNotice>
         {quick.error}{quick.canSubmit ? ' Retry or click Send to use the pages shown.' : ' Retry or cancel.'}
       </ErrorNotice>}

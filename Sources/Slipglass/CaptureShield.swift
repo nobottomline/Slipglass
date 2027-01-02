@@ -25,12 +25,14 @@ import AppKit
       && renderer.status != .failed && !renderer.requiresFlushToResumeDecoding
   }
 
-  init(content: NSView, size: NSSize, extraCaptureProtection: Bool = false) {
+  init(
+    content: NSView, size: NSSize, extraCaptureProtection: Bool = false, cornerRadius: CGFloat = 15
+  ) {
     let initialBounds = NSRect(origin: .zero, size: size)
     let container = NSView(frame: initialBounds)
     container.autoresizingMask = []
     container.wantsLayer = true
-    container.layer?.cornerRadius = 15
+    container.layer?.cornerRadius = cornerRadius
     container.layer?.cornerCurve = .continuous
     container.layer?.masksToBounds = true
     container.layer?.borderWidth = 1
@@ -225,7 +227,9 @@ import AppKit
 }
 
 extension NSWindow {
-  func setProtectedContent(_ content: NSView, extraCaptureProtection: Bool = false) {
+  func setProtectedContent(
+    _ content: NSView, extraCaptureProtection: Bool = false, cornerRadius: CGFloat = 15
+  ) {
     isOpaque = false
     backgroundColor = .clear
     hasShadow = false
@@ -233,6 +237,6 @@ extension NSWindow {
     isMovableByWindowBackground = true
     contentView = CaptureShield(
       content: content, size: contentLayoutRect.size,
-      extraCaptureProtection: extraCaptureProtection)
+      extraCaptureProtection: extraCaptureProtection, cornerRadius: cornerRadius)
   }
 }

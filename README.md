@@ -4,15 +4,15 @@
 
 # Slipglass
 
-**An invisible AI overlay for macOS, hidden from screen sharing.**<br>
-Ask about your window, a few pages, or a call without leaving the app you’re working in.
+**A floating AI overlay for macOS.**<br>
+Ask about your window, a few pages, or a live call without leaving the app you’re working in.
 
 [Download](#install) · [User guide](docs/guide.md) · [Screen sharing](docs/guide.md#sharing-a-monitor) · [Privacy](docs/guide.md#privacy) · [Testing](docs/testing.md) · [Design decisions](docs/decisions.md)
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/slipglass.png">
   <source media="(prefers-color-scheme: light)" srcset="docs/images/slipglass-light.png">
-  <img alt="Slipglass invisible floating overlay on macOS with Quick on the left and Research on the right" src="docs/images/slipglass.png">
+  <img alt="Slipglass floating overlay on macOS with Quick on the left and Research on the right" src="docs/images/slipglass.png">
 </picture>
 
 </div>
@@ -22,7 +22,8 @@ Ask about your window, a few pages, or a call without leaving the app you’re w
 Your camera is on, you’re sharing your screen, and a question is open in front of you. Check what others can see before opening the panel.
 
 - **Written question on screen:** press <kbd>⌥ A</kbd> to capture the active window and get an immediate answer in **Quick**.
-- **Spoken question on the call:** press <kbd>⌥ S</kbd> to record call or system audio (excluding your microphone), then press <kbd>⌥ S</kbd> again to send, or hold and release. Slipglass transcribes up to a minute of audio and answers right away. <kbd>Esc</kbd> discards the clip.
+- **Live Call listening:** press <kbd>⌥ L</kbd> to start continuous on-device speech recognition (English, Russian, and Ukrainian via Telegram’s TinyASR — no audio leaves your Mac while listening). When a question is asked, press <kbd>⌥ S</kbd> or click **Answer** on the compact floating bar for an immediate reply without stopping the session.
+- **One-shot call clip:** when Live Call is off, press <kbd>⌥ S</kbd> to record call or system audio (excluding your microphone), then press <kbd>⌥ S</kbd> again to send, or hold and release. <kbd>Esc</kbd> discards the clip.
 
 For whole-display Zoom setup, see [Screen sharing](docs/guide.md#sharing-a-monitor).
 
@@ -57,7 +58,8 @@ Slipglass disables window sharing (`NSWindow.sharingType = .none`) by default so
 | <kbd>⌥ A</kbd> | Send the collected pages, or capture and send the active window if there are none |
 | <kbd>⌥ ⇧ A</kbd> | Add the current page without sending it |
 | <kbd>⌥ R</kbd> | Drag over part of the screen to send it or add it to a collection |
-| <kbd>⌥ S</kbd> | Record call or system audio from any app or browser (tap to start/stop, or hold and release) |
+| <kbd>⌥ S</kbd> | When Live Call is running, answer the latest spoken question; otherwise record a one-shot call clip |
+| <kbd>⌥ L</kbd> | Start or stop Live Call (continuous on-device transcription + floating bar) |
 | <kbd>⌥ Z</kbd> | Hide the overlay or bring the conversation back, even mid-answer |
 
 ## Install

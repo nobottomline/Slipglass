@@ -10,6 +10,8 @@ ditto dist/Slipglass.app "$app"
 rm -rf "$app/Contents/Frameworks/Sparkle.framework"
 plutil -replace CFBundleIdentifier -string com.greatlove.slipglass.qa.setup "$app/Contents/Info.plist"
 swiftc -swift-version 6 -target "$(uname -m)-apple-macos15.0" -D SETUP_CHECK -I "$bin" \
+  -F Vendor/TinyASR.xcframework/macos-arm64_x86_64 -framework TinyASR \
+  -Xlinker -rpath -Xlinker @executable_path/../Frameworks \
   Sources/Slipglass/*.swift script/SetupChecks.swift script/CheckCapture.swift "$bin"/{KeyboardShortcuts,SlipglassCore}.o \
   -o "$app/Contents/MacOS/Slipglass"
 ./script/sign_app.sh "$app" -

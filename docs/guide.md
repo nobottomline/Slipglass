@@ -196,7 +196,8 @@ Dictation stays on Low with search off. Custom API settings are independent.
 | Option A | Send collected pages, otherwise capture and send the front window or selected display |
 | Option Shift A | Add a page without sending |
 | Option R | Select an area to send or add to the collection |
-| Option S | Tap to start and tap again to send call audio, or hold and release |
+| Option S | Answer the latest Live Call question when Live Call is running; otherwise tap to start/stop or hold to record a one-shot call clip |
+| Option L | Start or stop Live Call (continuous on-device speech recognition and floating bar) |
 | Option Z | Hide or recall the panel, including while an answer streams |
 
 Shortcut assignments take effect immediately. With Settings visible,
@@ -211,7 +212,36 @@ By default, **Settings → Sharing → Call audio from** is set to **All system 
 which records calls and audio from any desktop app or browser (Zoom, Discord,
 Telegram, Microsoft Teams, Slack, Safari, Chrome, Arc, Google Meet, lectures, and more).
 If you prefer to capture only one specific app, select any open application from
-that menu and click **Save**. Pressing **Option S** immediately starts recording.
+that menu and click **Save**.
+
+### Live Call and the floating bar
+
+Press **Option L** (or choose **Live Call** from the menu bar or Quick’s empty state) to
+keep listening continuously during a meeting or lecture without waiting for cloud audio
+transcription:
+
+- **On-device transcription:** Slipglass streams call audio through Telegram’s Apache-2.0
+  **TinyASR** engine locally on your Mac (Apple Silicon and Intel). Models download once
+  on demand from Hugging Face into `~/Library/Application Support/Slipglass/models/tinyasr/`
+  and can be removed anytime from **Settings → Sharing → Live Call speech**.
+- **Languages:** Choose **Auto (EN, RU, UK)** (default, automatic detection via `tinylid`),
+  **English**, **Russian**, or **Ukrainian** from **Settings → Sharing** or the floating bar’s
+  `⋯` menu.
+- **Instant answers:** When a question comes up, press **Option S** or click **Answer** on
+  the floating bar (or the live timer chip in Quick’s header). Slipglass sends only the recent
+  transcript excerpt from the rolling 90-second in-memory buffer to your selected provider
+  (Codex or your own API) and keeps Live Call listening for the next question.
+- **Floating bar:** By default (**Settings → Sharing → Floating bar → During Live Call**),
+  the compact native bar appears only while Live Call is active, showing live audio bars,
+  timer, language badge, **Answer**, **Capture screen**, **Pause/Resume**, **Stop**, and `⋯`.
+  Switch **Floating bar** to **Always** if you want quick access on screen even when idle.
+  Drag anywhere on the bar to move it; each display remembers its position. The bar uses
+  the same window protection (`NSWindow.sharingType = .none` plus opt-in **Extra capture
+  protection**) as the main overlay and never steals keyboard focus.
+
+### One-shot call audio and microphone dictation
+
+When Live Call is off, pressing **Option S** immediately starts a one-shot call recording.
 
 Once the transcript is ready, Quick replaces the current chat and draft with
 a new conversation. If recording or transcription fails, or you cancel before
@@ -266,9 +296,11 @@ system dialogs and other macOS controls can still appear.
 
 ## Privacy
 
-- Option S records system output according to **Settings → Sharing → Call audio from**
-  (**All system audio** by default, or only the selected app if you isolate one). It always
-  excludes Slipglass itself and your microphone.
+- Option S and Live Call (Option L) read system output according to **Settings → Sharing → Call audio from**
+  (**All system audio** by default, or only the selected app if you isolate one). Both always
+  exclude Slipglass itself and your microphone. While Live Call is listening, audio is transcribed
+  entirely on-device via TinyASR and kept only in a rolling 90-second in-memory transcript buffer;
+  nothing is sent to your LLM provider until you press **Option S** or click **Answer**.
 - Quick does not require access to Documents. Each Codex process runs in
   an empty temporary folder with direct access to Documents, Desktop and
   Downloads restricted. Research can still read files you explicitly select

@@ -42,6 +42,11 @@ if [[ -d "$sparkle" ]]; then
   sign_item "$sparkle"
 fi
 
+tinyasr="$app/Contents/Frameworks/TinyASR.framework"
+if [[ -d "$tinyasr" ]]; then
+  sign_item "$tinyasr"
+fi
+
 if [[ "$hardened" -eq 1 && "$identity" != "-" && -f "$entitlements" ]]; then
   sign_item "$app" --entitlements "$entitlements"
 else

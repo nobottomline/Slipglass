@@ -78,6 +78,10 @@ struct QuickStatePayload: Encodable {
   let collecting: Bool
   let sendingPages: Bool
   let callShortcut: String
+  let liveCallShortcut: String
+  let liveCallActive: Bool
+  let liveCallTimer: String
+  let liveCallHasSpeech: Bool
   let providerLabel: String
   let modelLabel: String
   let effortLabel: String

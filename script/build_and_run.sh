@@ -50,12 +50,21 @@ if [[ -z "$sparkle_fw" ]]; then
   exit 1
 fi
 ditto "$sparkle_fw" "$contents/Frameworks/Sparkle.framework"
+tinyasr_fw="Vendor/TinyASR.xcframework/macos-arm64_x86_64/TinyASR.framework"
+if [[ ! -d "$tinyasr_fw" ]]; then
+  echo "TinyASR.framework not found at $tinyasr_fw (run ./script/build_tinyasr.sh)." >&2
+  exit 1
+fi
+ditto "$tinyasr_fw" "$contents/Frameworks/TinyASR.framework"
 cp -R web/dist/* "$contents/Resources/"
 if [[ -f .build/checkouts/KeyboardShortcuts/license ]]; then
   cp .build/checkouts/KeyboardShortcuts/license "$contents/Resources/KeyboardShortcuts-LICENSE"
 fi
 if [[ -f .build/artifacts/sparkle/Sparkle/LICENSE ]]; then
   cp .build/artifacts/sparkle/Sparkle/LICENSE "$contents/Resources/Sparkle-LICENSE"
+fi
+if [[ -f "$tinyasr_fw/Versions/A/Resources/LICENSE" ]]; then
+  cp "$tinyasr_fw/Versions/A/Resources/LICENSE" "$contents/Resources/TinyASR-LICENSE"
 fi
 sign_identity="${SLIPGLASS_SIGN_IDENTITY:-}"
 if [[ -z "$sign_identity" ]]; then

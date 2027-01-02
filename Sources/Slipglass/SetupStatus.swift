@@ -6,7 +6,7 @@ import SlipglassCore
 @MainActor
 final class SetupStatus: ObservableObject {
   typealias Name = KeyboardShortcuts.Name
-  static let names: [Name] = [.askScreen, .collectPage, .askRegion, .askCall, .toggleAnswer]
+  static let names: [Name] = [.askScreen, .collectPage, .askRegion, .askCall, .toggleLiveCall, .toggleAnswer]
 
   enum MicAccess: String {
     case allowed

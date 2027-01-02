@@ -1,10 +1,11 @@
 import {
-  AudioLines, CircleAlert, Crop, Download, Folder, Info, Layers, MonitorUp, PanelTop, PanelsTopLeft, RotateCw, Scan,
-  Sparkles, X,
+  AudioLines, CircleAlert, Crop, Download, Folder, Info, Languages, Layers, MonitorUp, PanelBottom, PanelTop,
+  PanelsTopLeft, Radio, RotateCw, Scan, Sparkles, X,
 } from 'lucide-react'
 import { useEffect, type ReactNode } from 'react'
 import type {
-  CallSourceId, CourseFolderItem, MenuIconVisibility, ReasoningEffort, SettingsState, ShortcutName, ShortcutSlot,
+  CallSourceId, CourseFolderItem, FloatingBarMode, LiveLanguage, MenuIconVisibility, ReasoningEffort, SettingsState,
+  ShortcutName, ShortcutSlot,
 } from '../bridge/types'
 import { IconButton } from '../components/icon-button'
 import { Spinner } from '../components/spinner'
@@ -281,7 +282,8 @@ const SHORTCUTS = [
   { name: 'askScreen', title: 'Capture or send pages', icon: Scan },
   { name: 'collectPage', title: 'Add a page', icon: Layers },
   { name: 'askRegion', title: 'Select an area', icon: Crop },
-  { name: 'askCall', title: 'Record call or system audio', icon: AudioLines },
+  { name: 'askCall', title: 'Record call or answer Live Call', icon: AudioLines },
+  { name: 'toggleLiveCall', title: 'Start or stop Live Call', icon: Radio },
   { name: 'toggleAnswer', title: 'Show or hide panel', icon: PanelsTopLeft },
 ] as const
 
@@ -338,6 +340,33 @@ export function Sharing({ state }: { state: SettingsState }) {
         <Select<MenuIconVisibility> label="Menu bar icon" testId="menu-icon" value={draft.menuIcon}
           onChange={menuIcon => choose({ menuIcon })} options={[
             { value: 'always', label: 'Always' }, { value: 'outsideZoom', label: 'Hide during Zoom' }, { value: 'never', label: 'Never' },
+          ]} />
+      </Row>
+      <Row icon={PanelBottom} title="Floating bar" detail={draft.floatingBar === 'always'
+        ? 'Shown at the bottom of your screen for quick access'
+        : 'Appears only during Live Call'}>
+        <Select<FloatingBarMode> label="Floating bar" testId="floating-bar" value={draft.floatingBar}
+          onChange={floatingBar => choose({ floatingBar })} options={[
+            { value: 'liveCall', label: 'During Live Call' }, { value: 'always', label: 'Always' },
+          ]} />
+      </Row>
+      <Row icon={Languages} title="Live Call speech" detail={
+        <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-0.5">
+          <span>{state.liveModelsReady
+            ? `On-device ready (${Math.max(1, Math.round(state.liveModelsBytes / 1_000_000))} MB)`
+            : state.liveModelsBytes > 0
+              ? `Partially downloaded (${Math.max(1, Math.round(state.liveModelsBytes / 1_000_000))} MB)`
+              : 'On-device TinyASR · downloads on first Live Call'}</span>
+          {state.liveModelsBytes > 0 && <Button variant="link" size="bare" className="text-sm"
+            onClick={() => sendSettings({ type: 'clearLiveModels' })}>Remove</Button>}
+        </span>
+      }>
+        <Select<LiveLanguage> label="Live Call speech" testId="live-language" value={draft.liveLanguage}
+          onChange={liveLanguage => choose({ liveLanguage })} options={[
+            { value: 'auto', label: 'Auto (EN, RU, UK)' },
+            { value: 'en', label: 'English' },
+            { value: 'ru', label: 'Russian' },
+            { value: 'uk', label: 'Ukrainian' },
           ]} />
       </Row>
       <Row icon={AudioLines} title="Call audio from">

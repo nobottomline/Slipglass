@@ -383,13 +383,7 @@ private final class AudioOutput: NSObject, SCStreamOutput, SCStreamDelegate,
     }
   }
 
-  private let sink: AudioOutput
-  private var stream: SCStream?
-  private var cancelled = false
-  public init(interrupted: @escaping @MainActor @Sendable () -> Void = {}) {
-    sink = AudioOutput(interrupted: interrupted)
-  }
-  public func start(bundleID: String) async throws {
+  fileprivate static func makeAudioFilter(bundleID: String) async throws -> SCContentFilter {
     let isSystem = bundleID == Self.systemSource
     guard isSystem || Self.isValidBundleIdentifier(bundleID) else {
       throw AssistantError("Choose a valid audio source in Settings.")
@@ -408,28 +402,37 @@ private final class AudioOutput: NSObject, SCStreamOutput, SCStreamDelegate,
     } catch let error as SCStreamError where error.code == .userDeclined {
       throw ScreenInput.directCaptureDeclined
     }
-    guard !cancelled, !Task.isCancelled else { throw CancellationError() }
+    try Task.checkCancellation()
     guard let display = content.displays.first else { throw unavailable }
-    let filter: SCContentFilter
     if isSystem {
       let own = content.applications.filter {
         $0.processID == getpid() || $0.bundleIdentifier == Bundle.main.bundleIdentifier
       }
-      filter = SCContentFilter(display: display, excludingApplications: own, exceptingWindows: [])
-    } else {
-      let roots = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
-        .compactMap { $0.bundleURL?.resolvingSymlinksInPath().path }
-      let apps = content.applications.filter { app in
-        if app.bundleIdentifier == bundleID { return true }
-        guard
-          let path = NSRunningApplication(processIdentifier: app.processID)?.executableURL?
-            .resolvingSymlinksInPath().path
-        else { return false }
-        return roots.contains { path.hasPrefix($0 + "/Contents/") }
-      }
-      guard apps.contains(where: { $0.bundleIdentifier == bundleID }) else { throw unavailable }
-      filter = SCContentFilter(display: display, including: apps, exceptingWindows: [])
+      return SCContentFilter(display: display, excludingApplications: own, exceptingWindows: [])
     }
+    let roots = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID)
+      .compactMap { $0.bundleURL?.resolvingSymlinksInPath().path }
+    let apps = content.applications.filter { app in
+      if app.bundleIdentifier == bundleID { return true }
+      guard
+        let path = NSRunningApplication(processIdentifier: app.processID)?.executableURL?
+          .resolvingSymlinksInPath().path
+      else { return false }
+      return roots.contains { path.hasPrefix($0 + "/Contents/") }
+    }
+    guard apps.contains(where: { $0.bundleIdentifier == bundleID }) else { throw unavailable }
+    return SCContentFilter(display: display, including: apps, exceptingWindows: [])
+  }
+
+  private let sink: AudioOutput
+  private var stream: SCStream?
+  private var cancelled = false
+  public init(interrupted: @escaping @MainActor @Sendable () -> Void = {}) {
+    sink = AudioOutput(interrupted: interrupted)
+  }
+  public func start(bundleID: String) async throws {
+    let filter = try await Self.makeAudioFilter(bundleID: bundleID)
+    guard !cancelled, !Task.isCancelled else { throw CancellationError() }
     let cfg = SCStreamConfiguration()
     cfg.capturesAudio = true
     cfg.captureMicrophone = false
@@ -461,6 +464,197 @@ private final class AudioOutput: NSObject, SCStreamOutput, SCStreamDelegate,
   }
   public func cancel() {
     cancelled = true
+    guard let source = stream else { return }
+    stream = nil
+    Task { try? await source.stopCapture() }
+  }
+}
+
+private final class LiveAudioOutput: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
+  let queue = DispatchQueue(label: "com.greatlove.slipglass.live-audio")
+  private let onSamples: @Sendable ([Float], Double) -> Void
+  private let onLevel: (@MainActor @Sendable (Double) -> Void)?
+  private let interrupted: @MainActor @Sendable () -> Void
+  private var failed = false
+  private var lastLevelTime: UInt64 = 0
+
+  init(
+    onSamples: @escaping @Sendable ([Float], Double) -> Void,
+    onLevel: (@MainActor @Sendable (Double) -> Void)?,
+    interrupted: @escaping @MainActor @Sendable () -> Void
+  ) {
+    self.onSamples = onSamples
+    self.onLevel = onLevel
+    self.interrupted = interrupted
+  }
+
+  private func fail() {
+    guard !failed else { return }
+    failed = true
+    Task { @MainActor [interrupted] in interrupted() }
+  }
+
+  func stream(_ stream: SCStream, didStopWithError error: any Error) {
+    queue.async { self.fail() }
+  }
+
+  func stream(_ stream: SCStream, didOutputSampleBuffer sample: CMSampleBuffer, of type: SCStreamOutputType) {
+    guard type == .audio, !failed, CMSampleBufferIsValid(sample),
+      let format = CMSampleBufferGetFormatDescription(sample),
+      let desc = CMAudioFormatDescriptionGetStreamBasicDescription(format)?.pointee,
+      desc.mFormatID == kAudioFormatLinearPCM,
+      desc.mChannelsPerFrame >= 1,
+      desc.mSampleRate >= 8000
+    else { return }
+    let isFloat = (desc.mFormatFlags & kAudioFormatFlagIsFloat) != 0
+    let isInt = (desc.mFormatFlags & kAudioFormatFlagIsSignedInteger) != 0
+    let isBigEndian = (desc.mFormatFlags & kAudioFormatFlagIsBigEndian) != 0
+    let isNonInterleaved = (desc.mFormatFlags & kAudioFormatFlagIsNonInterleaved) != 0
+    guard !isBigEndian, (isFloat && desc.mBitsPerChannel == 32) || (isInt && desc.mBitsPerChannel == 16)
+    else { return }
+
+    let bufferCount = isNonInterleaved ? Int(desc.mChannelsPerFrame) : 1
+    let listSize =
+      MemoryLayout<AudioBufferList>.size + max(0, bufferCount - 1) * MemoryLayout<AudioBuffer>.size
+    let rawList = UnsafeMutableRawPointer.allocate(
+      byteCount: listSize, alignment: MemoryLayout<AudioBufferList>.alignment)
+    defer { rawList.deallocate() }
+    let listPtr = rawList.bindMemory(to: AudioBufferList.self, capacity: 1)
+    var block: CMBlockBuffer?
+    let status = CMSampleBufferGetAudioBufferListWithRetainedBlockBuffer(
+      sample, bufferListSizeNeededOut: nil, bufferListOut: listPtr, bufferListSize: listSize,
+      blockBufferAllocator: nil, blockBufferMemoryAllocator: nil,
+      flags: kCMSampleBufferFlag_AudioBufferList_Assure16ByteAlignment, blockBufferOut: &block)
+    guard status == noErr else { return }
+
+    let buffers = UnsafeMutableAudioBufferListPointer(listPtr)
+    guard let first = buffers.first, let dataPtr = first.mData, first.mDataByteSize > 0 else { return }
+    let channels = Int(desc.mChannelsPerFrame)
+    let samples: [Float]
+
+    if isFloat {
+      let totalFloats = Int(first.mDataByteSize) / 4
+      if isNonInterleaved || channels == 1 {
+        let count = totalFloats
+        var mono = [Float](repeating: 0, count: count)
+        if isNonInterleaved && buffers.count > 1 {
+          let scale = 1.0 / Float(buffers.count)
+          for ch in buffers {
+            guard let ptr = ch.mData else { continue }
+            let n = min(count, Int(ch.mDataByteSize) / 4)
+            let src = ptr.bindMemory(to: Float.self, capacity: n)
+            for i in 0..<n {
+              let v = src[i]
+              if v.isFinite { mono[i] += v * scale }
+            }
+          }
+        } else {
+          let src = dataPtr.bindMemory(to: Float.self, capacity: count)
+          for i in 0..<count {
+            let v = src[i]
+            mono[i] = v.isFinite ? v : 0
+          }
+        }
+        samples = mono
+      } else {
+        let frameCount = totalFloats / channels
+        var mono = [Float](repeating: 0, count: frameCount)
+        let src = dataPtr.bindMemory(to: Float.self, capacity: totalFloats)
+        let scale = 1.0 / Float(channels)
+        for i in 0..<frameCount {
+          var sum: Float = 0
+          for c in 0..<channels {
+            let v = src[i * channels + c]
+            if v.isFinite { sum += v }
+          }
+          mono[i] = sum * scale
+        }
+        samples = mono
+      }
+    } else {
+      let totalInt16 = Int(first.mDataByteSize) / 2
+      let frameCount = (isNonInterleaved || channels == 1) ? totalInt16 : (totalInt16 / channels)
+      var mono = [Float](repeating: 0, count: frameCount)
+      let src = dataPtr.bindMemory(to: Int16.self, capacity: totalInt16)
+      if isNonInterleaved || channels == 1 {
+        for i in 0..<frameCount { mono[i] = Float(src[i]) / 32768.0 }
+      } else {
+        let scale = 1.0 / Float(channels) / 32768.0
+        for i in 0..<frameCount {
+          var sum: Float = 0
+          for c in 0..<channels { sum += Float(src[i * channels + c]) }
+          mono[i] = sum * scale
+        }
+      }
+      samples = mono
+    }
+
+    guard !samples.isEmpty else { return }
+    onSamples(samples, desc.mSampleRate)
+
+    if let onLevel {
+      let now = DispatchTime.now().uptimeNanoseconds
+      if now - lastLevelTime >= 60_000_000 {
+        lastLevelTime = now
+        var sumSq = 0.0
+        for s in samples { sumSq += Double(s) * Double(s) }
+        let rms = sqrt(sumSq / Double(samples.count))
+        let db = 20.0 * log10(max(rms, 1e-5))
+        let level = min(max((db + 52.0) / 40.0, 0.0), 1.0)
+        Task { @MainActor in onLevel(level) }
+      }
+    }
+  }
+}
+
+/// Continuous streaming ScreenCaptureKit audio source for Live Call (unbounded duration, 16 kHz mono).
+@MainActor public final class LiveCallAudio {
+  private var stream: SCStream?
+  private var sink: LiveAudioOutput?
+  private var cancelled = false
+
+  public init() {}
+
+  public func start(
+    bundleID: String,
+    onSamples: @escaping @Sendable ([Float], Double) -> Void,
+    onLevel: (@MainActor @Sendable (Double) -> Void)? = nil,
+    interrupted: @escaping @MainActor @Sendable () -> Void
+  ) async throws {
+    cancelled = false
+    let filter = try await CallAudio.makeAudioFilter(bundleID: bundleID)
+    guard !cancelled, !Task.isCancelled else { throw CancellationError() }
+    let cfg = SCStreamConfiguration()
+    cfg.capturesAudio = true
+    cfg.captureMicrophone = false
+    cfg.excludesCurrentProcessAudio = true
+    cfg.sampleRate = 16000
+    cfg.channelCount = 1
+    cfg.width = 2
+    cfg.height = 2
+    let output = LiveAudioOutput(onSamples: onSamples, onLevel: onLevel, interrupted: interrupted)
+    let source = SCStream(filter: filter, configuration: cfg, delegate: output)
+    try source.addStreamOutput(output, type: .audio, sampleHandlerQueue: output.queue)
+    do {
+      try await source.startCapture()
+      guard !cancelled, !Task.isCancelled else {
+        try? await source.stopCapture()
+        throw CancellationError()
+      }
+      sink = output
+      stream = source
+    } catch let error as SCStreamError where error.code == .userDeclined {
+      try? await source.stopCapture()
+      throw ScreenInput.directCaptureDeclined
+    } catch {
+      try? await source.stopCapture()
+      throw error
+    }
+  }
+
+  public func stop() {
+    cancelled = true
+    sink = nil
     guard let source = stream else { return }
     stream = nil
     Task { try? await source.stopCapture() }

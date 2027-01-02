@@ -41,6 +41,8 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
   }
   private(set) var importing = false
   private(set) var stoppedPrompt = ""
+  private var stoppedPromptIsLive = false
+  private var stoppedLiveRunToken: UUID?
   var problem: String?
   var busy = false {
     didSet { if busy { dismissQuickChooser() } }
@@ -62,6 +64,9 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
   private var researchTransitionTask: Task<Void, Never>?
   lazy var panel = AnswerPanel(
     webView: panelBridge.web, extraCaptureProtection: settings.extraCaptureProtection)
+  let liveCall = LiveCallController()
+  lazy var floatingPill = FloatingPillPanel(
+    extraCaptureProtection: settings.extraCaptureProtection)
   let setup = SetupStatus()
   let updater = AppUpdater()
   var settingsController: SettingsController?
@@ -112,7 +117,17 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
   var audio: (any AudioRecording)? {
     didSet { if audio == nil && research?.dictating != true { setup.shortcuts.releaseEscape() } }
   }
+  private struct PendingLiveTurn {
+    let runToken: UUID
+    var modelPrompt: String
+  }
+
   private var codex: CodexSession?
+  private var warmLiveCodex: CodexSession?
+  private var liveCodexRunToken: UUID?
+  private var codexIsLiveSession: Bool { liveCodexRunToken != nil }
+  private var pendingConsumesDraftImages = true
+  private var pendingLiveTurn: PendingLiveTurn?
   private var regenerating: Int?
   var clipboard = NSPasteboard.general
   var generation = UUID()
@@ -154,7 +169,8 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
     pendingAnchorIndex = -1
 
     let activePages: [Data] =
-      isStreamingQuick ? (pendingQuestion?.images ?? draftImages) : []
+      isStreamingQuick
+      ? (pendingQuestion?.images ?? (pendingConsumesDraftImages ? draftImages : [])) : []
     let retainedImages = Set(
       history.flatMap { $0.question.images } + activePages + draftImages
         + (research?.retainedImages ?? []))
@@ -217,6 +233,11 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
       collecting: collecting,
       sendingPages: batch?.sendWhenReady == true,
       callShortcut: setup.labels[.askCall] ?? "",
+      liveCallShortcut: setup.unavailable.contains(.toggleLiveCall)
+        ? "" : setup.labels[.toggleLiveCall] ?? "",
+      liveCallActive: liveCall.isActive,
+      liveCallTimer: liveCall.state.timerText,
+      liveCallHasSpeech: liveCall.state.hasSpeech,
       providerLabel: settings.provider,
       modelLabel: settings.model,
       effortLabel: settings.api ? settings.apiModel : settings.effort.label,
@@ -243,8 +264,193 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
   }
 
   var shouldDeferBackgroundUpdateCheck: Bool {
-    settingsController?.isOnboarding == true || audioActive
+    settingsController?.isOnboarding == true || audioActive || liveCall.isActive
       || research?.dictating == true || regionPicker != nil
+  }
+
+  func configureLiveCall() {
+    liveCall.onChange = { [weak self] in
+      guard let self else { return }
+      self.syncFloatingPill()
+      self.menu()
+      self.publishPanel()
+      self.settingsController?.refresh()
+      self.updater.retryDeferredBackgroundCheckIfNeeded()
+    }
+    liveCall.onDirectCaptureVerified = { [weak self] in
+      self?.setup.markScreenCaptureVerified()
+    }
+    liveCall.onDirectCaptureDeclined = { [weak self] in
+      self?.setup.markScreenCaptureNeedsConfirmation()
+    }
+    liveCall.onReadyForWarmup = { [weak self] in
+      self?.warmLiveSessionIfNeeded()
+    }
+    floatingPill.onAnswer = { [weak self] in self?.answerLiveCall() }
+    floatingPill.onScreen = { [weak self] in self?.screen() }
+    floatingPill.onToggleLive = { [weak self] in self?.toggleLiveCall() }
+    floatingPill.onTogglePause = { [weak self] in self?.liveCall.togglePause() }
+    floatingPill.onStopLive = { [weak self] in self?.stopLiveCall() }
+    floatingPill.onTogglePanel = { [weak self] in self?.toggle() }
+    floatingPill.onOpenSettings = { [weak self] in self?.preferences() }
+    floatingPill.onSelectLanguage = { [weak self] lang in self?.setLiveLanguage(lang) }
+    floatingPill.onToggleAlwaysShow = { [weak self] in self?.toggleAlwaysShowFloatingBar() }
+  }
+
+  func syncFloatingPill() {
+    let askScreen = setup.unavailable.contains(.askScreen) ? "" : setup.labels[.askScreen] ?? ""
+    let askCall = setup.unavailable.contains(.askCall) ? "" : setup.labels[.askCall] ?? ""
+    let toggleLive =
+      setup.unavailable.contains(.toggleLiveCall) ? "" : setup.labels[.toggleLiveCall] ?? ""
+    let togglePanel =
+      setup.unavailable.contains(.toggleAnswer) ? "" : setup.labels[.toggleAnswer] ?? ""
+    floatingPill.update(
+      liveState: liveCall.state,
+      hint: liveCall.hintMessage,
+      alwaysShow: settings.floatingBarMode == .always,
+      language: settings.liveCallLanguage,
+      panelVisible: panel.isVisible,
+      answerShortcut: askCall,
+      screenShortcut: askScreen,
+      liveShortcut: toggleLive,
+      panelShortcut: togglePanel)
+  }
+
+  private func liveCallSession() -> CodexSession {
+    CodexSession(prompt: settings.liveCallPrompt, model: settings.model, webSearch: false)
+  }
+
+  private func warmLiveSessionIfNeeded() {
+    guard !settings.api, liveCall.isActive, warmLiveCodex == nil, !codexIsLiveSession else { return }
+    warmLiveCodex = liveCallSession()
+  }
+
+  @objc func toggleLiveCallAction() {
+    toggleLiveCall()
+  }
+
+  @objc func answerLiveCallAction() {
+    answerLiveCall()
+  }
+
+  func toggleLiveCall() {
+    if liveCall.isActive {
+      stopLiveCall()
+      return
+    }
+    guard configured, prefs?.isVisible != true else {
+      preferences()
+      return
+    }
+    guard !audioActive, !collecting, regionPicker == nil, research?.dictating != true else { return }
+    setup.refreshAccess()
+    guard setup.screenAllowed else {
+      preferences()
+      return
+    }
+    let context = settings.researchFolders.map(\.name).joined(separator: ", ")
+    liveCall.start(
+      bundleID: settings.source,
+      language: settings.liveCallLanguage,
+      contextTitle: context.isEmpty ? nil : context)
+  }
+
+  func stopLiveCall() {
+    warmLiveCodex?.cancel()
+    warmLiveCodex = nil
+    if !busy && liveCodexRunToken != nil {
+      codex?.cancel()
+      codex = nil
+      liveCodexRunToken = nil
+    }
+    liveCall.stop()
+    syncFloatingPill()
+  }
+
+  func answerLiveCall() {
+    guard liveCall.isRunningAudio else { return }
+    guard configured, prefs?.isVisible != true else {
+      preferences()
+      return
+    }
+    guard !audioActive, !collecting, regionPicker == nil, research?.dictating != true else { return }
+    guard let promptText = liveCall.consumePromptForAnswer() else { return }
+    if busy { stopWork() }
+    quickInFront = true
+    activePane = "quick"
+    panel.present()
+    syncFloatingPill()
+
+    let snippet = promptText
+      .replacingOccurrences(of: "[Earlier in call]\n", with: "")
+      .components(separatedBy: "[Latest spoken]\n").last ?? promptText
+    startLiveCallRequest(
+      display: snippet, modelPrompt: promptText, runToken: liveCall.sessionToken)
+  }
+
+  private func startLiveCallRequest(display: String, modelPrompt: String, runToken: UUID) {
+    stoppedPrompt = ""
+    stoppedPromptIsLive = false
+    stoppedLiveRunToken = nil
+    problem = nil
+    pendingConsumesDraftImages = false
+    pendingLiveTurn = PendingLiveTurn(runToken: runToken, modelPrompt: modelPrompt)
+
+    let original = Question.text(display)
+    let modelQuestion = Question.text(modelPrompt)
+    pendingQuestion = original
+    pendingText = display
+    busy = true
+    status = "Thinking…"
+    text = ""
+    isStreamingQuick = true
+    publishPanel(bumpQuickRevision: true)
+    menu()
+
+    let id = generation
+    let fastEffort: ReasoningEffort = settings.effort == .minimal ? .minimal : .low
+    if !settings.api {
+      if codex == nil || liveCodexRunToken != runToken {
+        codex?.cancel()
+        if let warm = warmLiveCodex {
+          codex = warm
+          warmLiveCodex = nil
+        } else {
+          codex = liveCallSession()
+        }
+        liveCodexRunToken = runToken
+      }
+    }
+    let promptOverride = settings.api ? settings.liveCallPrompt : nil
+    job = Task {
+      do {
+        try await send(
+          modelQuestion, id, original: original, effortOverride: fastEffort,
+          promptOverride: promptOverride, includeHistory: false)
+      } catch {
+        finish(id, error: error)
+      }
+    }
+  }
+
+  private func setLiveLanguage(_ lang: LiveLanguage) {
+    guard settings.liveCallLanguage != lang else { return }
+    var updated = settings
+    updated.liveLanguage = lang
+    try? updated.save(key: "")
+    settings = updated
+    liveCall.switchLanguage(lang)
+    syncFloatingPill()
+    settingsController?.refresh()
+  }
+
+  private func toggleAlwaysShowFloatingBar() {
+    var updated = settings
+    updated.floatingBar = settings.floatingBarMode == .always ? .liveCall : .always
+    try? updated.save(key: "")
+    settings = updated
+    syncFloatingPill()
+    settingsController?.refresh()
   }
 
   func configureUpdaterCallbacks() {
@@ -326,11 +532,13 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
     setup.changed = { [weak self] in
       self?.menu()
       self?.publishPanel()
+      self?.syncFloatingPill()
       self?.settingsController?.refresh()
     }
     courseIndex.onChange = { [weak self] in
       self?.settingsController?.refresh()
     }
+    configureLiveCall()
     #if SETUP_CHECK
       runSetupChecks()
       return
@@ -340,6 +548,7 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
       setup.refreshAccess()
       menu()
       publishPanel()
+      syncFloatingPill()
       if !CommandLine.arguments.contains("--demo") {
         configureUpdaterCallbacks()
         updater.startIfEligible()
@@ -402,6 +611,7 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
       self?.dismissQuickChooser()
       self?.research?.dismissChooser()
       self?.research?.cancelMic()
+      self?.syncFloatingPill()
       guard let self, self.item == nil, self.audio != nil || self.recording else { return }
       self.cancelRecording()
     }
@@ -425,6 +635,8 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
   }
 
   func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+    let warm = warmLiveCodex
+    stopLiveCall()
     endResearch(animated: false)
     courseIndex.shutdown()
     let quick = codex
@@ -433,6 +645,7 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
     panelBridge.shutdown()
     var tasks = Array(Research.closing.values)
     if let quick { tasks.append(Task { await quick.waitForShutdown() }) }
+    if let warm { tasks.append(Task { await warm.waitForShutdown() }) }
     guard !tasks.isEmpty else { return .terminateNow }
     Task {
       for task in tasks { await task.value }
@@ -442,6 +655,7 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
   }
 
   func applicationWillTerminate(_ notification: Notification) {
+    stopLiveCall()
     endResearch(animated: false)
     courseIndex.shutdown()
     setup.shortcuts.stop()
@@ -538,6 +752,12 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
     case "quick.recordCall":
       voice()
       return true
+    case "quick.toggleLiveCall":
+      toggleLiveCall()
+      return true
+    case "quick.answerLiveCall":
+      answerLiveCall()
+      return true
     case "quick.removeDraftImage":
       guard !busy, let index = draftPages.firstIndex(where: { $0.id == command.key }) else {
         return false
@@ -558,6 +778,8 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
     case "quick.editStopped":
       editStopped()
       return true
+    case "quick.resendStopped":
+      return resendStopped(command.text ?? "")
     case "quick.messageAction":
       guard let revision = command.revision, revision == quickRevision,
         let index = command.index, let action = command.action
@@ -652,9 +874,14 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
     case .collectPage: collectPage()
     case .askRegion: selectRegion()
     case .askCall:
+      if liveCall.isActive {
+        answerLiveCall()
+        return
+      }
       let before = generation
       voice()
       if generation != before && preparingAudio && !dictating { heldGeneration = generation }
+    case .toggleLiveCall: toggleLiveCall()
     case .toggleAnswer: toggle()
     default: break
     }
@@ -692,9 +919,16 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
   func apply(_ newValue: Settings) {
     let changedProtection = settings.extraCaptureProtection != newValue.extraCaptureProtection
     let changedMenuIcon = (settings.menuIcon ?? .always) != (newValue.menuIcon ?? .always)
+    let changedLiveLanguage = settings.liveCallLanguage != newValue.liveCallLanguage
+    let changedSource = settings.source != newValue.source
+    let changedModelOrPrompt =
+      settings.api != newValue.api || settings.codexModel != newValue.codexModel
+      || settings.instructions != newValue.instructions
     var prior = settings
     prior.extraCaptureProtection = newValue.extraCaptureProtection
     prior.menuIcon = newValue.menuIcon
+    prior.floatingBar = newValue.floatingBar
+    prior.liveLanguage = newValue.liveLanguage
     prior.codexEffort = newValue.codexEffort
     prior.webSearch = newValue.webSearch
     prior.researchFolders = newValue.researchFolders
@@ -722,10 +956,32 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
       panel.orderOut(nil)
       (panel.contentView as? CaptureShield)?.setExtraCaptureProtection(
         newValue.extraCaptureProtection)
+      floatingPill.setExtraCaptureProtection(newValue.extraCaptureProtection)
+    }
+    if changedModelOrPrompt {
+      warmLiveCodex?.cancel()
+      warmLiveCodex = nil
+      if codexIsLiveSession {
+        codex?.cancel()
+        codex = nil
+        liveCodexRunToken = nil
+      }
+      if liveCall.isActive { warmLiveSessionIfNeeded() }
+    }
+    if liveCall.isActive {
+      if changedSource {
+        let context = newValue.researchFolders.map(\.name).joined(separator: ", ")
+        liveCall.switchSource(
+          bundleID: newValue.source, language: newValue.liveCallLanguage,
+          contextTitle: context.isEmpty ? nil : context)
+      } else if changedLiveLanguage {
+        liveCall.switchLanguage(newValue.liveCallLanguage)
+      }
     }
     if changedProtection || changedMenuIcon { menu() }
     setup.retry()
     publishPanel()
+    syncFloatingPill()
     if !panel.isVisible { NSApp.deactivate() }
   }
 
@@ -763,6 +1019,7 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
     } else {
       let controller = SettingsController(
         settings: settings, setup: setup, updater: updater,
+        modelStore: liveCall.modelStore,
         extraCaptureProtection: settings.extraCaptureProtection,
         initialTab: initialTab, mode: mode, onboardingStep: onboardingStep,
         probeScreenCaptureOnAppear: probeScreenCapture, indexManager: courseIndex)
@@ -777,6 +1034,11 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
       }
       controller.onRelaunch = { [weak self] in
         self?.relaunchHandler()
+      }
+      controller.onClearLiveModels = { [weak self] in
+        guard let self else { return }
+        if self.liveCall.isActive { self.stopLiveCall() }
+        try self.liveCall.modelStore.removeAllModels()
       }
       controller.onClose = { [weak self] in
         self?.settingsController?.shutdown()
@@ -795,6 +1057,7 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
     } else {
       panel.present()
     }
+    syncFloatingPill()
   }
 
   // MARK: - Images & Paste
@@ -1007,7 +1270,8 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
     guard research != nil || closingResearchSnapshot != nil else { return }
     if animated && research == nil && closingResearchSnapshot != nil { return }
     let activePages: [Data] =
-      isStreamingQuick ? (pendingQuestion?.images ?? draftImages) : []
+      isStreamingQuick
+      ? (pendingQuestion?.images ?? (pendingConsumesDraftImages ? draftImages : [])) : []
     let retainedImages = Set(
       history.flatMap { $0.question.images } + activePages + draftImages
         + (research?.retainedImages ?? []))
@@ -1075,6 +1339,8 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
   private func resetConversation() {
     stoppedPrompt = ""
+    stoppedPromptIsLive = false
+    stoppedLiveRunToken = nil
     stopWork()
     history = []
     sourceRevision = UUID()
@@ -1094,11 +1360,15 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
     if importing { cancelImport(); return }
     if let index = regenerating { job?.cancel(); endRegeneration(at: index); return }
     sourceRevision = UUID()
-    if let pendingQuestion { draftImages = pendingQuestion.images }
+    if pendingConsumesDraftImages, let pendingQuestion { draftImages = pendingQuestion.images }
     stoppedPrompt = pendingCapture ? "" : pendingText
-    if !draftImages.isEmpty && !stoppedPrompt.isEmpty {
+    stoppedPromptIsLive = pendingLiveTurn != nil
+    stoppedLiveRunToken = pendingLiveTurn?.runToken
+    if pendingConsumesDraftImages && !draftImages.isEmpty && !stoppedPrompt.isEmpty {
       draft = [stoppedPrompt, draft].filter { !$0.isEmpty }.joined(separator: " ")
       stoppedPrompt = ""
+      stoppedPromptIsLive = false
+      stoppedLiveRunToken = nil
     }
     stopWork()
     pendingText = ""
@@ -1115,10 +1385,37 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
   }
 
   func editStopped() {
-    guard !collecting else { return }
+    guard !collecting, !stoppedPrompt.isEmpty else { return }
+    // Never overwrite an unrelated Quick draft or mix stopped call text with unsent images.
+    guard draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && draftImages.isEmpty else {
+      return
+    }
     draft = stoppedPrompt
     stoppedPrompt = ""
+    stoppedPromptIsLive = false
+    stoppedLiveRunToken = nil
     publishPanel()
+  }
+
+  @discardableResult func resendStopped(_ editedText: String) -> Bool {
+    guard !collecting, !busy, regionPicker == nil, !audioActive else { return false }
+    let trimmed = editedText.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty else { return false }
+    guard configured, prefs?.isVisible != true else {
+      preferences()
+      return false
+    }
+    let wasLive = stoppedPromptIsLive
+    let runToken = stoppedLiveRunToken ?? liveCall.sessionToken
+    stoppedPrompt = ""
+    stoppedPromptIsLive = false
+    stoppedLiveRunToken = nil
+    if wasLive {
+      startLiveCallRequest(display: trimmed, modelPrompt: trimmed, runToken: runToken)
+    } else {
+      submitQuestion(trimmed, usesDraftImages: false)
+    }
+    return true
   }
 
   private func cancelImport() {
@@ -1133,9 +1430,15 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
   }
 
   private func interruptedTurn() {
-    if let pendingQuestion { draftImages = pendingQuestion.images }
-    if !pendingText.isEmpty && !pendingCapture {
-      draft = draft.isEmpty ? pendingText : pendingText + " " + draft
+    if pendingConsumesDraftImages {
+      if let pendingQuestion { draftImages = pendingQuestion.images }
+      if !pendingText.isEmpty && !pendingCapture {
+        draft = draft.isEmpty ? pendingText : pendingText + " " + draft
+      }
+    } else if !pendingText.isEmpty && !pendingCapture {
+      stoppedPrompt = pendingText
+      stoppedPromptIsLive = pendingLiveTurn != nil
+      stoppedLiveRunToken = pendingLiveTurn?.runToken
     }
     if pendingQuestion != nil || !pendingText.isEmpty { sourceRevision = UUID() }
     text = history.last?.answer ?? ""
@@ -1199,6 +1502,9 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
     audio = nil
     codex?.cancel()
     codex = nil
+    liveCodexRunToken = nil
+    pendingConsumesDraftImages = true
+    pendingLiveTurn = nil
     window = nil
     busy = false
     recording = false
@@ -1219,8 +1525,12 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
     if error != nil {
       codex?.cancel()
       codex = nil
+      liveCodexRunToken = nil
       interruptedTurn()
     }
+    let clearDraftImages = pendingConsumesDraftImages
+    pendingConsumesDraftImages = true
+    pendingLiveTurn = nil
     captures.forEach { $0.cancel() }
     captures = []
     pendingQuestion = nil
@@ -1235,7 +1545,7 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
     isStreamingQuick = false
     status = error == nil ? "Ready" : "Could not get an answer"
     problem = error?.localizedDescription
-    if error == nil { draftImages = [] }
+    if error == nil && clearDraftImages { draftImages = [] }
     menu()
     publishPanel(bumpQuickRevision: true)
   }
@@ -1453,6 +1763,7 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
   @objc private func suspendCapture() {
     setup.shortcuts.resetHeldKeys()
     cancelSelectionAndPages()
+    liveCall.pauseIfListening()
   }
 
   private func cancelSelectionAndPages() {
@@ -1568,8 +1879,10 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
         isStreamingQuick = true
         // Keep commands sent during capture valid for this same turn.
         publishPanel()
-        if !settings.api && codex == nil {
+        if !settings.api && (codex == nil || codexIsLiveSession) {
+          codex?.cancel()
           codex = answerSession()
+          liveCodexRunToken = nil
           let (input, caption) = codexInput(question, after: history)
           try await send(input, id, imageInstruction: caption, original: question)
         } else {
@@ -1585,6 +1898,10 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
   }
 
   @objc func voice() {
+    if liveCall.isActive {
+      answerLiveCall()
+      return
+    }
     guard !collecting, regionPicker == nil else { return }
     guard !dictating, research?.dictating != true else { return }
     guard configured, prefs?.isVisible != true else {
@@ -1753,9 +2070,10 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
           let words = try await transcribe(clip, client: client)
           try Task.checkCancellation()
           guard generation == id else { return }
-          if !history.isEmpty || codex?.webSearch != settings.searchEnabled {
+          if !history.isEmpty || codex?.webSearch != settings.searchEnabled || codexIsLiveSession {
             codex?.cancel()
             codex = settings.api ? nil : answerSession()
+            liveCodexRunToken = nil
           }
           history = []
           sourceRevision = UUID()
@@ -1839,6 +2157,11 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return true
       }
       pendingQuestion = .combined(pendingText, images: current.images)
+      if var liveTurn = pendingLiveTurn {
+        liveTurn.modelPrompt = [liveTurn.modelPrompt, question]
+          .filter { !$0.isEmpty }.joined(separator: "\n")
+        pendingLiveTurn = liveTurn
+      }
       if codex?.steer(question) == true {
         text = ""
         status = "Thinking…"
@@ -1856,13 +2179,21 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
   private func restartWithClarification() {
     guard let current = pendingQuestion else { return }
     let caption = pendingText
-    draftImages = current.images
+    if let liveTurn = pendingLiveTurn {
+      stopWork()
+      startLiveCallRequest(
+        display: caption, modelPrompt: liveTurn.modelPrompt, runToken: liveTurn.runToken)
+      return
+    }
+    let consumesDraft = pendingConsumesDraftImages
+    if consumesDraft { draftImages = current.images }
     stopWork()
-    submitQuestion(caption)
+    submitQuestion(caption, usesDraftImages: consumesDraft)
   }
 
-  private func submitQuestion(_ question: String) {
-    let original = Question.combined(question, images: draftImages)
+  private func submitQuestion(_ question: String, usesDraftImages: Bool = true) {
+    let original = Question.combined(question, images: usesDraftImages ? draftImages : [])
+    pendingConsumesDraftImages = usesDraftImages
     pendingQuestion = original
     pendingText = question
     problem = nil
@@ -1875,9 +2206,10 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
     let id = generation
     var input = original
     var instruction: String?
-    if let session = codex, session.webSearch != settings.searchEnabled {
+    if let session = codex, session.webSearch != settings.searchEnabled || codexIsLiveSession {
       session.cancel()
       codex = nil
+      liveCodexRunToken = nil
     }
     if !settings.api && codex == nil {
       codex = answerSession()
@@ -1937,6 +2269,7 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
       if let research, index <= research.anchor { sourceRevision = UUID() }
       codex?.cancel()
       codex = nil
+      liveCodexRunToken = nil
       problem = nil
       text = history.last?.answer ?? ""
       isStreamingQuick = false
@@ -1990,6 +2323,7 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if let research, index <= research.anchor { sourceRevision = UUID() }
         codex?.cancel()
         codex = replacement
+        liveCodexRunToken = nil
         endRegeneration(at: index)
       } catch {
         guard generation == id else { return }
@@ -2020,12 +2354,15 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
   private func send(
     _ question: Question, _ id: UUID, imageInstruction: String? = nil, original: Question? = nil,
-    client: HTTPProvider? = nil
+    client: HTTPProvider? = nil, effortOverride: ReasoningEffort? = nil,
+    promptOverride: String? = nil, includeHistory: Bool = true
   ) async throws {
     try Task.checkCancellation()
     guard generation == id else { return }
-    try Question.validateImages(
-      history.flatMap { $0.question.images } + (original ?? question).images)
+    let imagesToValidate =
+      (includeHistory ? history.flatMap { $0.question.images } : [])
+      + (original ?? question).images
+    try Question.validateImages(imagesToValidate)
     pendingQuestion = original ?? question
     if openWhenReady {
       openWhenReady = false
@@ -2047,7 +2384,7 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
     if let codex {
       do {
         try await codex.answer(
-          question, imageInstruction: imageInstruction, effort: settings.effort,
+          question, imageInstruction: imageInstruction, effort: effortOverride ?? settings.effort,
           onSearch: searchStarted(id), onText: receive)
       } catch is CodexSession.SteerRejected {
         guard id == generation, !Task.isCancelled else { return }
@@ -2058,7 +2395,8 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
     } else if settings.api {
       let api = try client ?? apiProvider(settings)
       context = try await api.answer(
-        question, prompt: settings.prompt, history: history, onText: receive)
+        question, prompt: promptOverride ?? settings.prompt,
+        history: includeHistory ? history : [], onText: receive)
     } else {
       throw AssistantError("Choose a model in Settings.")
     }

@@ -76,6 +76,10 @@ export interface QuickState {
   collecting: boolean;
   sendingPages: boolean;
   callShortcut: string;
+  liveCallShortcut: string;
+  liveCallActive: boolean;
+  liveCallTimer: string;
+  liveCallHasSpeech: boolean;
   providerLabel: string;
   modelLabel: string;
   effortLabel: string;
@@ -188,12 +192,15 @@ export type PanelCommand =
   | { type: 'quick.capture' }
   | { type: 'quick.paste' }
   | { type: 'quick.recordCall' }
+  | { type: 'quick.toggleLiveCall' }
+  | { type: 'quick.answerLiveCall' }
   | { type: 'quick.removeDraftImage'; key: string }
   | { type: 'quick.dictate' }
   | { type: 'quick.stopRecording' }
   | { type: 'quick.sendDictation' }
   | { type: 'quick.copyStopped' }
   | { type: 'quick.editStopped' }
+  | { type: 'quick.resendStopped'; text: string }
   | {
       type: 'quick.messageAction';
       revision: number;
@@ -230,7 +237,9 @@ export type ScreenCaptureStatus = 'idle' | 'confirming' | 'needsConfirmation' | 
 export type MicAccessStatus = 'allowed' | 'notDetermined' | 'denied';
 export type ReasoningEffort = 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
 export type MenuIconVisibility = 'always' | 'outsideZoom' | 'never';
-export type ShortcutName = 'askScreen' | 'collectPage' | 'askRegion' | 'askCall' | 'toggleAnswer';
+export type FloatingBarMode = 'liveCall' | 'always';
+export type LiveLanguage = 'auto' | 'en' | 'ru' | 'uk';
+export type ShortcutName = 'askScreen' | 'collectPage' | 'askRegion' | 'askCall' | 'toggleLiveCall' | 'toggleAnswer';
 export type CallSourceId = string; // 'system' (All system audio) or an app bundle identifier
 
 export interface AudioSourceOption {
@@ -260,6 +269,8 @@ export interface SettingsDraft {
   instructions: string;
   extraCaptureProtection: boolean;
   menuIcon: MenuIconVisibility;
+  floatingBar: FloatingBarMode;
+  liveLanguage: LiveLanguage;
   researchFolders: CourseFolderItem[];
 }
 
@@ -287,6 +298,8 @@ export interface SettingsState {
   canCheckForUpdates: boolean;
   automaticUpdateChecks: boolean;
   availableUpdateVersion: string | null;
+  liveModelsReady: boolean;
+  liveModelsBytes: number;
   availableEfforts: ReasoningEffort[];
   effortsLoading: boolean;
   catalogError: string | null;
@@ -322,6 +335,7 @@ export type SettingsCommand =
   | { type: 'requestMicAccess' }
   | { type: 'relaunchApp' }
   | { type: 'checkForUpdates' }
+  | { type: 'clearLiveModels' }
   | { type: 'save'; apiKeyInput: string; requestAccess: boolean }
   | { type: 'quitApp' };
 
