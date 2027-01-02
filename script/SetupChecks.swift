@@ -818,7 +818,7 @@ extension Assistant {
   func runSetupChecks() {
     precondition(Bundle.main.bundleIdentifier == "com.greatlove.slipglass.qa.setup")
     let expectedVersion =
-      Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.7.2"
+      Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.7.3"
     let directory = Bundle.main.bundleURL.deletingLastPathComponent()
     UserDefaults.standard.removePersistentDomain(forName: "com.greatlove.slipglass.qa.setup")
     settings = Settings()

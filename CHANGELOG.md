@@ -2,6 +2,14 @@
 
 All notable changes to Slipglass are documented in this file.
 
+## [0.7.3]
+
+- Removed Zoom Mode and switched Slipglass to macOS window sharing protection by default so the overlay stays visible on your own screen during screen sharing.
+- Kept the protected video mask as an opt-in Extra capture protection toggle in Settings → Sharing (off by default).
+- Updating from an open Settings window now reopens Settings → Overview on relaunch; updates triggered outside Settings relaunch quietly in the menu bar.
+- Settings → Overview hides Screen & System Audio and Microphone rows once access is granted, and surfaces Confirm Access automatically if macOS declines direct capture.
+- Streamlined two-step onboarding (Permissions → Answers) with cleaner, shorter copy.
+
 ## [0.7.2]
 
 - Redesigned dictation in Quick and Research as a single-row inline composer bar with a live scrolling dotted audio waveform, Cancel (`✕`), Stop to draft (`■`), and Transcribe & Send (`↑`).

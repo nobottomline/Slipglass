@@ -110,7 +110,7 @@ extension Assistant {
       add("Show Recording", #selector(preferences))
     }
     let version =
-      Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.7.2"
+      Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.7.3"
     menu.addItem(withTitle: "Slipglass \(version)", action: nil, keyEquivalent: "")
     menu.addItem(
       withTitle: "Quit", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")

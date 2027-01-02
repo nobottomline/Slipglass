@@ -690,7 +690,7 @@ struct SettingsCommandEnvelope: Decodable {
       currentSource: draft.source, storedName: draft.sourceName
     ).map { AudioSourceOptionPayload(id: $0.id, label: $0.label) }
     let appVersion =
-      Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.7.2"
+      Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.7.3"
     let appBuild =
       Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""
 
