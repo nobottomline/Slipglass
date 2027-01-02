@@ -21,29 +21,31 @@ import { Tooltip } from '../components/ui/tooltip'
 import { sendSettings } from '../lib/bridge'
 import { cn } from '../lib/cn'
 import { useSyncedText } from '../lib/hooks'
-import { MicAccess, ScreenAccess } from './access'
+import { isScreenReady, MicAccess, ScreenAccess } from './access'
 import { Field, Group, Note, Row } from './parts'
 import { choose, openTab, write } from './store'
 
 const slot = (state: SettingsState, name: ShortcutName) => state.shortcuts.find(item => item.name === name)
 
 const SCREEN = {
-  allowed: 'Screenshots and call audio from any app',
-  waiting: 'Enable in System Settings and choose Quit & Reopen — Settings will reopen here.',
-  ask: 'Capture your screen and record any call or browser audio',
+  allowed: 'Ready',
+  waiting: 'Enable in System Settings, then Quit & Reopen.',
+  ask: 'Screenshots and call audio',
 }
 
 export function Overview({ state, unsaved, onAccess }: { state: SettingsState; unsaved: boolean; onAccess: () => void }) {
   const { draft, codexInstalled } = state
   const ask = slot(state, 'askScreen')
   const conflict = !ask?.label || ask.unavailable
+  const needsScreen = !isScreenReady(state)
+  const needsMic = state.micStatus !== 'allowed'
   return <div className="space-y-3">
     <Group className="flex items-center gap-4 py-3.5">
       <div className="min-w-0 flex-1">
         <h2 className="text-lg font-[620] tracking-[-0.01em]">Ask about your screen</h2>
         <p className={cn('mt-0.5 text-sm text-pretty', conflict ? 'text-warn' : 'text-soft')}>
-          {conflict ? ask?.label ? 'Another app uses this shortcut. Choose a different one.' : 'Choose a shortcut to capture your screen.'
-            : 'Press the shortcut to test it. Close Settings to take a screenshot.'}
+          {conflict ? ask?.label ? 'Another app uses this shortcut.' : 'Choose a shortcut to capture.'
+            : 'Press to test, or close Settings to capture.'}
         </p>
       </div>
       <Tooltip label="Change shortcut">
@@ -57,8 +59,8 @@ export function Overview({ state, unsaved, onAccess }: { state: SettingsState; u
       </Tooltip>
     </Group>
     <Group>
-      <ScreenAccess state={state} copy={SCREEN} unsaved={unsaved} onRequest={onAccess} />
-      <MicAccess state={state} unsaved={unsaved} />
+      {needsScreen && <ScreenAccess state={state} copy={SCREEN} unsaved={unsaved} onRequest={onAccess} />}
+      {needsMic && <MicAccess state={state} unsaved={unsaved} />}
       <Row icon={Sparkles} title="Model" tone={!draft.api && !codexInstalled ? 'warn' : undefined}
         detail={<span className="block truncate">{draft.api ? `${state.providerDisplay} · ${draft.apiModel || 'No model'}`
           : codexInstalled ? `Codex · ${draft.codexModel}` : 'Codex CLI not found'}</span>}>
@@ -106,7 +108,7 @@ function CodexFields({ state }: { state: SettingsState }) {
       {effortsLoading && <Spinner className="text-faint" />}
     </Field>
     <Row title="Web search" htmlFor="web-search" detail={draft.webSearch
-      ? 'Quick and Research can search the web, even with a folder open.' : 'Off in Quick and Research'}>
+      ? 'Quick and Research can search the web' : 'Off'}>
       <Switch id="web-search" checked={draft.webSearch} onCheckedChange={webSearch => choose({ webSearch })} />
     </Row>
   </Group>
@@ -142,7 +144,7 @@ function ApiFields({ state, apiKey, onApiKey }: { state: SettingsState; apiKey: 
         <Input id="api-model" value={model} placeholder="Model ID" onChange={event => setModel(event.target.value)} />
       </Field>
     </Group>
-    <Note>Quick and Research share this model. Research needs tool calling.</Note>
+    <Note>Shared by Quick and Research. Research requires tool calling.</Note>
   </>
 }
 
@@ -327,10 +329,10 @@ export function Sharing({ state }: { state: SettingsState }) {
           onCheckedChange={extraCaptureProtection => choose({ extraCaptureProtection })} />
       </Row>
       <p className="-mt-1 min-h-[42px] pb-2.5 pl-[29px] text-sm text-pretty text-soft">{draft.extraCaptureProtection
-        ? 'Adds a protected video mask. May hide Slipglass on your own screen while sharing or recording.'
-        : 'Off by default. Uses macOS window sharing protection so Slipglass stays visible on your screen.'}</p>
+        ? 'Video mask active. Turn off if Slipglass disappears on your screen during sharing.'
+        : 'Video mask for stricter blocking. Can hide Slipglass on your screen during sharing.'}</p>
     </Group>
-    <Note>In Zoom, turn on “Use Mac System Picker for screen sharing”. Depending on the app and macOS version, full-screen sharing or recording (⌘⇧5) can still capture the panel — check from another device first.</Note>
+    <Note>In Zoom, enable “Use Mac System Picker”. Full-screen sharing or ⌘⇧5 can still capture the panel — verify from another device.</Note>
     <Group>
       <Row icon={PanelTop} title="Menu bar icon" detail={draft.menuIcon === 'always' ? undefined : 'Open Settings from the panel or Applications'}>
         <Select<MenuIconVisibility> label="Menu bar icon" testId="menu-icon" value={draft.menuIcon}

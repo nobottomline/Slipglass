@@ -214,6 +214,8 @@ extension Assistant {
   private func checkGentleUpdates(
     expectedVersion: String,
     setMockScreen: (Bool) -> Void,
+    setMockMic: (SetupStatus.MicAccess) -> Void,
+    export: @MainActor (NSWindow, String) async throws -> Void,
     check: (Bool, String) throws -> Void
   ) async throws {
     configureUpdaterCallbacks()
@@ -341,11 +343,157 @@ extension Assistant {
       updater.availableUpdateVersion == "0.9.0"
         && item?.menu?.items.contains(where: { $0.title == "Update Available (0.9.0)…" }) == true,
       "install-on-quit update stays surfaced after background update cycle finishes")
+    // Post-update relaunch reopens Settings on Overview only when Settings was already visible.
+    UserDefaults.standard.removeObject(forKey: Self.reopenAfterUpdateKey)
+    updater.willRelaunchForUpdate()
+    try check(
+      UserDefaults.standard.string(forKey: Self.reopenAfterUpdateKey) == "overview",
+      "update relaunch records Overview reopen when Settings is visible")
+    UserDefaults.standard.removeObject(forKey: Self.reopenAfterUpdateKey)
+
+    // Overview hides permission rows once granted so steady-state Settings stays uncluttered,
+    // including fresh-launch .idle capture state, while keeping Screen shown if direct capture needs confirmation.
+    setMockScreen(true)
+    setMockMic(.allowed)
+    setup.screenCaptureStatus = .idle
+    setup.refreshAccess()
+    settingsCtrl2.refresh()
+    try await waitWeb(
+      settingsWeb2,
+      """
+      return !document.querySelector('[data-testid="screen-access"]')
+        && !document.querySelector('[data-testid="mic-access"]')
+        && !!document.querySelector('[data-testid="updates"]');
+      """)
+    settingsWin2.appearance = NSAppearance(named: .aqua)
+    await Task.yield()
+    try await export(settingsWin2, "setup-ready")
+    settingsWin2.appearance = NSAppearance(named: .darkAqua)
+    await Task.yield()
+    try await export(settingsWin2, "setup-ready-dark")
+    settingsWin2.appearance = NSAppearance(named: .aqua)
+    try check(true, "Overview hides Screen and Microphone rows once access is granted")
+
+    // If macOS declines direct capture while Screen Recording TCC is allowed, capture transitions
+    // from .idle to .needsConfirmation and Overview surfaces the Confirm Access action.
     settingsWin2.close()
+    let savedCapture = capture
+    let savedProbe = setup.probeCaptureAccess
+    defer {
+      capture = savedCapture
+      setup.probeCaptureAccess = savedProbe
+    }
+    capture = { _ in throw ScreenInput.directCaptureDeclined }
+    captureScreen(usingDraft: false)
+    for _ in 0..<40 where job != nil || setup.screenCaptureStatus != .needsConfirmation {
+      try await Task.sleep(for: .milliseconds(25))
+    }
+    capture = savedCapture
+    try check(
+      setup.screenCaptureStatus == .needsConfirmation
+        && problem == ScreenInput.directCaptureDeclined.errorDescription,
+      "declined direct capture moves status from .idle to .needsConfirmation")
+    panel.orderOut(nil)
+    clearChat()
+    preferences()
+    guard let confirmWin = prefs, let confirmCtrl = settingsController else {
+      throw CocoaError(.coderInvalidValue)
+    }
+    try await waitWeb(
+      confirmCtrl.web,
+      """
+      const screenRow = document.querySelector('[data-testid="screen-access"]');
+      return !!screenRow
+        && screenRow.textContent.includes('Confirm Access')
+        && !document.querySelector('[data-testid="mic-access"]');
+      """)
+    try check(true, "Overview surfaces Screen row with Confirm Access after declined direct capture")
+    confirmWin.close()
+
+    // Verify startup routing for post-update reopen, including when both update and permission flags are set.
+    let savedOnboardingDone = UserDefaults.standard.bool(forKey: Self.onboardingCompletedKey)
+    defer {
+      if savedOnboardingDone {
+        UserDefaults.standard.set(true, forKey: Self.onboardingCompletedKey)
+      } else {
+        UserDefaults.standard.removeObject(forKey: Self.onboardingCompletedKey)
+      }
+      UserDefaults.standard.removeObject(forKey: Self.reopenAfterPermissionKey)
+      UserDefaults.standard.removeObject(forKey: Self.reopenAfterUpdateKey)
+    }
+    var reopenProbeCount = 0
+    setup.probeCaptureAccess = {
+      reopenProbeCount += 1
+      return false
+    }
+    setup.screenCaptureStatus = .idle
+    setup.refreshAccess()
+    UserDefaults.standard.removeObject(forKey: Self.onboardingCompletedKey)
+    UserDefaults.standard.set("onboarding", forKey: Self.reopenAfterPermissionKey)
+    UserDefaults.standard.set("overview", forKey: Self.reopenAfterUpdateKey)
+    openLaunchSettingsIfNeeded(forceActivate: false)
+    guard let reopenedWin = prefs, let reopenedCtrl = settingsController else {
+      throw CocoaError(.coderInvalidValue)
+    }
+    reopenedCtrl.screenCaptureProbeDelayMs = 20
+    try check(
+      !reopenedCtrl.isOnboarding
+        && UserDefaults.standard.string(forKey: Self.reopenAfterUpdateKey) == nil
+        && UserDefaults.standard.string(forKey: Self.reopenAfterPermissionKey) == nil,
+      "post-update reopen wins over onboarding permission restart flag and clears both flags")
+    try await waitWeb(
+      reopenedCtrl.web,
+      """
+      const screenRow = document.querySelector('[data-testid="screen-access"]');
+      return !!document.querySelector('[data-testid="updates"]')
+        && !document.querySelector('[data-testid="onboarding"]')
+        && !!screenRow && screenRow.textContent.includes('Confirm Access');
+      """)
+    try check(
+      reopenProbeCount == 1 && setup.screenCaptureStatus == .needsConfirmation,
+      "post-update reopen preserves screen capture probe when a permission restart flag was also pending")
+    reopenedWin.close()
+    setup.probeCaptureAccess = savedProbe
+    setup.screenCaptureStatus = .idle
+    setup.refreshAccess()
+
+    UserDefaults.standard.set(true, forKey: Self.onboardingCompletedKey)
+    UserDefaults.standard.removeObject(forKey: Self.reopenAfterUpdateKey)
+    openLaunchSettingsIfNeeded(forceActivate: false)
+    try check(
+      prefs == nil,
+      "steady-state launch without reopenAfterUpdate stays silent in the menu bar")
+
+    setMockScreen(false)
+    setMockMic(.denied)
+    setup.refreshAccess()
+    openLaunchSettingsIfNeeded(forceActivate: false)
+    guard let missingAccessWin = prefs, let missingAccessCtrl = settingsController else {
+      throw CocoaError(.coderInvalidValue)
+    }
+    try await waitWeb(
+      missingAccessCtrl.web,
+      """
+      return !document.querySelector('[data-testid="onboarding"]')
+        && !!document.querySelector('[data-testid="screen-access"]')
+        && !!document.querySelector('[data-testid="mic-access"]');
+      """)
+    try check(true, "launch without reopen flag still opens Overview when access is missing")
+    missingAccessWin.close()
+
+    UserDefaults.standard.set("overview", forKey: Self.reopenAfterUpdateKey)
+    updater.willRelaunchForUpdate()
+    try check(
+      UserDefaults.standard.string(forKey: Self.reopenAfterUpdateKey) == nil,
+      "update relaunch stays silent and clears stale flag when Settings is closed")
     openSettingsWindow(mode: "onboarding", initialTab: "overview", onboardingStep: "permissions")
     guard let stagedOnboardingWin = prefs, let stagedOnboardingCtrl = settingsController else {
       throw CocoaError(.coderInvalidValue)
     }
+    updater.willRelaunchForUpdate()
+    try check(
+      UserDefaults.standard.string(forKey: Self.reopenAfterUpdateKey) == nil,
+      "update relaunch does not record Settings reopen during onboarding")
     try check(
       !updater.shouldAllowBackgroundCheck() && updater.deferredBackgroundCheck,
       "staged install-on-quit update still records deferred background check during onboarding")
@@ -1136,6 +1284,15 @@ extension Assistant {
         try await waitWeb(
           onboardingWeb3,
           "return (document.querySelector('[data-testid=\"onboarding-step\"]')?.textContent ?? '').includes('2 of 2');")
+        if let step2Win = prefs {
+          step2Win.appearance = NSAppearance(named: .aqua)
+          await Task.yield()
+          try await export(step2Win, "onboarding-step2")
+          step2Win.appearance = NSAppearance(named: .darkAqua)
+          await Task.yield()
+          try await export(step2Win, "onboarding-step2-dark")
+          step2Win.appearance = NSAppearance(named: .aqua)
+        }
         try await waitWeb(
           onboardingWeb3,
           "return await webkit.messageHandlers.slipglassSettings.postMessage({type:'updateDraft',patch:{api:true,base:'https://example.org/v1',apiModel:'fixture'}});")
@@ -1156,6 +1313,8 @@ extension Assistant {
         try await checkGentleUpdates(
           expectedVersion: expectedVersion,
           setMockScreen: { mockScreen = $0 },
+          setMockMic: { mockMic = $0 },
+          export: export,
           check: check)
         preferences()
         guard let settingsWin2 = prefs, let settingsCtrl2 = settingsController else {

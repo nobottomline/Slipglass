@@ -7,6 +7,7 @@ import AppKit
 final class AppUpdater: NSObject {
   var shouldDeferBackgroundCheck: () -> Bool = { false }
   var onChange: (() -> Void)?
+  var onWillRelaunchForUpdate: (() -> Void)?
   private(set) var availableUpdateVersion: String?
   private(set) var deferredBackgroundCheck = false
   private var installOnQuitVersion: String?
@@ -137,6 +138,10 @@ final class AppUpdater: NSObject {
     clearAvailableUpdate()
   }
 
+  func willRelaunchForUpdate() {
+    onWillRelaunchForUpdate?()
+  }
+
   func finishUpdateCycle(isBackground: Bool, hadError: Bool) {
     if let queued = installOnQuitVersion {
       if isBackground {
@@ -238,6 +243,12 @@ final class AppUpdater: NSObject {
         self?.recordInstallOnQuitUpdate(version)
       }
       return false
+    }
+
+    nonisolated func updaterWillRelaunchApplication(_ updater: SPUUpdater) {
+      onMain { [weak self] in
+        self?.willRelaunchForUpdate()
+      }
     }
 
     nonisolated func updater(

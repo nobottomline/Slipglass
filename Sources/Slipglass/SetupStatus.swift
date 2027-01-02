@@ -100,6 +100,13 @@ final class SetupStatus: ObservableObject {
     changed?()
   }
 
+  func markScreenCaptureNeedsConfirmation() {
+    refreshAccess()
+    guard screenAllowed, screenCaptureStatus != .needsConfirmation else { return }
+    screenCaptureStatus = .needsConfirmation
+    changed?()
+  }
+
   func verifyScreenCapture() async -> Bool {
     refreshAccess()
     guard screenAllowed else { return false }

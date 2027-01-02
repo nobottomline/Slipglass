@@ -85,6 +85,7 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
   static let onboardingCompletedKey = "onboardingCompleted"
   static let reopenAfterPermissionKey = "reopenAfterPermissionRestart"
+  static let reopenAfterUpdateKey = "reopenAfterUpdate"
 
   var relaunchHandler: () -> Void = {
     let pid = ProcessInfo.processInfo.processIdentifier
@@ -255,11 +256,58 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
       self?.publishPanel()
       self?.settingsController?.refresh()
     }
+    updater.onWillRelaunchForUpdate = { [weak self] in
+      guard let self, self.prefs?.isVisible == true, self.settingsController?.isOnboarding != true
+      else {
+        UserDefaults.standard.removeObject(forKey: Self.reopenAfterUpdateKey)
+        return
+      }
+      UserDefaults.standard.set("overview", forKey: Self.reopenAfterUpdateKey)
+      UserDefaults.standard.synchronize()
+    }
   }
 
   func publishPanel(bumpQuickRevision: Bool = false, anchor: Int = -1) {
     panelBridge.publish(makePanelStatePayload(bumpQuickRevision: bumpQuickRevision, anchor: anchor))
     updater.retryDeferredBackgroundCheckIfNeeded()
+  }
+
+  func openLaunchSettingsIfNeeded(
+    defaults: UserDefaults = .standard, forceActivate: Bool = true
+  ) {
+    let reopenTarget = defaults.string(forKey: Self.reopenAfterPermissionKey)
+    if reopenTarget != nil {
+      defaults.removeObject(forKey: Self.reopenAfterPermissionKey)
+    }
+    let reopenAfterUpdate = defaults.string(forKey: Self.reopenAfterUpdateKey)
+    if reopenAfterUpdate != nil {
+      defaults.removeObject(forKey: Self.reopenAfterUpdateKey)
+    }
+    let onboardingDone = defaults.bool(forKey: Self.onboardingCompletedKey)
+    let onboardingStep =
+      (setup.screenReadyForOnboarding && setup.micStatus == .allowed)
+      ? "provider" : "permissions"
+    if let tab = reopenAfterUpdate {
+      openSettingsWindow(
+        mode: "settings", initialTab: tab, forceActivate: forceActivate,
+        probeScreenCapture: reopenTarget != nil)
+    } else if let target = reopenTarget {
+      if target == "onboarding" {
+        openSettingsWindow(
+          mode: "onboarding", initialTab: "overview", onboardingStep: onboardingStep,
+          forceActivate: forceActivate, probeScreenCapture: true)
+      } else {
+        openSettingsWindow(
+          mode: "settings", initialTab: target, forceActivate: forceActivate,
+          probeScreenCapture: true)
+      }
+    } else if !onboardingDone {
+      openSettingsWindow(
+        mode: "onboarding", initialTab: "overview", onboardingStep: onboardingStep,
+        forceActivate: forceActivate, probeScreenCapture: true)
+    } else if !configured || !setup.screenAllowed || !setup.unavailable.isEmpty {
+      openSettingsWindow(mode: "settings", initialTab: "overview", forceActivate: forceActivate)
+    }
   }
 
   // MARK: - Lifecycle
@@ -296,32 +344,7 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
         configureUpdaterCallbacks()
         updater.startIfEligible()
         courseIndex.syncConfiguredFolders(settings.researchFolders)
-        let defaults = UserDefaults.standard
-        let reopenTarget = defaults.string(forKey: Self.reopenAfterPermissionKey)
-        if reopenTarget != nil {
-          defaults.removeObject(forKey: Self.reopenAfterPermissionKey)
-        }
-        let onboardingDone = defaults.bool(forKey: Self.onboardingCompletedKey)
-        let onboardingStep =
-          (setup.screenReadyForOnboarding && setup.micStatus == .allowed)
-          ? "provider" : "permissions"
-        if let target = reopenTarget {
-          if target == "onboarding" {
-            openSettingsWindow(
-              mode: "onboarding", initialTab: "overview", onboardingStep: onboardingStep,
-              forceActivate: true, probeScreenCapture: true)
-          } else {
-            openSettingsWindow(
-              mode: "settings", initialTab: target, forceActivate: true,
-              probeScreenCapture: true)
-          }
-        } else if !onboardingDone {
-          openSettingsWindow(
-            mode: "onboarding", initialTab: "overview", onboardingStep: onboardingStep,
-            forceActivate: true, probeScreenCapture: true)
-        } else if !configured || !setup.screenAllowed || !setup.unavailable.isEmpty {
-          openSettingsWindow(mode: "settings", initialTab: "overview", forceActivate: true)
-        }
+        openLaunchSettingsIfNeeded()
       }
       NSWorkspace.shared.notificationCenter.addObserver(
         self, selector: #selector(refreshShortcuts), name: NSWorkspace.didWakeNotification,
@@ -1244,14 +1267,21 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
     let display = settings.display
     return Task {
       try Task.checkCancellation()
-      let data: Data
-      if let region {
-        data = try await regionCapture(region)
-      } else {
-        data = try await capture(display)
+      do {
+        let data: Data
+        if let region {
+          data = try await regionCapture(region)
+        } else {
+          data = try await capture(display)
+        }
+        setup.markScreenCaptureVerified()
+        return data
+      } catch {
+        if ScreenInput.isDirectCaptureDeclined(error) {
+          setup.markScreenCaptureNeedsConfirmation()
+        }
+        throw error
       }
-      setup.markScreenCaptureVerified()
-      return data
     }
   }
 
@@ -1632,8 +1662,15 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
       let source = settings.source
       audio = call
       start = { [weak self] in
-        try await call.start(bundleID: source)
-        self?.setup.markScreenCaptureVerified()
+        do {
+          try await call.start(bundleID: source)
+          self?.setup.markScreenCaptureVerified()
+        } catch {
+          if ScreenInput.isDirectCaptureDeclined(error) {
+            self?.setup.markScreenCaptureNeedsConfirmation()
+          }
+          throw error
+        }
       }
     }
     panel.present()

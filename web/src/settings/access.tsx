@@ -28,9 +28,12 @@ function Restart({ unsaved }: { unsaved: boolean }) {
 
 export interface ScreenCopy { allowed: string; waiting: string; ask: string }
 
+export const isScreenReady = (state: SettingsState) =>
+  state.screenAllowed && state.screenCaptureStatus !== 'confirming' && state.screenCaptureStatus !== 'needsConfirmation'
+
 const SCREEN_CONFIRM = {
-  confirming: 'Click Allow in the macOS prompt to finish direct screen and audio access.',
-  needsConfirmation: 'macOS needs one more confirmation for direct screen and audio capture.',
+  confirming: 'Click Allow in the macOS prompt.',
+  needsConfirmation: 'Confirm direct capture in the macOS prompt.',
 }
 
 export function ScreenAccess({ state, copy, unsaved, primary, onRequest }: {
@@ -43,7 +46,7 @@ export function ScreenAccess({ state, copy, unsaved, primary, onRequest }: {
   const waiting = state.screenRequested && !state.screenAllowed
   const confirming = state.screenAllowed && state.screenCaptureStatus === 'confirming'
   const needsConfirm = state.screenAllowed && state.screenCaptureStatus === 'needsConfirmation'
-  const ready = state.screenAllowed && !confirming && !needsConfirm
+  const ready = isScreenReady(state)
   const detail = ready ? copy.allowed
     : confirming ? SCREEN_CONFIRM.confirming
     : needsConfirm ? SCREEN_CONFIRM.needsConfirmation
@@ -66,9 +69,9 @@ export function ScreenAccess({ state, copy, unsaved, primary, onRequest }: {
 }
 
 const MIC = {
-  allowed: 'Voice dictation is ready in Quick and Research',
-  denied: 'Allow Microphone for Slipglass in System Settings',
-  notDetermined: 'Dictate follow-up questions in Quick and Research',
+  allowed: 'Ready',
+  denied: 'Enable in System Settings.',
+  notDetermined: 'Voice dictation',
 }
 
 export function MicAccess({ state: { micStatus }, unsaved, primary }: {

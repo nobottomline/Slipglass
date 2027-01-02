@@ -570,7 +570,13 @@ Preserve every trust boundary and desktop invariant:
   Extra capture protection; checks deferred during onboarding,
   recording, or region selection are retried once that state clears. Manual
   checks and clicks on the update indicator activate the accessory app so
-  Sparkle's update sheet appears in front. `script/release.sh` packages a
+  Sparkle's update sheet appears in front. When Sparkle triggers a relaunch
+  (`updaterWillRelaunchApplication`), Slipglass records a one-shot
+  `reopenAfterUpdate` flag only if Settings is already open (non-onboarding) so
+  updating from Settings reopens Settings on Overview showing the new version.
+  When setup is complete and permissions are healthy, updates triggered outside
+  Settings relaunch silently in the menu bar; incomplete onboarding or missing
+  permissions/shortcuts still follow the standard startup checks. `script/release.sh` packages a
   Universal (`arm64` + `x86_64`) `.dmg` installer (via `dmgbuild`), notarizes
   and staples both `Slipglass.app` and the `.dmg` when configured, signs the
   `.dmg` with EdDSA, and writes `appcast.xml` pointing directly to the `.dmg`.

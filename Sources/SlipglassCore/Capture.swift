@@ -109,6 +109,21 @@ import AudioToolbox
     }
   }
 
+  public static let directCaptureDeclined = AssistantError(
+    "Allow Slipglass to access your screen and system audio when prompted by macOS.")
+
+  public static func isDirectCaptureDeclined(_ error: Error) -> Bool {
+    if let streamError = error as? SCStreamError, streamError.code == .userDeclined {
+      return true
+    }
+    if let assistantError = error as? AssistantError,
+      assistantError.errorDescription == directCaptureDeclined.errorDescription
+    {
+      return true
+    }
+    return false
+  }
+
   public static func png(display: Bool) async throws -> Data {
     try await capture(display: display, region: nil)
   }
@@ -161,8 +176,7 @@ import AudioToolbox
       content = try await SCShareableContent.excludingDesktopWindows(
         false, onScreenWindowsOnly: true)
     } catch let error as SCStreamError where error.code == .userDeclined {
-      throw AssistantError(
-        "Allow Slipglass to access your screen and system audio when prompted by macOS.")
+      throw directCaptureDeclined
     }
     try Task.checkCancellation()
     let filter: SCContentFilter
@@ -191,8 +205,7 @@ import AudioToolbox
       image = try await SCScreenshotManager.captureImage(
         contentFilter: filter, configuration: config)
     } catch let error as SCStreamError where error.code == .userDeclined {
-      throw AssistantError(
-        "Allow Slipglass to access your screen and system audio when prompted by macOS.")
+      throw directCaptureDeclined
     }
     try Task.checkCancellation()
     if let region, !region.isCurrent { throw unavailable }
@@ -393,8 +406,7 @@ private final class AudioOutput: NSObject, SCStreamOutput, SCStreamDelegate,
       content = try await SCShareableContent.excludingDesktopWindows(
         true, onScreenWindowsOnly: false)
     } catch let error as SCStreamError where error.code == .userDeclined {
-      throw AssistantError(
-        "Allow Slipglass to access your screen and system audio when prompted by macOS.")
+      throw ScreenInput.directCaptureDeclined
     }
     guard !cancelled, !Task.isCancelled else { throw CancellationError() }
     guard let display = content.displays.first else { throw unavailable }
@@ -434,8 +446,7 @@ private final class AudioOutput: NSObject, SCStreamOutput, SCStreamDelegate,
       stream = source
     } catch let error as SCStreamError where error.code == .userDeclined {
       try? await source.stopCapture()
-      throw AssistantError(
-        "Allow Slipglass to access your screen and system audio when prompted by macOS.")
+      throw ScreenInput.directCaptureDeclined
     } catch {
       try? await source.stopCapture()
       throw error

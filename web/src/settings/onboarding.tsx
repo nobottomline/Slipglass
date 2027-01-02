@@ -9,40 +9,41 @@ import { Kbd } from '../components/ui/kbd'
 import { sendSettings, sendSettingsBool } from '../lib/bridge'
 import { cn } from '../lib/cn'
 import { composing, useDragRegions, useWidth, useWindowDrag } from '../lib/hooks'
-import { MicAccess, ScreenAccess } from './access'
+import { isScreenReady, MicAccess, ScreenAccess } from './access'
 import { Group, Note, Version } from './parts'
 import { choose, openStep } from './store'
 import { Provider } from './tabs'
 
 const SCREEN = {
-  allowed: 'Screenshots and call audio from any app are ready',
-  waiting: 'Enable Slipglass in System Settings and choose Quit & Reopen — setup continues here.',
-  ask: 'Capture your screen and record calls from any app or browser',
+  allowed: 'Ready',
+  waiting: 'Enable in System Settings, then Quit & Reopen.',
+  ask: 'Screenshots and call audio',
 }
 
 const KEYS: { name: ShortcutName; label: string }[] = [
   { name: 'askScreen', label: 'Screen' }, { name: 'askCall', label: 'Audio' }, { name: 'toggleAnswer', label: 'Panel' },
 ]
 
-// The body of both steps starts with one line in the same place, so a step change moves nothing above it.
-const Lead = ({ children }: { children: string }) => <p className="px-3.5 text-soft">{children}</p>
+// Both steps start with a heading in the same place, so switching steps moves nothing above it.
+const StepHeading = ({ children }: { children: string }) =>
+  <h2 className="px-3.5 text-[15px] font-[600] tracking-[-0.01em]">{children}</h2>
 
 function Permissions({ state, unsaved }: { state: SettingsState; unsaved: boolean }) {
   const [confirmScreen, setConfirmScreen] = useState(false)
   const requestScreen = () => { void sendSettings({ type: 'requestScreenAccess' }) }
-  const screenReady = state.screenAllowed && state.screenCaptureStatus === 'verified'
+  const screenReady = isScreenReady(state)
   return <>
-    <Lead>Grant access once so shortcuts work right away.</Lead>
+    <StepHeading>Permissions</StepHeading>
     {/* Tall enough for the longest text, so a granted permission does not move the next row. */}
-    <Group className="[&>*]:min-h-[68px]">
+    <Group className="[&>*]:min-h-[58px]">
       <ScreenAccess state={state} copy={SCREEN} primary unsaved={unsaved}
         onRequest={() => { if (!state.screenAllowed && unsaved) setConfirmScreen(true); else requestScreen() }} />
       <MicAccess state={state} unsaved={unsaved} primary={screenReady} />
     </Group>
-    <Note>Nothing is captured in the background. Screenshots and audio are only sent when you capture, send, or transcribe.</Note>
+    <Note>Nothing is captured for answers or sent unless you request it.</Note>
     <AlertDialog open={confirmScreen} onOpenChange={setConfirmScreen}>
       <AlertDialogContent title="Continue without saving?"
-        description="Enabling Screen & System Audio Recording can restart Slipglass and discard the changes you made in setup.">
+        description="Enabling Screen & System Audio can restart Slipglass and discard unsaved changes.">
         <AlertDialogAction variant="primary" onClick={requestScreen}>
           {state.screenRequested ? 'Open System Settings' : 'Allow Access'}
         </AlertDialogAction>
@@ -68,14 +69,12 @@ function Shortcuts({ state }: { state: SettingsState }) {
         })}
       </ul>
     </Group>
-    {isSystem
-      ? <Note>All system audio works with Zoom, Discord, Telegram, Teams, and browsers.</Note>
-      : <div className="flex flex-wrap items-center gap-x-2 gap-y-1 px-3.5 text-sm text-soft">
-        <span>Call audio is currently limited to {sourceLabel}.</span>
-        <Button variant="link" size="bare" className="text-sm" onClick={() => choose({ source: 'system' })}>
-          Switch to all system audio
-        </Button>
-      </div>}
+    {!isSystem && <div className="flex flex-wrap items-center gap-x-2 gap-y-1 px-3.5 text-sm text-soft">
+      <span>Call audio is limited to {sourceLabel}.</span>
+      <Button variant="link" size="bare" className="text-sm" onClick={() => choose({ source: 'system' })}>
+        Use all system audio
+      </Button>
+    </div>}
   </div>
 }
 
@@ -115,7 +114,7 @@ export function Onboarding({ state, apiKey, onApiKey }: { state: SettingsState; 
     <main key={state.onboardingStep} className="scroll-lane min-h-0 flex-1 pr-[3px] pl-3">
       <div className="mx-auto flex max-w-[560px] flex-col gap-3 pt-3 pb-4">
         {permissions ? <Permissions state={state} unsaved={state.hasUnsavedChanges || !!apiKey} /> : <>
-          <Lead>Choose what answers your questions.</Lead>
+          <StepHeading>Answers</StepHeading>
           <Provider state={state} apiKey={apiKey} onApiKey={onApiKey}><Shortcuts state={state} /></Provider>
         </>}
       </div>
@@ -134,7 +133,7 @@ export function Onboarding({ state, apiKey, onApiKey }: { state: SettingsState; 
           {error && <span className={cn('line-clamp-3', width >= 520 && 'line-clamp-2')}>{error}</span>}
         </div>
         {/* Continue sits in this spot, so the second half of a double click must not finish the setup. */}
-        <Button variant="primary" size="lg" onClick={event => { if (event.detail < 2) void finish() }}>Start using Slipglass</Button>
+        <Button variant="primary" size="lg" onClick={event => { if (event.detail < 2) void finish() }}>Get Started</Button>
       </>}
     </footer>
   </div>
