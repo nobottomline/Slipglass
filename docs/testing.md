@@ -14,9 +14,11 @@ Run the app checks one at a time. They share the build output in `dist/`.
 | `./script/verify_setup.sh` | The chat checks plus shortcuts, permission prompts, recording controls and live window capture |
 
 Run the last check on an unlocked Mac with the default shortcuts free and
-Codex CLI installed. It captures only its own windows. It checks that the
-panel and settings appear with their mask removed, then verifies changes
-to the background with the mask restored. The test uses synthetic key events
+Codex CLI installed. It captures only its own windows. It verifies that both
+the panel and settings are excluded by default (`sharingType = .none` with no
+video mask, checked against a `.readOnly` control), and also verifies opt-in
+**Extra capture protection** with the protected video mask and fail-closed
+recovery. The test uses synthetic key events
 and a second process to check shortcut registration during menu tracking.
 No call app is involved.
 

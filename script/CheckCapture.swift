@@ -70,6 +70,66 @@ import AppKit
     try await stream.stopCapture()
   }
 
+  /// Verifies default NSWindow.sharingType = .none exclusion (no video mask) against live SCStream.
+  func verifySharingNone(_ window: NSWindow) async throws {
+    guard window.isVisible, window.sharingType == .none,
+      let content = window.contentView as? CaptureShield,
+      content.layer?.mask == nil,
+      let screen = window.screen,
+      let id = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? UInt32
+    else { throw invalid }
+    let base = NSWindow(
+      contentRect: window.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+    base.backgroundColor = .green
+    base.hasShadow = false
+    base.ignoresMouseEvents = true
+    base.isReleasedWhenClosed = false
+    base.order(.below, relativeTo: window.windowNumber)
+    base.display()
+    defer {
+      window.sharingType = .none
+      base.close()
+    }
+    let available = try await {
+      window.sharingType = .readOnly
+      defer { window.sharingType = .none }
+      return try await SCShareableContent.currentProcess
+    }()
+    func owned(_ target: NSWindow) -> SCWindow? {
+      available.windows.first {
+        $0.windowID == target.windowNumber && $0.owningApplication?.processID == getpid()
+      }
+    }
+    guard let front = owned(window), let back = owned(base),
+      let display = available.displays.first(where: { $0.displayID == id })
+    else { throw invalid }
+    let filter = SCContentFilter(display: display, including: [back, front])
+    filter.includeMenuBar = false
+    let config = SCStreamConfiguration()
+    config.sourceRect = front.frame.offsetBy(dx: -display.frame.minX, dy: -display.frame.minY)
+    config.width = Int(front.frame.width)
+    config.height = Int(front.frame.height)
+    config.pixelFormat = kCVPixelFormatType_32BGRA
+    config.colorSpaceName = CGColorSpace.sRGB
+    config.showsCursor = false
+    let stream = SCStream(filter: filter, configuration: config, delegate: nil)
+    try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: .main)
+    try await stream.startCapture()
+    do {
+      try await expect(.green)
+      window.sharingType = .readOnly
+      try await expect(.panel)
+      window.sharingType = .none
+      base.backgroundColor = .blue
+      base.display()
+      try await expect(.blue)
+    } catch {
+      try? await stream.stopCapture()
+      throw error
+    }
+    try await stream.stopCapture()
+  }
+
   private func expect(_ expected: Picture) async throws {
     let deadline = ContinuousClock.now.advanced(by: .seconds(4))
     while picture != expected && ContinuousClock.now < deadline {

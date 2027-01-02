@@ -255,7 +255,7 @@ export const settings: SettingsState = {
   version: 1, appliedSeq: 0, mode: 'settings', onboardingStep: 'permissions', appVersion: '0.7.2', appBuild: '29', activeTab: 'overview',
   draft: {
     api: false, base: 'https://api.openai.com/v1', codexModel: 'gpt-6.3-astra', codexEffort: 'high', webSearch: true,
-    apiModel: 'gpt-6.3-astra', source: 'system', display: false, sharingMode: 'zoom', menuIcon: 'always',
+    apiModel: 'gpt-6.3-astra', source: 'system', display: false, extraCaptureProtection: false, menuIcon: 'always',
     researchFolders: [folderItem('stats'), folderItem('algebra')],
     instructions: 'Reply in the language of the question. Give a short answer first. Solve all tasks in order and show the necessary ' +
       'calculations for math problems.',

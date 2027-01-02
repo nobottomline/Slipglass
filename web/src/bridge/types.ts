@@ -229,7 +229,6 @@ export type OnboardingStep = 'permissions' | 'provider';
 export type ScreenCaptureStatus = 'idle' | 'confirming' | 'needsConfirmation' | 'verified';
 export type MicAccessStatus = 'allowed' | 'notDetermined' | 'denied';
 export type ReasoningEffort = 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
-export type SharingMode = 'manual' | 'zoom' | 'always';
 export type MenuIconVisibility = 'always' | 'outsideZoom' | 'never';
 export type ShortcutName = 'askScreen' | 'collectPage' | 'askRegion' | 'askCall' | 'toggleAnswer';
 export type CallSourceId = string; // 'system' (All system audio) or an app bundle identifier
@@ -259,7 +258,7 @@ export interface SettingsDraft {
   source: CallSourceId;
   display: boolean; // false = active window, true = display under pointer
   instructions: string;
-  sharingMode: SharingMode;
+  extraCaptureProtection: boolean;
   menuIcon: MenuIconVisibility;
   researchFolders: CourseFolderItem[];
 }

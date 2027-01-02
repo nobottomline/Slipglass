@@ -253,7 +253,7 @@ extension NSTextView {
     let willWiden: Bool
   }
 
-  init(webView: SlipglassWebView) {
+  init(webView: SlipglassWebView, extraCaptureProtection: Bool = false) {
     self.webView = webView
     super.init(
       contentRect: NSRect(x: 0, y: 0, width: 420, height: 500),
@@ -271,7 +271,7 @@ extension NSTextView {
     collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .canJoinAllApplications]
     hidesOnDeactivate = false
     minSize = NSSize(width: 330, height: 270)
-    setProtectedContent(webView)
+    setProtectedContent(webView, extraCaptureProtection: extraCaptureProtection)
     if let frame = NSScreen.main?.visibleFrame {
       setFrameTopLeftPoint(NSPoint(x: frame.maxX - self.frame.width - 22, y: frame.maxY - 24))
     }

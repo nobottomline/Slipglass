@@ -230,12 +230,16 @@ extension Assistant {
       item?.menu?.items.contains(where: { $0.title == "Check for Updates…" }) == true,
       "menu bar exposes Check for Updates item")
 
-    // Background checks stay enabled in Always sharing mode and during Zoom sessions.
-    let savedSharingMode = settings.sharingMode
-    settings.sharingMode = .always
-    let allowedInAlways = compatible && updater.shouldAllowBackgroundCheck() && !updater.deferredBackgroundCheck
-    settings.sharingMode = savedSharingMode
-    try check(allowedInAlways, "background update checks stay allowed in Always sharing mode")
+    // Background checks stay enabled both in default sharing mode and with extra capture protection.
+    let savedProtection = settings.extraCaptureProtection
+    settings.extraCaptureProtection = false
+    let allowedDefault = updater.shouldAllowBackgroundCheck() && !updater.deferredBackgroundCheck
+    settings.extraCaptureProtection = true
+    let allowedExtra = updater.shouldAllowBackgroundCheck() && !updater.deferredBackgroundCheck
+    settings.extraCaptureProtection = savedProtection
+    try check(
+      allowedDefault && allowedExtra,
+      "background update checks stay allowed regardless of extra capture protection")
 
     // Background checks defer during onboarding and retry immediately when onboarding transitions to settings.
     openSettingsWindow(mode: "onboarding", initialTab: "overview", onboardingStep: "permissions")
@@ -495,7 +499,7 @@ extension Assistant {
     }
 
     let controller = SettingsController(
-      settings: draft, setup: setup, zoomCompatible: false, initialTab: "answers")
+      settings: draft, setup: setup, extraCaptureProtection: false, initialTab: "answers")
     controller.window.orderFrontRegardless()
     defer {
       controller.window.close()
@@ -776,8 +780,12 @@ extension Assistant {
           try await waitWeb(settingsWeb, "return !!document.querySelector('[data-testid=\"settings-body\"]')")
         }
         try await export(editor, "conflict")
-        try await CaptureCheck().verify(editor)
-        try check(true, "settings excluded from live capture with control")
+        try check(
+          editor.sharingType == .none
+            && (editor.contentView as? CaptureShield)?.layer?.mask == nil,
+          "settings window defaults to sharingType.none without video mask")
+        try await CaptureCheck().verifySharingNone(editor)
+        try check(true, "settings excluded from live capture via sharingType.none with control")
         setup.replace(.askScreen)
         try check(setup.shortcuts.eventID(for: .askScreen) != nil, "alternate shortcut")
         if let ref { UnregisterEventHotKey(ref) }
@@ -817,7 +825,7 @@ extension Assistant {
         settingsDraft.codexEffort = .high
         settingsDraft.webSearch = true
         let answersPreview = SettingsController(
-          settings: settingsDraft, setup: setup, zoomCompatible: false, initialTab: "answers")
+          settings: settingsDraft, setup: setup, extraCaptureProtection: false, initialTab: "answers")
         answersPreview.window.appearance = NSAppearance(named: .aqua)
         answersPreview.window.orderFrontRegardless()
         try await waitWeb(answersPreview.web, "return !!document.querySelector('#codex-model')")
@@ -834,7 +842,7 @@ extension Assistant {
         apiDraft.base = "https://openrouter.ai/api/v1"
         apiDraft.apiModel = "provider/model"
         let apiPreview = SettingsController(
-          settings: apiDraft, setup: setup, zoomCompatible: false, initialTab: "answers")
+          settings: apiDraft, setup: setup, extraCaptureProtection: false, initialTab: "answers")
         apiPreview.window.appearance = NSAppearance(named: .aqua)
         apiPreview.window.orderFrontRegardless()
         try await waitWeb(apiPreview.web, "return !!document.querySelector('#api-base')")
@@ -863,7 +871,7 @@ extension Assistant {
           try await Task.sleep(for: .milliseconds(25))
         }
         let coursePreview = SettingsController(
-          settings: courseDraft, setup: setup, zoomCompatible: false, initialTab: "research",
+          settings: courseDraft, setup: setup, extraCaptureProtection: false, initialTab: "research",
           indexManager: courseIndex)
         coursePreview.window.appearance = NSAppearance(named: .aqua)
         coursePreview.window.orderFrontRegardless()
@@ -1454,8 +1462,12 @@ extension Assistant {
         }
         try await waitWeb(panelBridge.web, "return !!document.querySelector('[data-pane=\"quick\"] textarea')")
         try check(panel.makeFirstResponder(panelBridge.web), "composer accepts keyboard focus")
-        try await CaptureCheck().verify(panel)
-        try check(true, "answer and focused input excluded from live capture with control")
+        try check(
+          panel.sharingType == .none
+            && (panel.contentView as? CaptureShield)?.layer?.mask == nil,
+          "panel defaults to sharingType.none without video mask")
+        try await CaptureCheck().verifySharingNone(panel)
+        try check(true, "answer and focused input excluded from live capture via sharingType.none")
         try check(
           await evaluate(
             """
@@ -1588,153 +1600,7 @@ extension Assistant {
         try press(.askScreen)
         await job?.value
         try check(history.count == 1 && draft.isEmpty, "new chat starts a fresh task")
-        draft = "Synthetic draft"
-        panel.present()
-        guard let host = panel.contentView as? CaptureShield else {
-          throw CocoaError(.coderInvalidValue)
-        }
-        var displayOptions = settings
-        displayOptions.sharingMode = .always
-        displayOptions.menuIcon = .outsideZoom
-        apply(displayOptions)
-        panel.present()
-        testZoom = .current
-        NSWorkspace.shared.notificationCenter.post(
-          name: NSWorkspace.didLaunchApplicationNotification, object: NSWorkspace.shared,
-          userInfo: [NSWorkspace.applicationUserInfoKey: NSRunningApplication.current])
-        try check(panel.isVisible && host.layer?.mask == nil && item == nil,
-          "persistent compatibility hides only the icon on Zoom launch")
-        testZoom = nil
-        NSWorkspace.shared.notificationCenter.post(
-          name: NSWorkspace.didTerminateApplicationNotification, object: NSWorkspace.shared,
-          userInfo: [NSWorkspace.applicationUserInfoKey: NSRunningApplication.current])
-        try check(panel.isVisible && host.layer?.mask == nil && item != nil,
-          "closing Zoom keeps the browser presentation panel and restores the icon")
-        displayOptions.sharingMode = .zoom
-        apply(displayOptions)
-        try check(item != nil && host.layer?.mask != nil, "default protection without Zoom")
-        recording = true
-        testZoom = .current
-        NSWorkspace.shared.notificationCenter.post(
-          name: NSWorkspace.didLaunchApplicationNotification, object: NSWorkspace.shared,
-          userInfo: [NSWorkspace.applicationUserInfoKey: NSRunningApplication.current])
-        try check(
-          item == nil && host.layer?.mask == nil && !panel.isVisible,
-          "Zoom launch removes status item and changes protection offscreen")
-        try check(!recording && job == nil, "Zoom launch cancels a recording without sending")
-        try press(.toggleAnswer)
-        try check(panel.isVisible && !panel.ignoresMouseEvents, "hotkeys work without status item")
-        try press(.askCall)
-        await job?.value
-        try check(
-          recording && NSApp.modalWindow == nil && panel.isVisible && item == nil,
-          "Zoom mode starts recording inside the original panel without a status item")
-        cancel()
-        try check(
-          !recording && panel.isVisible && draft == "Synthetic draft" && history.count == 1,
-          "cancel voice restores a previously visible chat")
-        try press(.toggleAnswer)
-        try press(.askCall)
-        await job?.value
-        cancel()
-        try check(
-          !recording && draft == "Synthetic draft" && history.count == 1,
-          "cancel voice keeps the conversation intact")
-        panel.orderOut(nil)
-        try press(.toggleAnswer)
-        recording = true
-        try press(.toggleAnswer)
-        try check(!recording && job == nil, "no hidden recording when status item is absent")
-        testZoom = nil
-        NSWorkspace.shared.notificationCenter.post(
-          name: NSWorkspace.didTerminateApplicationNotification, object: NSWorkspace.shared,
-          userInfo: [NSWorkspace.applicationUserInfoKey: NSRunningApplication.current])
-        try check(
-          item?.menu != nil && host.layer?.mask != nil && !panel.isVisible,
-          "Zoom quit restores menu and protection")
-        testZoom = .current
-        displayOptions.automaticZoom = false
-        apply(displayOptions)
-        displayOptions.automaticZoom = true
-        apply(displayOptions)
-        try check(item == nil && host.layer?.mask == nil, "enable with Zoom already open")
-        testZoom = nil
-        displayOptions.automaticZoom = false
-        displayOptions.menuIcon = .always
-        apply(displayOptions)
-        panel.present()
-        var warned = false
-        confirmZoomSession(.current) { alert in
-          warned = alert.informativeText.contains("draft") && alert.buttons.count == 3
-          return .alertSecondButtonReturn
-        }
-        try check(
-          warned && host.layer?.mask != nil && history.count == 1 && draft == "Synthetic draft",
-          "Zoom warns about content and cancel preserves the protected chat")
-        confirmZoomSession(.current) { _ in .alertFirstButtonReturn }
-        try check(history.count == 1 && draft == "Synthetic draft", "Zoom keeps chat by choice")
-        try check(
-          !panel.isVisible && panel.sharingType == .none && host.layer?.mask == nil,
-          "Zoom opt-in hides existing content and keeps window sharing disabled")
-        try press(.toggleAnswer)
-        host.refresh()
-        try check(
-          panel.isVisible && !panel.ignoresMouseEvents && host.layer?.mask == nil,
-          "Zoom panel opens with keyboard and accepts input")
-        preferences()
-        guard let options = prefs, let settingsHost = options.contentView as? CaptureShield else {
-          throw CocoaError(.coderInvalidValue)
-        }
-        try check(
-          options.isVisible && options.sharingType == .none && settingsHost.layer?.mask == nil
-            && !options.ignoresMouseEvents, "new settings window respects Zoom choice")
-        NSWorkspace.shared.notificationCenter.post(
-          name: NSWorkspace.didTerminateApplicationNotification, object: NSWorkspace.shared,
-          userInfo: [NSWorkspace.applicationUserInfoKey: NSRunningApplication.current])
-        try check(
-          !options.isVisible && host.layer?.mask != nil && settingsHost.layer?.mask != nil,
-          "Zoom exit hides windows and restores both masks")
-        preferences()
-        try check(prefs === options && options.isVisible, "Zoom exit preserves settings draft")
-        options.close()
-        try check(prefs == nil, "closing settings discards the draft")
-        confirmZoomSession(.current) { _ in .alertThirdButtonReturn }
-        try check(!hasChat && history.isEmpty && draft.isEmpty, "clear discards the task")
-        try check(host.layer?.mask == nil, "Zoom starts empty after explicit clear")
-        try press(.toggleAnswer)
-        setZoomSession(nil)
-        try check(!panel.isVisible && host.layer?.mask != nil, "manual Zoom exit restores mask")
-        try press(.toggleAnswer)
-        try await CaptureCheck().verify(panel)
-        try check(true, "live capture with control after Zoom mode")
-        panel.orderOut(nil)
-        let maskWindow = NSWindow(
-          contentRect: NSRect(x: 0, y: 0, width: 64, height: 64),
-          styleMask: .borderless, backing: .buffered, defer: false)
-        maskWindow.isReleasedWhenClosed = false
-        maskWindow.backgroundColor = .clear
-        maskWindow.isOpaque = false
-        let shield = CaptureShield(content: NSView(), size: maskWindow.frame.size)
-        shield.simulateFailure = true
-        maskWindow.contentView = shield
-        maskWindow.orderFrontRegardless()
-        try check(maskWindow.ignoresMouseEvents, "missing mask never blocks clicks")
-        let timeout = ContinuousClock.now.advanced(by: .seconds(4))
-        while maskWindow.isVisible && ContinuousClock.now < timeout {
-          try await Task.sleep(for: .milliseconds(30))
-        }
-        try check(!maskWindow.isVisible && !shield.ready, "mask failure hides the window")
-        shield.simulateFailure = false
-        shield.refresh()
-        maskWindow.orderFrontRegardless()
-        let recovery = ContinuousClock.now.advanced(by: .seconds(4))
-        while maskWindow.ignoresMouseEvents && ContinuousClock.now < recovery {
-          try await Task.sleep(for: .milliseconds(30))
-        }
-        try check(
-          shield.ready && maskWindow.isVisible && !maskWindow.ignoresMouseEvents,
-          "mask recovers on reopen")
-        maskWindow.close()
+        try await checkSharingAndProtection(press: press, export: export, check: check)
         setup.shortcuts.stop()
         try check(
           SetupStatus.names.allSatisfy { setup.shortcuts.eventID(for: $0) == nil },
@@ -1746,6 +1612,235 @@ extension Assistant {
 }
 
 extension Assistant {
+  private func checkSharingAndProtection(
+    press: @MainActor (KeyboardShortcuts.Name) throws -> Void,
+    export: @MainActor (NSWindow, String) async throws -> Void,
+    check: (Bool, String) throws -> Void
+  ) async throws {
+    // Legacy Zoom Mode keys decode safely with extraCaptureProtection off by default.
+    let legacySharingJSON = try JSONSerialization.data(withJSONObject: [
+      "automaticZoom": true,
+      "alwaysCompatible": true,
+      "menuIcon": "outsideZoom",
+    ])
+    let migratedSharing = try JSONDecoder().decode(Settings.self, from: legacySharingJSON)
+    try check(
+      !migratedSharing.extraCaptureProtection && migratedSharing.menuIcon == .outsideZoom,
+      "legacy Zoom Mode settings migrate cleanly to extraCaptureProtection = false")
+    let unknownIconJSON = try JSONSerialization.data(withJSONObject: [
+      "menuIcon": "unknownFutureMode",
+    ])
+    let migratedUnknown = try JSONDecoder().decode(Settings.self, from: unknownIconJSON)
+    try check(
+      migratedUnknown.menuIcon == nil && !migratedUnknown.extraCaptureProtection,
+      "unknown menuIcon raw value decodes safely without dropping settings")
+
+    draft = "Synthetic draft"
+    panel.present()
+    guard let host = panel.contentView as? CaptureShield else {
+      throw CocoaError(.coderInvalidValue)
+    }
+    try check(
+      panel.isVisible && panel.sharingType == .none && host.layer?.mask == nil
+        && !panel.ignoresMouseEvents,
+      "panel defaults to sharingType.none without video mask")
+
+    // Verify Sharing tab UI, toggle round-trip (no false unsaved state), and screenshots.
+    let sharingPreview = SettingsController(
+      settings: settings, setup: setup, extraCaptureProtection: settings.extraCaptureProtection,
+      initialTab: "sharing")
+    sharingPreview.window.appearance = NSAppearance(named: .aqua)
+    sharingPreview.window.orderFrontRegardless()
+    defer {
+      sharingPreview.window.close()
+      sharingPreview.shutdown()
+    }
+    try await waitWeb(
+      sharingPreview.web,
+      "return document.querySelector('#extra-capture-protection')?.dataset.state === 'unchecked'")
+    try await export(sharingPreview.window, "sharing")
+    sharingPreview.window.appearance = NSAppearance(named: .darkAqua)
+    await Task.yield()
+    try await export(sharingPreview.window, "sharing-dark")
+    sharingPreview.window.appearance = NSAppearance(named: .aqua)
+    let toggledOn = await withCheckedContinuation { continuation in
+      sharingPreview.web.callAsyncJavaScript(
+        """
+        const sw = document.querySelector('#extra-capture-protection');
+        const delay = ms => new Promise(r => setTimeout(r, ms));
+        const noZoomDropdown = !document.querySelector('[data-testid="sharing"]');
+        sw.click();
+        const deadline = performance.now() + 2000;
+        while (sw.dataset.state !== 'checked') {
+          if (performance.now() > deadline) return false;
+          await delay(10);
+        }
+        await delay(60);
+        return noZoomDropdown && sw.dataset.state === 'checked';
+        """, arguments: [:], in: nil, in: .page
+      ) { result in
+        continuation.resume(returning: (try? result.get() as? Bool) == true)
+      }
+    }
+    try check(
+      toggledOn && sharingPreview.hasUnsavedChanges,
+      "Sharing tab exposes Extra capture protection switch without Zoom dropdown and marks unsaved when enabled")
+    let toggledBackOff = await withCheckedContinuation { continuation in
+      sharingPreview.web.callAsyncJavaScript(
+        """
+        const sw = document.querySelector('#extra-capture-protection');
+        const delay = ms => new Promise(r => setTimeout(r, ms));
+        sw.click();
+        const deadline = performance.now() + 2000;
+        while (sw.dataset.state !== 'unchecked') {
+          if (performance.now() > deadline) return false;
+          await delay(10);
+        }
+        await delay(60);
+        return sw.dataset.state === 'unchecked';
+        """, arguments: [:], in: nil, in: .page
+      ) { result in
+        continuation.resume(returning: (try? result.get() as? Bool) == true)
+      }
+    }
+    try check(
+      toggledBackOff && !sharingPreview.hasUnsavedChanges,
+      "toggling Extra capture protection back off clears unsaved state cleanly")
+    sharingPreview.window.close()
+    sharingPreview.shutdown()
+
+    // Menu bar icon policy responds to Zoom without altering panel visibility or mask, and never offers Zoom Mode.
+    var displayOptions = settings
+    displayOptions.extraCaptureProtection = false
+    displayOptions.menuIcon = .outsideZoom
+    apply(displayOptions)
+    panel.present()
+    testZoom = .current
+    NSWorkspace.shared.notificationCenter.post(
+      name: NSWorkspace.didLaunchApplicationNotification, object: NSWorkspace.shared,
+      userInfo: [NSWorkspace.applicationUserInfoKey: NSRunningApplication.current])
+    try check(
+      panel.isVisible && host.layer?.mask == nil && item == nil,
+      "Hide during Zoom removes only the menu bar icon when Zoom launches")
+    try press(.toggleAnswer)
+    try check(!panel.isVisible, "Option Z hides panel without menu bar icon")
+    try press(.toggleAnswer)
+    try check(panel.isVisible && !panel.ignoresMouseEvents, "hotkeys reopen panel without status item")
+    try press(.askCall)
+    await job?.value
+    try check(
+      recording && NSApp.modalWindow == nil && panel.isVisible && item == nil,
+      "call recording works inside the panel when menu bar icon is hidden")
+    cancel()
+    try check(
+      !recording && panel.isVisible && draft == "Synthetic draft" && history.count == 1,
+      "cancel voice restores a previously visible chat")
+    panel.orderOut(nil)
+    try press(.toggleAnswer)
+    recording = true
+    try press(.toggleAnswer)
+    try check(!recording && job == nil, "no hidden recording when status item is absent")
+
+    testZoom = nil
+    NSWorkspace.shared.notificationCenter.post(
+      name: NSWorkspace.didTerminateApplicationNotification, object: NSWorkspace.shared,
+      userInfo: [NSWorkspace.applicationUserInfoKey: NSRunningApplication.current])
+    try check(
+      host.layer?.mask == nil && item?.menu != nil,
+      "closing Zoom restores menu bar icon without attaching video mask")
+    try check(
+      item?.menu?.items.contains(where: { $0.title.localizedCaseInsensitiveContains("Zoom Mode") })
+        == false,
+      "menu bar no longer contains Zoom Mode")
+
+    // Verify menuIcon = .never hides icon immediately and cancels hidden recording.
+    displayOptions.menuIcon = .always
+    apply(displayOptions)
+    try check(item != nil, "menuIcon.always shows status item")
+    panel.orderOut(nil)
+    recording = true
+    displayOptions.menuIcon = .never
+    apply(displayOptions)
+    try check(
+      item == nil && !recording && job == nil,
+      "menuIcon.never hides status item immediately and cancels hidden recording")
+    displayOptions.menuIcon = .always
+    apply(displayOptions)
+    try check(item != nil && history.count == 1 && draft == "Synthetic draft", "menu icon change keeps chat")
+
+    // Opt-in Extra capture protection attaches the video mask cleanly without clearing chat.
+    displayOptions.extraCaptureProtection = true
+    apply(displayOptions)
+    try check(
+      !panel.isVisible && host.layer?.mask != nil && history.count == 1 && draft == "Synthetic draft",
+      "enabling Extra capture protection hides panel, attaches video mask, and preserves chat")
+    try press(.toggleAnswer)
+    host.refresh()
+    try check(
+      panel.isVisible && panel.sharingType == .none && host.layer?.mask != nil,
+      "panel reopens with opt-in video mask attached")
+    try await CaptureCheck().verify(panel)
+    try check(true, "opt-in Extra capture protection passes live video-mask capture check")
+
+    preferences()
+    guard let options = prefs, let settingsHost = options.contentView as? CaptureShield else {
+      throw CocoaError(.coderInvalidValue)
+    }
+    try check(
+      options.isVisible && options.sharingType == .none && settingsHost.layer?.mask != nil,
+      "Settings window inherits opt-in Extra capture protection")
+    if let settingsWeb = settingsController?.web {
+      try await waitWeb(
+        settingsWeb, "return !!document.querySelector('[data-testid=\"settings-body\"]')")
+    }
+    try await CaptureCheck().verify(options)
+    try check(true, "Settings window passes live video-mask capture check when opted in")
+    options.close()
+    try check(prefs == nil, "closing settings discards the draft")
+
+    // Disabling Extra capture protection removes the mask cleanly while preserving chat.
+    displayOptions.extraCaptureProtection = false
+    apply(displayOptions)
+    try check(
+      !panel.isVisible && host.layer?.mask == nil && panel.sharingType == .none
+        && history.count == 1 && draft == "Synthetic draft",
+      "disabling Extra capture protection removes video mask and keeps chat intact")
+    try press(.toggleAnswer)
+    try await CaptureCheck().verifySharingNone(panel)
+    try check(true, "live sharingType.none capture check passes after disabling extra protection")
+    panel.orderOut(nil)
+
+    // Verify fail-closed mask failure/recovery when Extra capture protection is enabled.
+    let maskWindow = NSWindow(
+      contentRect: NSRect(x: 0, y: 0, width: 64, height: 64),
+      styleMask: .borderless, backing: .buffered, defer: false)
+    maskWindow.isReleasedWhenClosed = false
+    maskWindow.backgroundColor = .clear
+    maskWindow.isOpaque = false
+    let shield = CaptureShield(
+      content: NSView(), size: maskWindow.frame.size, extraCaptureProtection: true)
+    shield.simulateFailure = true
+    maskWindow.contentView = shield
+    maskWindow.orderFrontRegardless()
+    try check(maskWindow.ignoresMouseEvents, "missing mask never blocks clicks")
+    let timeout = ContinuousClock.now.advanced(by: .seconds(4))
+    while maskWindow.isVisible && ContinuousClock.now < timeout {
+      try await Task.sleep(for: .milliseconds(30))
+    }
+    try check(!maskWindow.isVisible && !shield.ready, "mask failure hides the window")
+    shield.simulateFailure = false
+    shield.refresh()
+    maskWindow.orderFrontRegardless()
+    let recovery = ContinuousClock.now.advanced(by: .seconds(4))
+    while maskWindow.ignoresMouseEvents && ContinuousClock.now < recovery {
+      try await Task.sleep(for: .milliseconds(30))
+    }
+    try check(
+      shield.ready && maskWindow.isVisible && !maskWindow.ignoresMouseEvents,
+      "mask recovers on reopen")
+    maskWindow.close()
+  }
+
   private func editShortcut(_ window: NSWindow, _ key: String, code: UInt16) throws -> Bool {
     guard
       let event = NSEvent.keyEvent(

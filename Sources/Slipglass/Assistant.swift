@@ -60,13 +60,13 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
   private var closingResearchSnapshot: ResearchStatePayload?
   private var researchTransitionToken = UUID()
   private var researchTransitionTask: Task<Void, Never>?
-  lazy var panel = AnswerPanel(webView: panelBridge.web)
+  lazy var panel = AnswerPanel(
+    webView: panelBridge.web, extraCaptureProtection: settings.extraCaptureProtection)
   let setup = SetupStatus()
   let updater = AppUpdater()
   var settingsController: SettingsController?
   var prefs: NSWindow? { settingsController?.window }
   var item: NSStatusItem?
-  var zoomSession: NSRunningApplication?
   #if SETUP_CHECK
     var testZoom: NSRunningApplication?
   #endif
@@ -668,10 +668,10 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
   }
 
   func apply(_ newValue: Settings) {
-    let changedZoom = settings.sharingMode != newValue.sharingMode
+    let changedProtection = settings.extraCaptureProtection != newValue.extraCaptureProtection
+    let changedMenuIcon = (settings.menuIcon ?? .always) != (newValue.menuIcon ?? .always)
     var prior = settings
-    prior.automaticZoom = newValue.automaticZoom
-    prior.alwaysCompatible = newValue.alwaysCompatible
+    prior.extraCaptureProtection = newValue.extraCaptureProtection
     prior.menuIcon = newValue.menuIcon
     prior.codexEffort = newValue.codexEffort
     prior.webSearch = newValue.webSearch
@@ -695,7 +695,13 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
       controller.shutdown()
       settingsController = nil
     }
-    if changedZoom { setZoomSession(newValue.sharingMode == .zoom ? runningZoom : nil) }
+    if changedProtection {
+      if audio != nil || recording { cancelRecording() }
+      panel.orderOut(nil)
+      (panel.contentView as? CaptureShield)?.setExtraCaptureProtection(
+        newValue.extraCaptureProtection)
+    }
+    if changedProtection || changedMenuIcon { menu() }
     setup.retry()
     publishPanel()
     if !panel.isVisible { NSApp.deactivate() }
@@ -734,7 +740,8 @@ final class Assistant: NSObject, NSApplicationDelegate, NSMenuDelegate {
       }
     } else {
       let controller = SettingsController(
-        settings: settings, setup: setup, updater: updater, zoomCompatible: compatible,
+        settings: settings, setup: setup, updater: updater,
+        extraCaptureProtection: settings.extraCaptureProtection,
         initialTab: initialTab, mode: mode, onboardingStep: onboardingStep,
         probeScreenCaptureOnAppear: probeScreenCapture, indexManager: courseIndex)
       controller.onSave = { [weak self] newValue, key, requestAccess, tab in

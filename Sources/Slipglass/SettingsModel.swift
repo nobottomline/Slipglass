@@ -39,16 +39,7 @@ struct Settings: Codable, Equatable {
     case always, outsideZoom, never
   }
 
-  enum SharingMode: String, Codable { case manual, zoom, always }
-  var automaticZoom: Bool?
-  var alwaysCompatible: Bool?
-  var sharingMode: SharingMode {
-    get { alwaysCompatible == true ? .always : (automaticZoom == true ? .zoom : .manual) }
-    set {
-      automaticZoom = newValue == .zoom
-      alwaysCompatible = newValue == .always
-    }
-  }
+  var extraCaptureProtection: Bool = false
   var menuIcon: IconVisibility?
 
   struct CourseFolder: Codable, Equatable, Hashable, Identifiable {
@@ -210,7 +201,7 @@ struct Settings: Codable, Equatable {
   }
 
   enum CodingKeys: String, CodingKey {
-    case automaticZoom, alwaysCompatible, menuIcon
+    case extraCaptureProtection, menuIcon
     case researchFolders
     case researchFolder // legacy single-folder key for automatic migration
     case api, base, codexModel, codexEffort, webSearch, apiModel, source, sourceName,
@@ -218,8 +209,7 @@ struct Settings: Codable, Equatable {
   }
 
   init(
-    automaticZoom: Bool? = nil,
-    alwaysCompatible: Bool? = nil,
+    extraCaptureProtection: Bool = false,
     menuIcon: IconVisibility? = nil,
     researchFolders: [CourseFolder] = [],
     api: Bool = false,
@@ -235,8 +225,7 @@ struct Settings: Codable, Equatable {
     instructions: String =
       "Reply in the language of the question. Give a short answer first. Solve all tasks in order and show the necessary calculations for math problems."
   ) {
-    self.automaticZoom = automaticZoom
-    self.alwaysCompatible = alwaysCompatible
+    self.extraCaptureProtection = extraCaptureProtection
     self.menuIcon = menuIcon
     self.researchFolders = researchFolders
     self.api = api
@@ -254,9 +243,12 @@ struct Settings: Codable, Equatable {
 
   init(from decoder: Decoder) throws {
     let c = try decoder.container(keyedBy: CodingKeys.self)
-    automaticZoom = try c.decodeIfPresent(Bool.self, forKey: .automaticZoom)
-    alwaysCompatible = try c.decodeIfPresent(Bool.self, forKey: .alwaysCompatible)
-    menuIcon = try c.decodeIfPresent(IconVisibility.self, forKey: .menuIcon)
+    extraCaptureProtection = try c.decodeIfPresent(Bool.self, forKey: .extraCaptureProtection) ?? false
+    if let rawIcon = try c.decodeIfPresent(String.self, forKey: .menuIcon) {
+      menuIcon = IconVisibility(rawValue: rawIcon)
+    } else {
+      menuIcon = nil
+    }
     if let folders = try c.decodeIfPresent([CourseFolder].self, forKey: .researchFolders) {
       var seen = Set<String>()
       researchFolders = folders.filter { seen.insert($0.id).inserted }
@@ -284,8 +276,7 @@ struct Settings: Codable, Equatable {
 
   func encode(to encoder: Encoder) throws {
     var c = encoder.container(keyedBy: CodingKeys.self)
-    try c.encodeIfPresent(automaticZoom, forKey: .automaticZoom)
-    try c.encodeIfPresent(alwaysCompatible, forKey: .alwaysCompatible)
+    try c.encode(extraCaptureProtection, forKey: .extraCaptureProtection)
     try c.encodeIfPresent(menuIcon, forKey: .menuIcon)
     try c.encode(researchFolders, forKey: .researchFolders)
     try c.encode(api, forKey: .api)

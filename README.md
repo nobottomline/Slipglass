@@ -44,10 +44,10 @@ When a quick answer needs verification, click **Research** to open it beside **Q
 
 ## Screen sharing
 
-Slipglass stays out of screen sharing and recordings, and floats without stealing keyboard focus from the window behind it. Check what others see from another device before sharing sensitive content.
+Slipglass disables window sharing (`NSWindow.sharingType = .none`) by default so it stays visible on your own screen, and floats without stealing keyboard focus from the window behind it. What others see depends on the app and macOS version — check from another device before sharing sensitive content.
 
-- **Capture protection** depends on the recorder and macOS version. The pointer and area selection can still appear on stream.
-- **Zoom and browser sharing:** turn on **Sharing compatibility** in **Settings → Sharing** (**While Zoom is open** with Zoom’s **Use Mac System Picker for screen sharing**, or **Always** for browser sharing).
+- **Zoom, Discord, and browsers:** in Zoom, turn on **Use Mac System Picker for screen sharing**. Full-screen sharing can still capture the panel on some macOS versions and capture engines.
+- **Screen recorders:** macOS screen recording (<kbd>⌘⇧5</kbd>) or legacy recorders can still capture the panel depending on macOS version. **Settings → Sharing → Extra capture protection** (off by default) adds a protected video mask, though macOS can hide protected layers on your own screen during active screen sharing or recording. The pointer and area selection can still appear on stream.
 - **Menu bar icon:** hide it while Zoom is open or turn it off completely. Open the overlay anytime with <kbd>⌥ Z</kbd>.
 
 ## Shortcuts

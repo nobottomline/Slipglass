@@ -566,8 +566,8 @@ Preserve every trust boundary and desktop invariant:
   so Sparkle never raises an unprotected window over a screen share. Instead,
   available versions surface quietly in the menu bar, Settings → Overview, and
   a dot on the panel's Settings control until the user chooses to install.
-  Because background checks never open UI, they stay enabled in `Always`
-  sharing mode and during Zoom sessions; checks deferred during onboarding,
+  Because background checks never open UI, they stay enabled regardless of
+  Extra capture protection; checks deferred during onboarding,
   recording, or region selection are retried once that state clears. Manual
   checks and clicks on the update indicator activate the accessory app so
   Sparkle's update sheet appears in front. `script/release.sh` packages a
@@ -599,3 +599,62 @@ computes throttled (~20 Hz) normalized RMS levels directly from its 24 kHz mono
 float PCM stream and pushes scalar floats over `window.slipglassPanel.setAudioLevel`
 so no raw audio bytes cross into WebKit and no full state snapshots are re-encoded.
 Call audio capture (`⌥S`) keeps `RecordingBar` with its timer and source name.
+
+### Removing Zoom Mode and defaulting to `sharingType = .none`
+
+Using `AVSampleBufferDisplayLayer(preventsCapture = true)` as the default mask
+caused Slipglass to disappear even on the user's own screen during Discord screen
+sharing and macOS `⌘⇧5` screen recording, while the renderer kept reporting
+`isReadyForDisplay == true` and the invisible window continued intercepting clicks.
+Static analysis and live capture probes on macOS 27.2.1 (Apple Silicon) showed
+the root cause inside `SkyLight` and `QuartzCore`:
+
+- Whenever any continuous display stream (`WSDisplayStream` — `SCStream`,
+  `CGDisplayStream`, Discord, Zoom, browser sharing, or `⌘⇧5` recording) is active
+  in the session, `SkyLight` (`WSDisplayStreamsRunning()`) sets the `"no-drm"`
+  flag (`0x10000`) on **every** window's Core Animation render pass, including the
+  local physical display, regardless of `NSWindow.sharingType`.
+- `QuartzCore` then culls every protected layer (`AVSampleBufferDisplayLayer`,
+  `AVPlayerLayer`/FairPlay, `IOSurface` `kIOSurfaceProtectionOptions`,
+  `CAMetalLayer` with `kCAImageQueueProtected`, and `CALayer.disableUpdateMask = 0x004`
+  `"unprotected"`). When the culled layer is `layer.mask`, alpha drops to `0.0`
+  locally as well as in capture.
+- All other evaluated alternatives failed to beat public `NSWindow.sharingType = .none`
+  (which sets `kCGSAvoidsCaptureTagBit`, SkyLight window tag bit 37):
+  - All other 63 SkyLight window tag bits, all `CGWindowLevel` values up to
+    `kCGMaximumWindowLevel`, `collectionBehavior` bits, `styleMask` flags,
+    `CGSSpace` levels, `NSPopover`, `NSMenu`, `NSStatusBarWindow`, `NSSecureTextField`,
+    `PIPViewController`, and hardware cursors either fail to hide from capture or
+    break local visibility. (Tag bit 61 `WindowSharingIndicator` also interferes
+    with selective-sharing recompositing and can leak when combined with other tags.)
+  - `SLSSetWindowCaptureExcludeShape` blocks legacy `CGDisplayStream`, but paints
+    an opaque solid gray `RGB(128, 128, 128)` box instead of transparent background
+    show-through.
+  - `CAContext.secure`, `CASecureIndicatorLayer`, and protected Metal textures
+    require Apple-private entitlements unavailable to Developer ID apps.
+  - Direct-to-Display hardware overlays are forced back into compositing by
+    `SkyLight` (`"no-detach"` `0x1000000`) while any display stream runs.
+  - `CGVirtualDisplay` forces users to share a separate virtual display, breaks
+    ProMotion/HDR, and leaks displays if a process exits abnormally.
+
+Decision and invariants:
+
+- Remove **Zoom Mode** (`Zoom Mode…` menu item, `zoomSession`, and the 3-way
+  `Manual / While Zoom is open / Always` dropdown) completely.
+- Default both `AnswerPanel` and `SettingsWindow` to clean `NSWindow.sharingType = .none`
+  with no `AVSampleBufferDisplayLayer` mask (`extraCaptureProtection = false`), so
+  Slipglass stays visible locally during screen sharing. Because Apple marks
+  `NSWindow.sharingType = .none` as legacy and some full-screen ScreenCaptureKit
+  paths (e.g., on macOS 15.4) or legacy `AVCaptureScreenInput`/`CGDisplayStream`
+  recorders can still capture `.none` windows, the UI and docs state this limit
+  plainly and advise verifying from another device.
+- Keep the `AVSampleBufferDisplayLayer` video mask lazily initialized behind an
+  off-by-default **Settings → Sharing → Extra capture protection** switch with
+  explicit copy warning about local disappearance during active capture, preserving
+  fail-closed recovery when opted in.
+- Keep **Menu bar icon** (`Always`, `Hide during Zoom`, `Never`) independent, with
+  `observeZoom()` retained solely for hiding/restoring the status item while Zoom runs.
+- Saved settings from earlier versions (`automaticZoom`, `alwaysCompatible`) decode
+  cleanly to `extraCaptureProtection = false`, unknown `menuIcon` raw values decode
+  as `nil` without discarding settings, and toggling `extraCaptureProtection` or
+  `menuIcon` never clears the active conversation.

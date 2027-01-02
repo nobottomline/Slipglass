@@ -32,7 +32,7 @@ struct SettingsDraftPayload: Encodable {
   let source: String
   let display: Bool
   let instructions: String
-  let sharingMode: String
+  let extraCaptureProtection: Bool
   let menuIcon: String
   let researchFolders: [CourseFolderPayload]
 }
@@ -80,7 +80,7 @@ struct SettingsDraftPatch: Decodable {
   let source: String?
   let display: Bool?
   let instructions: String?
-  let sharingMode: String?
+  let extraCaptureProtection: Bool?
   let menuIcon: String?
 }
 
@@ -148,6 +148,7 @@ struct SettingsCommandEnvelope: Decodable {
   private(set) var bringToFrontCount = 0
 
   var isOnboarding: Bool { mode == "onboarding" }
+  var hasUnsavedChanges: Bool { draft != baseline }
 
   var onSave: ((Settings, String, Bool, String) throws -> Void)?
   var onCompleteOnboarding: ((Settings, String) throws -> Void)?
@@ -161,7 +162,7 @@ struct SettingsCommandEnvelope: Decodable {
 
   init(
     settings: Settings, setup: SetupStatus, updater: AppUpdater = AppUpdater(),
-    zoomCompatible: Bool, initialTab: String = "overview",
+    extraCaptureProtection: Bool = false, initialTab: String = "overview",
     mode: String = "settings", onboardingStep: String = "permissions",
     probeScreenCaptureOnAppear: Bool = false, indexManager: CourseIndexManager = CourseIndexManager()
   ) {
@@ -199,8 +200,7 @@ struct SettingsCommandEnvelope: Decodable {
     window.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
     window.isRecordingShortcut = { [weak self] in self?.recordingShortcut != nil }
     window.cancelShortcutRecord = { [weak self] in self?.stopShortcutRecording() }
-    window.setProtectedContent(web)
-    (window.contentView as? CaptureShield)?.setZoomCompatibility(zoomCompatible)
+    window.setProtectedContent(web, extraCaptureProtection: extraCaptureProtection)
     window.center()
 
     NotificationCenter.default.addObserver(
@@ -368,8 +368,8 @@ struct SettingsCommandEnvelope: Decodable {
     }
   }
 
-  func setZoomCompatibility(_ enabled: Bool) {
-    (window.contentView as? CaptureShield)?.setZoomCompatibility(enabled)
+  func setExtraCaptureProtection(_ enabled: Bool) {
+    (window.contentView as? CaptureShield)?.setExtraCaptureProtection(enabled)
   }
 
   func notifyShortcutTested() {
@@ -704,7 +704,7 @@ struct SettingsCommandEnvelope: Decodable {
       source: draft.source,
       display: draft.display,
       instructions: draft.instructions,
-      sharingMode: draft.sharingMode.rawValue,
+      extraCaptureProtection: draft.extraCaptureProtection,
       menuIcon: (draft.menuIcon ?? .always).rawValue,
       researchFolders: folderPresentation.items
     )
@@ -733,7 +733,7 @@ struct SettingsCommandEnvelope: Decodable {
       activeTab: activeTab,
       draft: draftPayload,
       audioSources: audioSources,
-      hasUnsavedChanges: draft != baseline,
+      hasUnsavedChanges: hasUnsavedChanges,
       hasStoredApiKey: cachedHasStoredApiKey,
       codexInstalled: CodexSession.installed != nil,
       providerDisplay: draft.provider,
@@ -1012,8 +1012,8 @@ struct SettingsCommandEnvelope: Decodable {
     }
     if let display = patch.display { draft.display = display }
     if let instructions = patch.instructions { draft.instructions = instructions }
-    if let sharingRaw = patch.sharingMode, let mode = Settings.SharingMode(rawValue: sharingRaw) {
-      draft.sharingMode = mode
+    if let extra = patch.extraCaptureProtection {
+      draft.extraCaptureProtection = extra
     }
     if let iconRaw = patch.menuIcon, let icon = Settings.IconVisibility(rawValue: iconRaw) {
       draft.menuIcon = icon

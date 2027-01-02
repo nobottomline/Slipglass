@@ -1,29 +1,31 @@
 import AVFoundation
 import AppKit
 
-// An opaque video frame supplies alpha for the whole view, including WebKit.
-// The display compositor sees that alpha. Capture paths honoring video
-// protection omit the frame, so the windows underneath can show through.
-// Keep every visible surface inside this view, including the background.
+// Content host for Slipglass windows. By default, windows rely on
+// NSWindow.sharingType = .none so they remain visible locally during screen
+// sharing and hidden from standard pickers. When extraCaptureProtection is
+// explicitly enabled, an opaque protected video sample supplies the alpha mask.
 @MainActor final class CaptureShield: NSView {
-  private let maskLayer = AVSampleBufferDisplayLayer()
+  private var maskLayer: AVSampleBufferDisplayLayer?
+  private var observingMask = false
   private let clipContainer: NSView
   private let protectedContent: NSView
   private var cover: CALayer?
   var isCovered: Bool { cover != nil }
   private var pinnedLayout: (width: CGFloat, anchorRight: Bool)?
-  private var zoomCompatibility = false
+  private(set) var extraCaptureProtection: Bool
   private var recovery: Task<Void, Never>?
   #if SETUP_CHECK
     var simulateFailure = false
   #endif
   var ready: Bool {
+    guard extraCaptureProtection, let maskLayer else { return true }
     let renderer = maskLayer.sampleBufferRenderer
     return maskLayer.isReadyForDisplay && layer?.mask === maskLayer
       && renderer.status != .failed && !renderer.requiresFlushToResumeDecoding
   }
 
-  init(content: NSView, size: NSSize) {
+  init(content: NSView, size: NSSize, extraCaptureProtection: Bool = false) {
     let initialBounds = NSRect(origin: .zero, size: size)
     let container = NSView(frame: initialBounds)
     container.autoresizingMask = []
@@ -38,28 +40,43 @@ import AppKit
     container.addSubview(content)
     self.clipContainer = container
     self.protectedContent = content
+    self.extraCaptureProtection = extraCaptureProtection
 
     super.init(frame: initialBounds)
     autoresizesSubviews = false
     wantsLayer = true
-    maskLayer.preventsCapture = true
-    maskLayer.videoGravity = .resize
-    maskLayer.frame = bounds
-    layer?.mask = maskLayer
+    if extraCaptureProtection {
+      attachMaskLayer()
+    }
     addSubview(container)
-    NotificationCenter.default.addObserver(
-      self, selector: #selector(scheduleRefresh),
-      name: .AVSampleBufferDisplayLayerReadyForDisplayDidChange, object: maskLayer)
-    NSWorkspace.shared.notificationCenter.addObserver(
-      self, selector: #selector(scheduleRefresh), name: NSWorkspace.didWakeNotification, object: nil
-    )
-    NotificationCenter.default.addObserver(
-      self, selector: #selector(scheduleRefresh),
-      name: AVSampleBufferVideoRenderer.requiresFlushToResumeDecodingDidChangeNotification,
-      object: maskLayer.sampleBufferRenderer)
   }
 
   required init?(coder: NSCoder) { nil }
+
+  private func attachMaskLayer() {
+    let mask = maskLayer ?? {
+      let layer = AVSampleBufferDisplayLayer()
+      layer.preventsCapture = true
+      layer.videoGravity = .resize
+      maskLayer = layer
+      return layer
+    }()
+    mask.frame = bounds
+    layer?.mask = mask
+    if !observingMask {
+      observingMask = true
+      NotificationCenter.default.addObserver(
+        self, selector: #selector(scheduleRefresh),
+        name: .AVSampleBufferDisplayLayerReadyForDisplayDidChange, object: mask)
+      NSWorkspace.shared.notificationCenter.addObserver(
+        self, selector: #selector(scheduleRefresh), name: NSWorkspace.didWakeNotification,
+        object: nil)
+      NotificationCenter.default.addObserver(
+        self, selector: #selector(scheduleRefresh),
+        name: AVSampleBufferVideoRenderer.requiresFlushToResumeDecodingDidChangeNotification,
+        object: mask.sampleBufferRenderer)
+    }
+  }
 
   func coverContent(with image: NSImage) {
     uncoverContent()
@@ -91,7 +108,7 @@ import AppKit
   private func layoutContent() {
     CATransaction.begin()
     CATransaction.setDisableActions(true)
-    maskLayer.frame = bounds
+    maskLayer?.frame = bounds
     clipContainer.frame = bounds
     if let pin = pinnedLayout {
       let x = pin.anchorRight ? (bounds.width - pin.width) : 0
@@ -111,33 +128,39 @@ import AppKit
     super.viewDidMoveToWindow()
     recovery?.cancel()
     recovery = nil
-    if window != nil { refresh() }
+    if window != nil && extraCaptureProtection { refresh() }
   }
 
   @objc nonisolated private func scheduleRefresh() {
     Task { @MainActor [weak self] in self?.refresh() }
   }
 
-  // Only explicit presentation settings can remove the mask.
-  // Change it offscreen so no existing conversation appears on opt-in.
-  func setZoomCompatibility(_ enabled: Bool) {
-    guard enabled != zoomCompatibility else { return }
+  // Change protection offscreen so no existing conversation flashes during a switch.
+  func setExtraCaptureProtection(_ enabled: Bool) {
+    guard enabled != extraCaptureProtection else { return }
     window?.orderOut(nil)
     recovery?.cancel()
     recovery = nil
-    zoomCompatibility = enabled
+    extraCaptureProtection = enabled
     CATransaction.begin()
     CATransaction.setDisableActions(true)
-    layer?.mask = enabled ? nil : maskLayer
+    if enabled {
+      attachMaskLayer()
+    } else {
+      layer?.mask = nil
+    }
     CATransaction.commit()
-    window?.ignoresMouseEvents = !enabled
+    window?.ignoresMouseEvents = enabled && !ready
+    if enabled {
+      refresh()
+    }
   }
 
   // Core Animation can discard the queued frame after sleep. Keep the
   // protected mask attached even on failure. Never leave an invisible input
   // surface in front of other apps when the renderer cannot recover.
   func refresh() {
-    guard !zoomCompatibility, let window else { return }
+    guard extraCaptureProtection, let window else { return }
     if ready {
       recovery?.cancel()
       recovery = nil
@@ -167,6 +190,7 @@ import AppKit
   }
 
   private func submitFrame() {
+    guard let maskLayer else { return }
     let renderer = maskLayer.sampleBufferRenderer
     if renderer.status == .failed || renderer.requiresFlushToResumeDecoding { renderer.flush() }
     #if SETUP_CHECK
@@ -201,12 +225,14 @@ import AppKit
 }
 
 extension NSWindow {
-  func setProtectedContent(_ content: NSView) {
+  func setProtectedContent(_ content: NSView, extraCaptureProtection: Bool = false) {
     isOpaque = false
     backgroundColor = .clear
     hasShadow = false
     sharingType = .none
     isMovableByWindowBackground = true
-    contentView = CaptureShield(content: content, size: contentLayoutRect.size)
+    contentView = CaptureShield(
+      content: content, size: contentLayoutRect.size,
+      extraCaptureProtection: extraCaptureProtection)
   }
 }

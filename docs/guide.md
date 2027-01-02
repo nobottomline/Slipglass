@@ -242,23 +242,27 @@ cancels recording.
 
 ## Sharing a monitor
 
+Slipglass disables window sharing (`NSWindow.sharingType = .none`) by default so
+the overlay stays visible on your own screen. Because Apple marks this setting
+as legacy, full-screen sharing and screen recording can still capture the panel
+depending on the app and macOS version — always check what others see from
+another device before sharing sensitive content.
+
 1. In Zoom Workplace → Settings → Share Screen → Advanced, turn on
    **Use Mac System Picker for screen sharing**.
-2. In **Settings → Sharing**, set **Sharing compatibility** to **While Zoom
-   is open** for Zoom alone or **Always** to keep the panel available after
-   Zoom quits, including when sharing in a browser.
-3. Set **Menu bar icon** independently. **Hide during Zoom** hides it while
-   Zoom runs. **Never** removes it entirely. Save. Use Option Z and the
+2. Set **Menu bar icon** in **Settings → Sharing**. **Hide during Zoom** hides
+   it while Zoom runs. **Never** removes it entirely. Use Option Z and the
    sliders button or reopen Slipglass from Applications to reach Settings.
-4. To test what others see, share the desktop, open an empty panel with
+3. To test what others see, share the desktop, open an empty panel with
    Option Z and view the stream on a second device.
 
-For manual activation, choose **Manual** and keep the icon visible.
-Choose **Zoom Mode…** from Slipglass’s menu while Zoom is running.
-
-Sharing compatibility disables the extra video mask for both Slipglass windows.
-It relies on a legacy macOS window setting that some recorders ignore. Other
-recorders or a different Zoom configuration may show your content. Tooltips,
+For recorders or macOS versions where window sharing protection alone is
+ignored (such as legacy `AVCaptureScreenInput` / `CGDisplayStream` capture or
+older <kbd>⌘⇧5</kbd> screen recording), **Settings → Sharing → Extra capture
+protection** (off by default) adds an experimental protected video mask to both
+Slipglass windows. Because macOS disables protected media layers locally
+whenever a display capture stream is active, turning this option on can hide
+Slipglass on your own screen during screen sharing or recording. Tooltips,
 system dialogs and other macOS controls can still appear.
 
 ## Privacy

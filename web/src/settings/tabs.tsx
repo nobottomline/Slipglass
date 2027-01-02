@@ -4,7 +4,7 @@ import {
 } from 'lucide-react'
 import { useEffect, type ReactNode } from 'react'
 import type {
-  CallSourceId, CourseFolderItem, MenuIconVisibility, ReasoningEffort, SettingsState, SharingMode, ShortcutName, ShortcutSlot,
+  CallSourceId, CourseFolderItem, MenuIconVisibility, ReasoningEffort, SettingsState, ShortcutName, ShortcutSlot,
 } from '../bridge/types'
 import { IconButton } from '../components/icon-button'
 import { Spinner } from '../components/spinner'
@@ -318,26 +318,19 @@ export function Shortcuts({ state }: { state: SettingsState }) {
   </div>
 }
 
-// What each mode does to the extra window mask, in the words the app's own prompt uses.
-const MODES: Record<SharingMode, string> = {
-  manual: 'The extra window mask stays on. Turn on Zoom Mode from the menu bar icon when you need it.',
-  zoom: 'The extra mask is off while Zoom is open. Other apps may then capture Slipglass.',
-  always: 'The extra mask stays off, also for sharing from a browser. Other apps may capture Slipglass.',
-}
-
 export function Sharing({ state }: { state: SettingsState }) {
   const { draft } = state
   return <div className="space-y-3">
     <Group>
-      <Row icon={MonitorUp} title="Screen sharing">
-        <Select<SharingMode> label="Screen sharing" testId="sharing" value={draft.sharingMode}
-          onChange={sharingMode => choose({ sharingMode })} options={[
-            { value: 'manual', label: 'Manual' }, { value: 'zoom', label: 'While Zoom is open' }, { value: 'always', label: 'Always' },
-          ]} />
+      <Row icon={MonitorUp} title="Extra capture protection" htmlFor="extra-capture-protection">
+        <Switch id="extra-capture-protection" checked={draft.extraCaptureProtection}
+          onCheckedChange={extraCaptureProtection => choose({ extraCaptureProtection })} />
       </Row>
-      <p className="-mt-1 pb-2.5 pl-[29px] text-sm text-pretty text-soft">{MODES[draft.sharingMode]}</p>
+      <p className="-mt-1 min-h-[42px] pb-2.5 pl-[29px] text-sm text-pretty text-soft">{draft.extraCaptureProtection
+        ? 'Adds a protected video mask. May hide Slipglass on your own screen while sharing or recording.'
+        : 'Off by default. Uses macOS window sharing protection so Slipglass stays visible on your screen.'}</p>
     </Group>
-    <Note>In Zoom, turn on “Use Mac System Picker for screen sharing”. Some screen recorders can still capture the panel.</Note>
+    <Note>In Zoom, turn on “Use Mac System Picker for screen sharing”. Depending on the app and macOS version, full-screen sharing or recording (⌘⇧5) can still capture the panel — check from another device first.</Note>
     <Group>
       <Row icon={PanelTop} title="Menu bar icon" detail={draft.menuIcon === 'always' ? undefined : 'Open Settings from the panel or Applications'}>
         <Select<MenuIconVisibility> label="Menu bar icon" testId="menu-icon" value={draft.menuIcon}
